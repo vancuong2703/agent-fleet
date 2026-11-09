@@ -1,6 +1,27 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+
 import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
+
+/**
+ * Sandbox options so a Fleet worktree is usable: network for `npm ci`, and the
+ * repository's shared `.git` as an extra writable root. A linked worktree keeps
+ * its index and refs under `<repo>/.git/worktrees/<id>` and its objects under
+ * `<repo>/.git`, both outside `-C`, so without it `git commit` hits EPERM.
+ */
+export function codexSandboxArgs(cwd: string): string[] {
+  const args = ['-c', 'sandbox_workspace_write.network_access=true'];
+  try {
+    const dotGit = path.win32.join(cwd, '.git');
+    if (!statSync(dotGit).isFile()) return args;
+    const target = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))?.[1]?.trim();
+    const common = target ? /^(.*[\\/]\.git)[\\/]worktrees[\\/][^\\/]+$/.exec(path.win32.normalize(target))?.[1] : undefined;
+    if (common) args.push('--add-dir', common);
+  } catch { /* not a git checkout: nothing extra to allow */ }
+  return args;
+}
 
 /**
  * codex 0.166 JSONL:
@@ -83,6 +104,7 @@ export const codexAdapter: AgentAdapter = {
         'workspace-write',
         '-C',
         i.cwd,
+        ...codexSandboxArgs(i.cwd),
         ...i.extraArgs,
         ...(i.sessionId ? ['resume', i.sessionId] : []),
         '-',

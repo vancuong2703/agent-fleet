@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { AgentId, FleetEvent } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
+import { codexSandboxArgs } from '../../server/adapters/codex.js';
+
+const NET = ['-c', 'sandbox_workspace_write.network_access=true'];
 
 const AGENTS: AgentId[] = ['codex', 'qodercli', 'agy', 'opencode'];
 
@@ -294,7 +299,7 @@ describe('headless command lines', () => {
   test('codex sends the brief on stdin and reads it with -', () => {
     expect(getAdapter('codex').headless(headlessInput)).toEqual({
       cmd: 'C:\\bin\\agent.exe',
-      args: ['exec', '--json', '-s', 'workspace-write', '-C', 'C:\\wt\\repo', '-'],
+      args: ['exec', '--json', '-s', 'workspace-write', '-C', 'C:\\wt\\repo', ...NET, '-'],
       stdin: headlessInput.brief,
     });
   });
@@ -308,9 +313,24 @@ describe('headless command lines', () => {
       'workspace-write',
       '-C',
       'C:\\wt\\repo',
+      ...NET,
       '--foo',
       '-',
     ]);
+  });
+
+  test('codex may write the shared .git of a linked worktree so it can commit', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'codex-wt-'));
+    try {
+      const common = path.win32.join(root, 'repo', '.git');
+      const worktree = path.win32.join(root, 'wt');
+      mkdirSync(worktree, { recursive: true });
+      writeFileSync(path.win32.join(worktree, '.git'), `gitdir: ${path.win32.join(common, 'worktrees', 't-1')}\n`);
+      expect(codexSandboxArgs(worktree)).toEqual([...NET, '--add-dir', common]);
+      // A plain checkout (.git directory) is already inside the workspace.
+      mkdirSync(path.win32.join(root, 'plain', '.git'), { recursive: true });
+      expect(codexSandboxArgs(path.win32.join(root, 'plain'))).toEqual(NET);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   test('qodercli passes the brief as the last positional argument', () => {
@@ -446,6 +466,7 @@ describe('headless session resumption', () => {
       'workspace-write',
       '-C',
       headlessInput.cwd,
+      ...NET,
       'resume',
       'sess-123',
       '-',
