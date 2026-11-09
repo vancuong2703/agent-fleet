@@ -283,7 +283,7 @@ export class TaskService {
 
   private async execute(run: Run, task: Task, signal: AbortSignal): Promise<void> {
     const cfg = getAdapterConfig(run.agent, this.config);
-    const recorder = createUsageRecorder(this.store, { runId: run.id, taskId: task.id, agent: run.agent }, row => {
+    const recorder = createUsageRecorder(this.store, { runId: run.id, taskId: task.id, agent: run.agent, selectedModel: run.model }, row => {
       this.bus.emit({ type: 'modelUsage', taskId: task.id, row });
     });
     const codexBefore = this.codexSnapshot && Date.now() - this.codexSnapshot.at < 60_000 ? this.codexSnapshot : null;
