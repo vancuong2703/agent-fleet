@@ -18,6 +18,15 @@ import { FleetError, TaskService } from '../../server/service.js';
 import { Store } from '../../server/store.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
+// Fake-backed adapters must never probe the user's CLI quota or rollout files.
+vi.mock('../../server/quota-sampler.js', async () => ({
+  ...await vi.importActual<typeof import('../../server/quota-sampler.js')>('../../server/quota-sampler.js'),
+  readCodexRollout: () => null, agyQuotaSnapshot: async () => [],
+}));
+vi.mock('../../server/terminal-status.js', () => ({
+  terminalStatus: async () => ({ command: 'stub quota', kind: 'status', ok: false, exitCode: null, stdout: '', stderr: '' }),
+}));
+
 let root: string;
 let repo: string;
 let store: Store;

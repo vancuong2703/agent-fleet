@@ -7,12 +7,17 @@ import type { Bus } from './bus.js';
 import type { FleetConfig } from './config.js';
 import { newId } from './ids.js';
 import { agyCommandArgs, validateCommandOptions, type CommandOptions } from './command-permissions.js';
-import { files } from './paths.js';
+import { dataDir, files } from './paths.js';
 import { isAlive, killTree, processImage } from './process.js';
 import { runAttempt, type RunOutcome } from './runner.js';
 import type { Store } from './store.js';
 import { applyModelArg, isValidModelId } from './adapters/metadata.js';
 import { listAgentModels } from './model-list.js';
+import type { QuotaWindow } from '../shared/dashboard.js';
+import { buildDashboardCheck } from './dashboard.js';
+import { terminalStatus } from './terminal-status.js';
+import { agyQuotaSnapshot, buildQuotaSamples, readCodexRollout, type QuotaWindowInput } from './quota-sampler.js';
+import { createUsageRecorder } from './usage-recorder.js';
 import {
   commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, removeWorktree,
   type MergeResult,
@@ -34,6 +39,13 @@ interface ActiveAttempt {
 const DEFAULT_NETWORK_MIN = 5;
 const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged']);
 const pending = (task: Task): boolean => task.status === 'queued' || task.status === 'running';
+// These are the quota groups exposed by the existing AGY status parser.
+function agyQuotaGroup(model: string): string {
+  if (/argon/i.test(model)) return 'GEMINI 4 ARGON';
+  if (/claude|gpt/i.test(model)) return 'CLAUDE AND GPT MODELS';
+  if (/gemini/i.test(model)) return 'GEMINI MODELS';
+  return model;
+}
 
 export class TaskService {
   private readonly store: Store;
@@ -46,6 +58,8 @@ export class TaskService {
   private readonly taskLocks = new Map<string, Promise<void>>();
   private readonly worktreeGuards = new Set<(taskId: string) => Promise<void> | void>();
   private closed = false;
+  private codexSnapshot: { at: number; windows: QuotaWindow[] } | null = null;
+  private readonly pendingSamples = new Set<Promise<void>>();
 
   constructor(o: { store: Store; bus: Bus; config: FleetConfig; adapters?: (id: AgentId) => AgentAdapter; onBeforeWorktreeChange?: (taskId: string) => Promise<void> | void }) {
     this.store = o.store;
@@ -269,6 +283,11 @@ export class TaskService {
 
   private async execute(run: Run, task: Task, signal: AbortSignal): Promise<void> {
     const cfg = getAdapterConfig(run.agent, this.config);
+    const recorder = createUsageRecorder(this.store, { runId: run.id, taskId: task.id, agent: run.agent }, row => {
+      this.bus.emit({ type: 'modelUsage', taskId: task.id, row });
+    });
+    const codexBefore = this.codexSnapshot && Date.now() - this.codexSnapshot.at < 60_000 ? this.codexSnapshot : null;
+    let before: Promise<{ at: number; windows: QuotaWindow[] } | null> = Promise.resolve(null);
     let outcome: RunOutcome;
     try {
       const args = applyModelArg(cfg.extraArgs, run.model);
@@ -288,20 +307,105 @@ export class TaskService {
         onEvent: (event) => {
           // The runner sees the injected flag as configured; selection was already recorded above.
           if (run.model !== null && event.kind === 'model' && event.source === 'configured') return;
-          this.event(run, event);
+          const stored = this.event(run, event);
+          recorder.record(event, stored.ts);
         },
         onSpawn: (pid) => {
           this.updateRun(run.id, { pid, startedAt: Date.now(), status: 'running' });
           this.updateTask(task.id, { status: 'running', finishedAt: null });
+          if (run.agent === 'agy') before = this.quotaSnapshot(run, cfg.bin!);
         },
       });
     } catch (error) {
       this.event(run, { kind: 'error', category: 'system', text: String(error) });
       outcome = { status: 'failed', errorCategory: 'system', exitCode: null, finalMessage: null, sessionId: null, inputTokens: null, outputTokens: null, costUsd: null, checkPassed: null };
     }
+    const endedAt = Date.now();
+    recorder.finalize();
+    const sample = !signal.aborted && (outcome.status === 'done' || outcome.status === 'failed');
+    if (signal.aborted) outcome = { ...outcome, status: 'interrupted' };
     // A store failure here (for example a corrupt database) must not become an unhandled rejection.
-    try { this.finish(this.store.getRun(run.id)!, outcome); }
+    try { this.finish(this.store.getRun(run.id)!, { ...outcome, endedAt }); }
     catch (error) { console.error(`Could not record the outcome of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    // Sampling may open a PTY for several seconds; it runs after the run is finished so it never
+    // holds a parallel slot or delays the task status.
+    if (sample) {
+      const finished = { ...this.store.getRun(run.id)!, sessionId: outcome.sessionId, endedAt };
+      this.pendingSamples.add((async () => {
+        await this.sampleQuota(finished, cfg.bin!, run.agent === 'codex' ? codexBefore : await before, signal);
+      })().catch(() => undefined));
+    }
+  }
+
+  /** Resolves when quota sampling started by finished runs has settled (tests and shutdown). */
+  async settleQuotaSamples(): Promise<void> {
+    while (this.pendingSamples.size) {
+      const batch = [...this.pendingSamples];
+      this.pendingSamples.clear();
+      await Promise.all(batch);
+    }
+  }
+
+  private async quotaSnapshot(run: Run, bin: string): Promise<{ at: number; windows: QuotaWindow[] } | null> {
+    const at = Date.now();
+    try {
+      const windows = run.agent === 'agy'
+        ? await agyQuotaSnapshot(bin, at)
+        : buildDashboardCheck('codex', true, [await terminalStatus('codex', bin, dataDir())], at).quotaWindows ?? [];
+      if (!windows.length) {
+        console.warn(`Quota snapshot unavailable for run ${run.id}; skipping quota sample`);
+        return null;
+      }
+      return { at, windows };
+    } catch {
+      // Do not log probe errors: CLI output can contain account credentials.
+      console.warn(`Quota snapshot failed for run ${run.id}; skipping quota sample`);
+      return null;
+    }
+  }
+
+  private async sampleQuota(run: Run, bin: string, before: { at: number; windows: QuotaWindow[] } | null, signal: AbortSignal): Promise<void> {
+    if ((run.agent !== 'codex' && run.agent !== 'agy') || run.startedAt === null || signal.aborted) return;
+    try {
+      let windows: QuotaWindowInput[] = [];
+      const rollout = run.agent === 'codex' && run.sessionId ? readCodexRollout(run.sessionId) : null;
+      if (rollout !== null) {
+        windows = rollout.map(window => ({ ...window, group: 'Codex' }));
+      } else {
+        const after = await this.quotaSnapshot(run, bin);
+        if (run.agent === 'codex') this.codexSnapshot = after;
+        // A first fallback has no baseline. Keep its snapshot for the next run,
+        // but never manufacture a quota change from a single observation.
+        if (!before || !after) return;
+        for (const end of after.windows) {
+          if (end.window !== '5h' && end.window !== 'week') continue;
+          const start = before.windows.find(window => window.group === end.group && window.window === end.window);
+          if (start?.remainingPct === null || start?.remainingPct === undefined || end.remainingPct === null) continue;
+          const resetAt = Date.parse(start.resetAt ?? end.resetAt ?? '');
+          windows.push({ group: end.group, window: end.window, beforeUsedPct: 100 - start.remainingPct, afterUsedPct: 100 - end.remainingPct,
+            beforeAt: before.at, afterAt: after.at, resetAt: Number.isFinite(resetAt) ? resetAt : null });
+        }
+      }
+      const endedAt = run.endedAt!;
+      if (signal.aborted || run.startedAt === null) return;
+      const tokensOf = (id: string) => this.store.listModelUsage({ runId: id }).reduce((sum, row) => sum + (row.inputTokens ?? 0) + (row.outputTokens ?? 0), 0);
+      const overlappingTokens = this.store.listRuns().filter(other => other.id !== run.id && other.agent === run.agent && other.startedAt !== null
+        && other.startedAt <= endedAt && (other.endedAt ?? endedAt) >= run.startedAt!).reduce((sum, other) => sum + tokensOf(other.id), 0);
+      const rows = this.store.listModelUsage({ runId: run.id });
+      const history = this.store.listQuotaSamples({ agent: run.agent, sinceMs: endedAt - 30 * 86_400_000 });
+      for (const row of rows) {
+        const tokens = (row.inputTokens ?? 0) + (row.outputTokens ?? 0);
+        if (tokens <= 0) continue;
+        const group = agyQuotaGroup(row.model);
+        const modelWindows = run.agent === 'agy' ? windows.filter(window => window.group === group || window.group === row.model) : windows;
+        const sameGroupTokens = rows.filter(other => other.model !== row.model && (run.agent === 'codex' || agyQuotaGroup(other.model) === group))
+          .reduce((sum, other) => sum + (other.inputTokens ?? 0) + (other.outputTokens ?? 0), 0);
+        for (const sample of buildQuotaSamples({ runId: run.id, agent: run.agent, model: row.model, tokens,
+          startedAt: run.startedAt, endedAt, overlappingTokens: overlappingTokens + sameGroupTokens, windows: modelWindows, history })) this.store.addQuotaSample(sample);
+      }
+    } catch {
+      console.warn(`Quota sampling failed for run ${run.id}; skipping quota sample`);
+    }
   }
 
   private async stopAttempt(task: Task): Promise<void> {
@@ -319,7 +423,7 @@ export class TaskService {
   }
 
   private finish(run: Run, patch: Partial<Run> & Pick<Run, 'status'>): void {
-    const endedAt = Date.now();
+    const endedAt = patch.endedAt ?? Date.now();
     const updated = this.updateRun(run.id, { ...patch, endedAt, durationMs: run.startedAt === null ? null : endedAt - run.startedAt });
     const task = this.task(run.taskId);
     if (this.latest(task.id).id === run.id && task.status !== 'merged' && task.status !== 'discarded') {
@@ -328,9 +432,10 @@ export class TaskService {
     this.event(run, { kind: 'status', status: updated.status });
   }
 
-  private event(run: Run, event: FleetEvent): void {
+  private event(run: Run, event: FleetEvent) {
     const stored = this.store.appendEvent(run.id, event);
     this.bus.emit({ type: 'event', taskId: run.taskId, stored });
+    return stored;
   }
 
   private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null }): Run {

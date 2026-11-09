@@ -26,6 +26,8 @@ import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-dat
 import { configuredModel } from './adapters/metadata.js';
 import { codexDefaultModel, listAgentModels } from './model-list.js';
 import { readModelPrefs, updateModelPref } from './model-catalog.js';
+import { calibratedRates } from './calibration.js';
+import { usageDay } from './usage-recorder.js';
 
 const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'fake'];
 const statuses = ['queued', 'running', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
@@ -181,7 +183,18 @@ export function buildServer(o: {
       for (const key of [...prefs.pinned, ...prefs.hidden, ...Object.keys(prefs.rates), ...(defaultModel ? [defaultModel] : [])]) {
         if (!labels.has(key)) labels.set(key, key);
       }
-      const models: AgentModel[] = [...labels].map(([id, label]) => ({ id, label, pinned: prefs.pinned.includes(id), hidden: prefs.hidden.includes(id), manualRates: Object.hasOwn(prefs.rates, id) ? prefs.rates[id]! : {}, calibrated: [], tokens7d: null }));
+      const now = Date.now();
+      const usage = store.listModelUsage({ agent: id, sinceDay: usageDay(now - 6 * 86_400_000) });
+      const models: AgentModel[] = [...labels].map(([model, label]) => {
+        const rows = usage.filter(row => row.model === model);
+        const known = rows.some(row => row.inputTokens !== null || row.outputTokens !== null);
+        return {
+          id: model, label, pinned: prefs.pinned.includes(model), hidden: prefs.hidden.includes(model),
+          manualRates: Object.hasOwn(prefs.rates, model) ? prefs.rates[model]! : {},
+          calibrated: calibratedRates(store, id, model, now),
+          tokens7d: known ? rows.reduce((sum, row) => sum + (row.inputTokens ?? 0) + (row.outputTokens ?? 0), 0) : null,
+        };
+      });
       return { agent: id, defaultModel, verified: list.verified, fetchedAt: list.fetchedAt, models };
     };
     routes.get<{ Params: { id: DashboardAgent }; Querystring: { refresh?: string } }>('/api/agents/:id/models', {
@@ -215,6 +228,10 @@ export function buildServer(o: {
       return reply.code(202).send({ ok: true });
     });
     routes.get('/api/plans', async () => store.listPlans());
+    routes.get<IdParams>('/api/tasks/:id/model-usage', async request => {
+      task(request.params.id);
+      return store.listModelUsage({ taskId: request.params.id });
+    });
     routes.post<{ Body: { repoPath: string } }>('/api/repositories/validate', {
       schema: { body: objectSchema({ repoPath: { type: 'string', minLength: 1, maxLength: 32_767 } }, ['repoPath']) },
     }, async (request) => validateRepository(request.body.repoPath));

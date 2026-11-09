@@ -15,6 +15,15 @@ import { Store } from '../../server/store.js';
 import * as worktree from '../../server/worktree.js';
 import type { DashboardAgent } from '../../shared/dashboard.js';
 
+// These model-selection tests execute fake adapters, without real quota I/O.
+vi.mock('../../server/quota-sampler.js', async () => ({
+  ...await vi.importActual<typeof import('../../server/quota-sampler.js')>('../../server/quota-sampler.js'),
+  readCodexRollout: () => null, agyQuotaSnapshot: async () => [],
+}));
+vi.mock('../../server/terminal-status.js', () => ({
+  terminalStatus: async () => ({ command: 'stub quota', kind: 'status', ok: false, exitCode: null, stdout: '', stderr: '' }),
+}));
+
 vi.mock('node:child_process', async () => ({
   ...await vi.importActual<typeof import('node:child_process')>('node:child_process'), execFile: vi.fn(),
 }));
