@@ -1,10 +1,14 @@
 import type { Run, TaskResult } from './types.js';
 
-/** Includes checks for runs created by older servers that reported done. */
+/**
+ * A finished run is successful when it completed and its check did not fail.
+ * The task status is intentionally ignored: a fresh run leaves the task in
+ * `review`, while older servers stored `done` on the task.
+ */
 export function successfulResult(result: TaskResult): boolean {
-  return result.task.status === 'done'
-    && result.run?.checkPassed !== false
-    && !result.run?.errorCategory;
+  return result.run?.status === 'done'
+    && result.run.checkPassed !== false
+    && !result.run.errorCategory;
 }
 
 export function runDiagnostic(run: Run | null): string | null {

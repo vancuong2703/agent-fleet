@@ -258,7 +258,7 @@ describe('HTTP and WebSocket API', () => {
     for (const contentType of [undefined, 'text/plain']) {
       const response = await app.inject({ method: 'POST', url, headers: { cookie, ...(contentType ? { 'content-type': contentType } : {}) }, ...(contentType ? { payload: '{}' } : {}) });
       expect(response.statusCode).toBe(415);
-      expect(store.getTask(task.id)?.status).toBe('done');
+      expect(store.getTask(task.id)?.status).toBe('review');
     }
     await app.close();
     app = buildServer({ service, store, bus, token, port: 4500 });
@@ -280,7 +280,7 @@ describe('HTTP and WebSocket API', () => {
     expect(status).toBe(403);
   });
 
-  test.each(['queued', 'running', 'merged', 'discarded', 'taken_over', 'done', 'failed', 'timeout', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
+  test.each(['queued', 'running', 'merged', 'discarded', 'taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
     const plan = store.createPlan({ name: 'pty', repoPath: repo, baseBranch: 'main' });
     const task = store.createTask({ planId: plan.id, title: 'pty', agent: 'fake', branch: 'unused', worktreePath: repo, checkCmd: null });
     store.updateTask(task.id, { status });
@@ -288,7 +288,7 @@ describe('HTTP and WebSocket API', () => {
     await app.close();
     app = buildServer({ service, store, bus, token, ptyManager: { open } as unknown as PtyManager });
     const socket = await connect(`/pty?taskId=${task.id}&token=${token}`);
-    const allowed = ['taken_over', 'done', 'failed', 'timeout', 'interrupted'].includes(status);
+    const allowed = ['taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'].includes(status);
     if (allowed) {
       await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
       expect(open).toHaveBeenCalledWith(task.id, 80, 24);
@@ -395,10 +395,11 @@ describe('HTTP and WebSocket API', () => {
     await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
     const task = await createTask();
     const result = await wait(task);
-    expect(result.task.status).toBe('done');
+    expect(result.task.status).toBe('review');
     expect(result.run?.finalMessage).toBe('Sửa "lỗi"\n✓');
     expect((await app.inject({ url: '/api/plans', headers })).json()).toHaveLength(1);
-    expect((await app.inject({ url: `/api/tasks?planId=${task.planId}&status=done`, headers })).json()).toEqual([result.task]);
+    expect((await app.inject({ url: `/api/tasks?planId=${task.planId}&status=review`, headers })).json()).toEqual([result.task]);
+    expect((await app.inject({ url: `/api/tasks?planId=${task.planId}&status=done`, headers })).json()).toEqual([]);
     expect((await app.inject({ url: '/api/tasks?status=failed', headers })).json()).toEqual([]);
     expect((await app.inject({ url: `/api/tasks/${task.id}`, headers })).json()).toEqual(result);
     expect((await app.inject({ url: `/api/tasks/${task.id}/runs`, headers })).json()).toEqual([result.run]);
@@ -461,7 +462,7 @@ describe('HTTP and WebSocket API', () => {
     expect((await post(`/api/tasks/${hang.id}/takeover`)).statusCode).toBe(204);
     expect(store.getTask(hang.id)?.status).toBe('taken_over');
     expect((await post(`/api/tasks/${hang.id}/done`)).statusCode).toBe(204);
-    expect(store.getTask(hang.id)?.status).toBe('done');
+    expect(store.getTask(hang.id)?.status).toBe('review');
     const stopped = await createTask('[[hang]]');
     expect((await post(`/api/tasks/${stopped.id}/stop`)).statusCode).toBe(204);
     expect(store.getTask(stopped.id)?.status).toBe('interrupted');
@@ -474,6 +475,20 @@ describe('HTTP and WebSocket API', () => {
     const response = await post(`/api/tasks/${task.id}/merge`);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ ok: false, reason: 'dirty' });
+  });
+
+  test('merge force accepts a failed check; without force the API returns 409', async () => {
+    const plan = (await post('/api/plans', { name: 'Force merge', repoPath: repo })).json<Plan>();
+    const task = (await post('/api/tasks', { planId: plan.id, agent: 'fake', title: 'Force merge', brief: 'hi', checkCmd: 'exit 1' })).json<Task>();
+    const result = await wait(task);
+    expect(result.task.status).toBe('review');
+    expect(result.run).toMatchObject({ status: 'failed', checkPassed: false, errorCategory: 'check' });
+    const refused = await post(`/api/tasks/${task.id}/merge`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: 'invalid_state', message: expect.stringContaining('--force') });
+    expect(store.getTask(task.id)?.status).toBe('review');
+    expect((await post(`/api/tasks/${task.id}/merge`, { force: true })).json()).toEqual({ ok: true });
+    expect(store.getTask(task.id)?.status).toBe('merged');
   });
 
   test.each(['', '/runs', '/diff'])('unknown task %s returns not_found', async (suffix) => {

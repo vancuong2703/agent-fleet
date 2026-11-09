@@ -30,6 +30,36 @@ for (const size of sizes) {
   });
 }
 
+test('the compact tool/title/status columns fit 1366x768 and 1920x1080 with no horizontal scrollbar', async ({ page }) => {
+  for (const size of [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }]) {
+    await openJobs(page, size);
+    const reviewRow = page.locator('.jobs-page .rows tr').filter({ hasText: 'Review' }).first();
+    await expect(reviewRow.locator('.badge')).toBeVisible();
+    await expect(reviewRow.locator('.run-result')).toBeVisible();
+    const metrics = await page.evaluate(() => {
+      const wrap = document.querySelector('.jobs-page .list .tablewrap') as HTMLElement;
+      const tool = document.querySelector('.jobs-page .rows tr td.job-tool') as HTMLElement;
+      const status = document.querySelector('.jobs-page .rows tr td.status-cell') as HTMLElement;
+      const title = document.querySelector('.jobs-page .rows tr .task-row-title') as HTMLElement;
+      const toolBox = tool.getBoundingClientRect(); const statusBox = status.getBoundingClientRect(); const titleBox = title.getBoundingClientRect();
+      return {
+        tableScroll: wrap.scrollWidth - wrap.clientWidth,
+        docScroll: document.documentElement.scrollWidth - innerWidth,
+        toolWidth: toolBox.width,
+        statusScroll: status.scrollWidth - status.clientWidth,
+        titleVisible: titleBox.right <= innerWidth && titleBox.width > 0,
+        statusVisible: statusBox.right <= innerWidth && statusBox.width > 0,
+      };
+    });
+    expect(metrics.tableScroll, JSON.stringify(metrics)).toBeLessThanOrEqual(1);
+    expect(metrics.docScroll, JSON.stringify(metrics)).toBeLessThanOrEqual(1);
+    expect(metrics.toolWidth, JSON.stringify(metrics)).toBeGreaterThanOrEqual(120);
+    expect(metrics.toolWidth, JSON.stringify(metrics)).toBeLessThanOrEqual(140);
+    expect(metrics.statusScroll, JSON.stringify(metrics)).toBeLessThanOrEqual(1);
+    expect(metrics.titleVisible && metrics.statusVisible, JSON.stringify(metrics)).toBe(true);
+  }
+});
+
 test('list and log scroll independently and only one scroller owns the Log tab', async ({ page }) => {
   await openJobs(page, { width: 1440, height: 700 });
   const list = page.locator('.jobs-page .list .tablewrap');

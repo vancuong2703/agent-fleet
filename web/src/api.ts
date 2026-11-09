@@ -11,7 +11,7 @@ import type {
 } from '../../shared/types.js';
 import type { RepositoryValidation } from '../../shared/repository.js';
 import type { LeaderGuide } from '../../shared/leader-guide.js';
-import type { AgentModel, AgentModelList, ModelRates, RunModelUsage } from '../../shared/model-data.js';
+import type { AgentModel, AgentModelList, ModelRates, RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
 export type { RepositoryValidation } from '../../shared/repository.js';
 import type { ConnectedClient } from '../../shared/connections.js';
 export type { ConnectedClient, ConnectedToolId } from '../../shared/connections.js';
@@ -130,6 +130,9 @@ export const api = {
   runs: (id: string): Promise<Run[]> => request(`/api/tasks/${id}/runs`),
   /** Per-(run, model) usage rows for every run of a task. */
   taskModelUsage: (id: string): Promise<RunModelUsage[]> => request(`/api/tasks/${id}/model-usage`),
+  /** Batched per-task token totals for the Jobs list. */
+  usageSummaries: (taskIds: string[]): Promise<TaskUsageSummary[]> =>
+    request(`/api/model-usage?taskIds=${encodeURIComponent(taskIds.join(','))}`),
   /** Model catalogue of one CLI; `refresh` bypasses the server's 24h cache. */
   agentModels: (agent: AgentId, refresh = false): Promise<AgentModelList> =>
     request(`/api/agents/${agent}/models${refresh ? '?refresh=1' : ''}`),
@@ -153,8 +156,8 @@ export const api = {
     request(`/api/tasks/${id}/takeover`, jsonInit('POST')),
   markDone: (id: string): Promise<void> =>
     request(`/api/tasks/${id}/done`, jsonInit('POST')),
-  merge: (id: string): Promise<MergeResult> =>
-    request(`/api/tasks/${id}/merge`, jsonInit('POST')),
+  merge: (id: string, options?: { force?: boolean }): Promise<MergeResult> =>
+    request(`/api/tasks/${id}/merge`, jsonInit('POST', options?.force ? { force: true } : {})),
   discard: (id: string): Promise<void> =>
     request(`/api/tasks/${id}/discard`, jsonInit('POST')),
 

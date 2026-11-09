@@ -12,14 +12,14 @@ export interface Options { diffFiles?: number; events?: number; setup?: (page: P
 
 export async function mockLongJobs(page: Page, options: Options = {}) {
   const now = Date.now();
-  const statuses: Task['status'][] = ['running', 'done', 'merged', 'queued', 'failed', 'taken_over'];
+  const statuses: Task['status'][] = ['running', 'review', 'merged', 'queued', 'failed', 'taken_over'];
   const tasks: Task[] = Array.from({ length: TASK_COUNT }, (_, index) => ({
     id: `t-lay-${100 + index}`, planId: 'p-reference', title: `Layout job ${index}`, agent: (['codex', 'qodercli', 'agy', 'opencode'] as const)[index % 4],
     status: statuses[index % statuses.length], branch: `fleet/layout/${index}`, worktreePath: `C:\\fixture\\layout\\${index}`, checkCmd: null, createdAt: now - index * 60_000, finishedAt: index ? now : null,
   }));
   const runs: Run[] = tasks.map((task, index) => ({
-    id: `r-lay-${100 + index}`, taskId: task.id, agent: task.agent, model: null, attempt: 1, brief: 'Layout fixture', note: null, status: task.status === 'merged' ? 'done' : task.status as Run['status'], pid: null,
-    exitCode: null, startedAt: task.createdAt, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null,
+    id: `r-lay-${100 + index}`, taskId: task.id, agent: task.agent, model: null, attempt: 1, brief: 'Layout fixture', note: null, status: task.status === 'merged' || task.status === 'review' ? 'done' : task.status as Run['status'], pid: null,
+    exitCode: null, startedAt: task.createdAt, endedAt: null, durationMs: null, checkPassed: task.status === 'review' ? true : null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null,
   }));
   const events = (runId: string): StoredEvent[] => Array.from({ length: options.events ?? EVENT_COUNT }, (_, index) => ({ runId, seq: index + 1, ts: now + index, event: { kind: 'message', text: `${index} ${LONG_LINE}` } }));
   const fileCount = options.diffFiles ?? 1;

@@ -4,7 +4,7 @@ import { MoreHorizontal } from 'lucide-react';
 import type { CommandPolicy, Run, Task } from '../../../shared/types.js';
 import type { AgentModelList } from '../../../shared/model-data.js';
 import { api } from '../api.js';
-import { mergeErrorMessage, taskActions } from '../store.js';
+import { mergeErrorMessage, needsForceMerge, taskActions } from '../store.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { ModelPicker } from './ModelPicker.js';
 import { useLanguage } from '../ui/language.js';
@@ -78,7 +78,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   useEffect(() => {
     let active = true;
     setMergeDiff(null);
-    if (task.status === 'done') void api.diff(task.id).then(
+    if (task.status === 'review' || task.status === 'done') void api.diff(task.id).then(
       diff => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: diff.files.length, failed: false }); },
       () => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: null, failed: true }); },
     );
@@ -123,9 +123,9 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     }
   };
 
-  const merge = (): Promise<void> =>
+  const merge = (force = false): Promise<void> =>
     invoke(async () => {
-      const result = await api.merge(task.id);
+      const result = await api.merge(task.id, force ? { force: true } : undefined);
       if (!result.ok) setMessage(mergeErrorMessage(result, baseBranch));
     });
 
@@ -138,12 +138,15 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
 
   const confirm = (() => {
     if (pending === 'merge') {
+      const force = needsForceMerge(run);
       return {
-        title: t('Merge this branch?', 'Merge nhánh này?'),
-        message: t(`Merge ${task.branch} into ${baseBranch}?`, `Merge ${task.branch} vào ${baseBranch}?`),
+        title: force ? t('Merge anyway?', 'Vẫn merge?') : t('Merge this branch?', 'Merge nhánh này?'),
+        message: force
+          ? t('This run has a failed check or agent error. Merge anyway?', 'Run này có check lỗi / lỗi agent. Vẫn merge?')
+          : t(`Merge ${task.branch} into ${baseBranch}?`, `Merge ${task.branch} vào ${baseBranch}?`),
         confirmLabel: 'Merge',
-        danger: false,
-        onConfirm: merge,
+        danger: force,
+        onConfirm: () => merge(force),
       };
     }
     if (pending === 'discard') {
@@ -174,9 +177,6 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const terminalAvailable = task.status !== 'queued' && task.status !== 'merged' && task.status !== 'discarded';
   const currentDiff = mergeDiff?.taskId === task.id && mergeDiff.runId === run?.id ? mergeDiff : null;
   const mergeDisabledReason = busy ? 'Đang xử lý thao tác.'
-    : run?.checkPassed === false ? 'Kiểm tra chưa đạt.'
-    : run?.errorCategory ? 'Lần chạy có lỗi; hãy xử lý lỗi trước khi Merge.'
-    : task.checkCmd && run?.checkPassed !== true ? 'Chưa có kết quả kiểm tra đạt.'
     : currentDiff?.failed ? 'Không đọc được thay đổi, chưa thể Merge.'
     : !currentDiff ? 'Đang tải thay đổi để kiểm tra Merge.'
     : currentDiff.count === 0 ? 'Không có thay đổi để Merge.' : null;
@@ -190,7 +190,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               {task.status === 'running' ? t('Take over terminal', 'Tiếp quản terminal') : t('Open CLI', 'Mở terminal')}
             </button>
           )}
-          {['done', 'merged', 'failed', 'timeout', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
+          {['review', 'done', 'merged', 'failed', 'timeout', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
           {actions.includes('discard') && <div className="task-overflow">
             <button ref={menuButton} type="button" className="action-btn task-overflow-trigger" aria-label="Thao tác khác" title="Thao tác khác" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={busy}
               onClick={() => setMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMenuOpen(true); } }}>

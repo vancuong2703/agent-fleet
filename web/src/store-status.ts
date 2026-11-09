@@ -1,4 +1,4 @@
-import type { TaskStatus } from '../../shared/types.js';
+import type { Run, TaskStatus } from '../../shared/types.js';
 import type { MergeResult } from './api.js';
 import type { IconName } from './components/Icon.js';
 
@@ -11,6 +11,7 @@ import type { IconName } from './components/Icon.js';
 const STATUS_META: Record<TaskStatus, { label: string; icon: IconName }> = {
   queued: { label: 'đang chờ', icon: 'status-queued' },
   running: { label: 'đang chạy', icon: 'status-running' },
+  review: { label: 'chờ duyệt', icon: 'status-review' },
   done: { label: 'xong', icon: 'status-done' },
   failed: { label: 'lỗi', icon: 'status-failed' },
   timeout: { label: 'quá hạn', icon: 'status-timeout' },
@@ -28,6 +29,46 @@ export function statusIcon(status: TaskStatus): IconName {
   return STATUS_META[status].icon;
 }
 
+/** Badge tone: review stays neutral, distinct from done (warn) and failed (bad). */
+export type StatusTone = 'ok' | 'warn' | 'bad' | 'plain';
+
+export function statusTone(status: TaskStatus): StatusTone {
+  switch (status) {
+    case 'running':
+    case 'merged':
+      return 'ok';
+    case 'done':
+    case 'taken_over':
+      return 'warn';
+    case 'failed':
+    case 'timeout':
+      return 'bad';
+    case 'interrupted':
+    case 'queued':
+      return 'plain';
+    default:
+      return 'plain';
+  }
+}
+
+/**
+ * Outcome chip shown next to a `review` task. A failed check wins over an agent
+ * error because it is the concrete reason the run did not pass.
+ */
+export function runOutcomeChip(run: Run | null | undefined, t: (en: string, vi: string) => string): { text: string; tone: StatusTone } {
+  if (!run) return { text: t('No check', 'Không có check'), tone: 'plain' };
+  if (run.status === 'timeout') return { text: `⏱ ${t('Timed out', 'Hết giờ')}`, tone: 'warn' };
+  if (run.checkPassed === false) return { text: `✗ ${t('Check failed', 'Check lỗi')}`, tone: 'bad' };
+  if (run.errorCategory !== null) return { text: `⚠ ${t('Agent error', 'Lỗi agent')}`, tone: 'bad' };
+  if (run.checkPassed === true) return { text: `✓ ${t('Check passed', 'Check đạt')}`, tone: 'ok' };
+  return { text: t('No check', 'Không có check'), tone: 'plain' };
+}
+
+/** The merge gate: a failed check, an agent error or a non-`done` run needs explicit force. */
+export function needsForceMerge(run: Run | null | undefined): boolean {
+  return run != null && (run.checkPassed === false || run.errorCategory !== null || run.status !== 'done');
+}
+
 // ── task actions ────────────────────────────────────────────────────────────
 
 /** Action buttons the detail panel offers for a task status. */
@@ -35,8 +76,8 @@ export type TaskAction = 'stop' | 'markDone' | 'merge' | 'discard';
 
 /**
  * Which actions apply to a status:
- * running → Dừng; taken_over → Đánh dấu xong; done/failed/timeout/interrupted
- * → Huỷ; only done offers Merge. Queued/merged/discarded → none.
+ * running → Dừng; taken_over → Đánh dấu xong; review (and legacy done)
+ * → Merge/Huỷ; failed/timeout/interrupted → Huỷ. Queued/merged/discarded → none.
  */
 export function taskActions(status: TaskStatus): TaskAction[] {
   switch (status) {
@@ -44,6 +85,7 @@ export function taskActions(status: TaskStatus): TaskAction[] {
       return ['stop'];
     case 'taken_over':
       return ['markDone'];
+    case 'review':
     case 'done':
       return ['merge', 'discard'];
     case 'failed':

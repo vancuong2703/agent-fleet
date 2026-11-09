@@ -51,6 +51,20 @@ test('GET /api/tasks/:id/model-usage returns rows from all task runs only', asyn
   expect((await app.inject({ url: '/api/tasks/missing/model-usage', headers })).statusCode).toBe(404);
   expect((await app.inject({ url: `/api/tasks/${first.taskId}/model-usage` })).statusCode).toBe(401);
 });
+test('GET /api/model-usage returns batched per-task totals and validates task ids', async () => {
+  const first = row('qodercli', 'a', day(0), 10);
+  row('qodercli', 'b', day(0), 20, first.taskId);
+  const other = row('qodercli', 'a', day(0), 30);
+  const response = await app.inject({ url: `/api/model-usage?taskIds=${first.taskId},${other.taskId}`, headers });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual([
+    { taskId: first.taskId, totalTokens: 15 + 30, measured: true, model: 'b' },
+    { taskId: other.taskId, totalTokens: 45, measured: true, model: 'a' },
+  ]);
+  expect((await app.inject({ url: '/api/model-usage?taskIds=', headers })).statusCode).toBe(400);
+  expect((await app.inject({ url: '/api/model-usage?taskIds=missing', headers })).statusCode).toBe(404);
+});
+
 test('GET models fills calibrated and tokens7d without counting cached/reasoning twice', async () => {
   row('qodercli', 'a', day(0), 100);
   row('qodercli', 'a', day(6), 200);

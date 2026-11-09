@@ -11,35 +11,48 @@ import { ResizeHandle } from '../components/ResizeHandle.js';
 import { usePaneSize } from '../components/usePaneSize.js';
 import { copyText, errorMessage, openLocation, isDesktop } from '../desktop.js';
 import { progressOf, progressText } from '../stuck.js';
-import { mergeUsageRows, useTaskDiff, useTaskModelUsage, type FleetState } from '../store.js';
+import { mergeUsageRows, useTaskDiff, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
 import { agentNames, clock, compact, duration } from './model.js';
 import { TokenTab } from './TokenTab.js';
-import type { RunModelUsage } from '../../../shared/model-data.js';
+import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
+import { runOutcomeChip, statusTone } from '../store.js';
 
 const EMPTY_RUNS: Run[] = [];
 const EMPTY_USAGE: RunModelUsage[] = [];
-const statuses: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
+/** Short tool names for the narrow first column. */
+const shortAgentNames: Record<Task['agent'], string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', fake: 'Test' };
+export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
   { id: 'all', en: 'All', vi: 'Tất cả', match: () => true },
+  { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'review' },
   { id: 'running', en: 'Running', vi: 'Đang chạy', match: status => status === 'running' },
   { id: 'waiting', en: 'Waiting', vi: 'Chờ thao tác', match: status => status === 'taken_over' },
   { id: 'queued', en: 'Queued', vi: 'Đang chờ', match: status => status === 'queued' },
-  { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'done' },
-  { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' },
+  // `done` also covers tasks stored by older servers before the review state existed.
+  { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' || status === 'done' },
   { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'interrupted'].includes(status) },
 ];
 
 export function Status({ task }: { task: Task }) {
   const { t } = useLanguage();
-  const label = task.status === 'done' ? t('Review', 'Chờ duyệt') : task.status === 'merged' ? t('Done', 'Đã merge') : task.status === 'running' ? t('Running', 'Đang chạy') : task.status === 'queued' ? t('Queued', 'Đang chờ') : task.status === 'taken_over' ? t('Waiting', 'Tiếp quản') : task.status === 'failed' ? t('Failed', 'Lỗi') : task.status;
-  return <span className={`badge ${['running', 'merged'].includes(task.status) ? 'ok' : task.status === 'done' || task.status === 'taken_over' ? 'warn' : ['failed', 'timeout'].includes(task.status) ? 'bad' : 'plain'}`}>{label}</span>;
+  const label = task.status === 'review' ? t('Review', 'Chờ duyệt') : task.status === 'done' ? t('Done', 'Hoàn tất') : task.status === 'merged' ? t('Merged', 'Đã merge') : task.status === 'running' ? t('Running', 'Đang chạy') : task.status === 'queued' ? t('Queued', 'Đang chờ') : task.status === 'taken_over' ? t('Waiting', 'Tiếp quản') : task.status === 'failed' ? t('Failed', 'Lỗi') : task.status;
+  return <span className={`badge ${statusTone(task.status)}`}>{label}</span>;
+}
+
+/** Outcome of the latest run, shown beside the Review badge. */
+export function RunResultChip({ task, run }: { task: Task; run: Run | null | undefined }) {
+  const { t } = useLanguage();
+  if (task.status !== 'review') return null;
+  const outcome = runOutcomeChip(run, t);
+  return <span className={`run-result ${outcome.tone}`}>{outcome.text}</span>;
 }
 
 interface JobRowProps {
   entry: Task;
   planName: string | undefined;
   latest: Run | undefined;
+  usage: TaskUsageSummary | undefined;
   selected: boolean;
   /** File count, known only for the selected task. */
   files: number | null;
@@ -52,26 +65,31 @@ interface JobRowProps {
  * One row of the job list. Memoized: polling and streamed events re-render the
  * page often, and a row only needs to redraw when one of its own props changed.
  */
-const JobRow = memo(function JobRow({ entry, planName, latest, selected, files, stalled, runError, onSelect }: JobRowProps) {
+const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, files, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
-  const knownTokens = latest != null && (latest.inputTokens != null || latest.outputTokens != null);
-  const totalTokens = (latest?.inputTokens ?? 0) + (latest?.outputTokens ?? 0);
+  const totalTokens = usage?.totalTokens ?? null;
+  const measured = usage?.measured === true;
+  const tokenText = totalTokens === null ? '—' : `${measured ? '≈' : ''}${compact(totalTokens)} token`;
+  const model = latest?.model ?? usage?.model ?? '—';
+  const when = latest?.durationMs ? duration(latest.durationMs) : clock(entry.createdAt);
   return <tr className={selected ? 'sel' : ''} onClick={select}>
-    <td>
-      <button className="rowbtn task-row" aria-pressed={selected} onClick={select}><span className="task-row-title">{entry.title}</span></button>
-      <span className="cellsub" title={entry.branch}>{entry.id} · {planName ?? '—'} · {latest?.durationMs ? duration(latest.durationMs) : clock(entry.createdAt)}</span>
+    <td className="job-tool">
+      <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}</span>
     </td>
-    <td>
-      <span className="agentchip"><Logo agent={entry.agent} small />{agentNames[entry.agent]}</span>
-      {(latest?.model != null || knownTokens) && <span className="cellsub row-usage" title={`${agentNames[entry.agent]} · ${latest?.model ?? '—'}`}>{latest?.model ?? '—'}{knownTokens && ` · ${compact(totalTokens)} token`}</span>}
+    <td className="job-name">
+      <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
+      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${when} · ${model} · ${tokenText}`}>
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span><span className="job-sep">·</span><span className="job-when">{when}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>
+      </span>
     </td>
     <td className="status-cell">
       <Status task={entry} />
+      <RunResultChip task={entry} run={latest} />
       {stalled && <span className="row-flag warn" role="img" aria-label={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')} title={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')}><Icon name="warning" size={13} /></span>}
       {runError !== undefined && <span className="row-flag bad" role="img" aria-label={t('Run history could not be loaded', 'Không tải được lịch sử chạy')} title={`${t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: ${runError}`}><Icon name="warning" size={13} /></span>}
     </td>
-    <td className="num">{files ?? '—'}</td>
+    <td className="num job-files">{files ?? '—'}</td>
   </tr>;
 });
 
@@ -121,8 +139,11 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
 
   const tasks = useMemo(() => [...state.tasks].sort((a, b) => b.createdAt - a.createdAt), [state.tasks]);
   const planById = useMemo(() => new Map(state.plans.map(plan => [plan.id, plan])), [state.plans]);
+  const summaries = useTaskUsageSummaries(tasks.map(task => task.id));
+  const liveSummaries = useMemo(() => summarizeTaskUsage(Object.values(state.modelUsageByTask).flat()), [state.modelUsageByTask]);
+  const usageFor = useCallback((id: string) => liveSummaries.get(id) ?? summaries[id], [liveSummaries, summaries]);
   const visible = useMemo(() => {
-    const match = statuses.find(item => item.id === filter)?.match ?? statuses[0]!.match;
+    const match = jobStatusFilters.find(item => item.id === filter)?.match ?? jobStatusFilters[0]!.match;
     const needle = query.trim().toLowerCase();
     return tasks.filter(task => match(task.status) && (needle === '' || `${task.title} ${task.id} ${planById.get(task.planId)?.name ?? ''}`.toLowerCase().includes(needle)));
   }, [tasks, planById, filter, query]);
@@ -189,13 +210,13 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <div className="eyebrow">{t('Task execution', 'Điều phối công việc')}</div>
         <h1 className="title sm">{t('Jobs', 'Công việc')}</h1>
       </div>
-      <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{statuses.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
+      <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{jobStatusFilters.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
       <label className="job-search"><Icon name="search" size={14} /><input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('Find a job', 'Tìm công việc hoặc dự án')} placeholder={t('Search jobs…', 'Tìm công việc…')} /></label>
       <button className="btn primary" onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
     </header>
     {pageError && <Notice message={pageError} error onRetry={reload} />}
     <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
-      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} selected={entry.id === task?.id} files={entry.id === selectedTaskId ? diffFileCount : null} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
+      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={entry.id === selectedTaskId ? diffFileCount : null} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
     </tbody></table>{!loaded && !error && <p className="empty" role="status">{t('Loading jobs…', 'Đang tải công việc…')}</p>}{loaded && !visible.length && <div className="empty"><h3>{tasks.length ? t('No matching jobs', 'Không có công việc phù hợp') : t('Start a new job', 'Bắt đầu công việc mới')}</h3><p>{t('Choose a repo → Write a request → Review the changes', 'Chọn repo → Viết yêu cầu → Duyệt thay đổi')}</p><button className="btn" onClick={tasks.length ? () => { setFilter('all'); setQuery(''); } : onCreate}>{tasks.length ? t('Clear filters', 'Xoá bộ lọc') : t('Create first job', 'Tạo công việc đầu tiên')}</button></div>}</div></section>
     {!zoom && <ResizeHandle className="jobs-divider" orientation="vertical" label={t('Resize the job list', 'Điều chỉnh độ rộng danh sách công việc')} value={listPane.size} min={listPane.min} max={listPane.max} onChange={listPane.setSize} onReset={listPane.reset} />}
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
@@ -203,7 +224,7 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
         <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span></p>
         <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
-        <div className="detail-title"><h2>{task.title}</h2><Status task={task} /></div>
+        <div className="detail-title"><h2>{task.title}</h2><Status task={task} /><RunResultChip task={task} run={latest} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
         {task.status === 'running' && <ProgressLine row={taskObservation} />}
         <JobCheck run={latest} /><TaskActions key={task.id} task={task} run={latest} baseBranch={plan?.baseBranch ?? ''} terminalHeight={320} onTerminalHeight={() => {}} />

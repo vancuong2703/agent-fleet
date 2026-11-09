@@ -420,9 +420,14 @@ export class Store {
     return toModelUsage(row);
   }
 
-  listModelUsage(f: { runId?: string; taskId?: string; agent?: AgentId; sinceDay?: string }): RunModelUsage[] {
+  listModelUsage(f: { runId?: string; taskId?: string; taskIds?: string[]; agent?: AgentId; sinceDay?: string }): RunModelUsage[] {
     const where: string[] = [];
     const params: DbValue[] = [];
+    if (f.taskIds !== undefined) {
+      if (f.taskIds.length === 0) return [];
+      where.push(`taskId IN (${f.taskIds.map(() => '?').join(', ')})`);
+      params.push(...f.taskIds);
+    }
     for (const column of ['runId', 'taskId', 'agent'] as const) {
       if (f[column] !== undefined) {
         where.push(`${column} = ?`);
