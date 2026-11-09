@@ -3,6 +3,7 @@ import type { Plan } from '../../shared/types.js';
 import {
   checkRepoPath,
   cleanRepoPath,
+  composerTaskBody,
   readComposerPrefs,
   repoValidationFromResponse,
   saveComposerPrefs,
@@ -159,6 +160,25 @@ describe('composer preferences', () => {
     saveComposerPrefs({ agent: 'opencode' }, target);
     expect(written).toEqual([`${COMPOSER_PREFS_KEY}=${JSON.stringify({ agent: 'opencode' })}`]);
     expect(readComposerPrefs(storage({ value: written[0]!.slice(COMPOSER_PREFS_KEY.length + 1) }))).toEqual({ agent: 'opencode' });
+  });
+});
+
+describe('composerTaskBody', () => {
+  const base = { planId: 'p-one', agent: 'codex' as const, title: 'T', brief: 'B' };
+
+  test('sends the picked model', () => {
+    expect(composerTaskBody({ ...base, model: 'gpt-5.1-codex' })).toMatchObject({ model: 'gpt-5.1-codex' });
+  });
+
+  test('omits the model when the default is kept', () => {
+    const body = composerTaskBody({ ...base, model: null });
+    expect('model' in body).toBe(false);
+    expect(composerTaskBody({ ...base, model: '   ' })).not.toHaveProperty('model');
+  });
+
+  test('keeps the optional check command and the AGY policy', () => {
+    const body = composerTaskBody({ ...base, agent: 'agy', checkCmd: 'npm test', commandPolicy: 'check-only', allowedCommands: ['npm test'], model: 'g' });
+    expect(body).toMatchObject({ checkCmd: 'npm test', commandPolicy: 'check-only', allowedCommands: ['npm test'], model: 'g' });
   });
 });
 

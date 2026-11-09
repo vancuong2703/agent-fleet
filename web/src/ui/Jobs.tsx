@@ -11,12 +11,15 @@ import { ResizeHandle } from '../components/ResizeHandle.js';
 import { usePaneSize } from '../components/usePaneSize.js';
 import { copyText, errorMessage, openLocation, isDesktop } from '../desktop.js';
 import { progressOf, progressText } from '../stuck.js';
-import { useTaskDiff, type FleetState } from '../store.js';
+import { mergeUsageRows, useTaskDiff, useTaskModelUsage, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, duration } from './model.js';
+import { agentNames, clock, compact, duration } from './model.js';
+import { TokenTab } from './TokenTab.js';
+import type { RunModelUsage } from '../../../shared/model-data.js';
 
 const EMPTY_RUNS: Run[] = [];
+const EMPTY_USAGE: RunModelUsage[] = [];
 const statuses: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
   { id: 'all', en: 'All', vi: 'Tất cả', match: () => true },
   { id: 'running', en: 'Running', vi: 'Đang chạy', match: status => status === 'running' },
@@ -52,12 +55,17 @@ interface JobRowProps {
 const JobRow = memo(function JobRow({ entry, planName, latest, selected, files, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
+  const knownTokens = latest != null && (latest.inputTokens != null || latest.outputTokens != null);
+  const totalTokens = (latest?.inputTokens ?? 0) + (latest?.outputTokens ?? 0);
   return <tr className={selected ? 'sel' : ''} onClick={select}>
     <td>
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select}><span className="task-row-title">{entry.title}</span></button>
       <span className="cellsub" title={entry.branch}>{entry.id} · {planName ?? '—'} · {latest?.durationMs ? duration(latest.durationMs) : clock(entry.createdAt)}</span>
     </td>
-    <td><span className="agentchip"><Logo agent={entry.agent} small />{agentNames[entry.agent]}</span></td>
+    <td>
+      <span className="agentchip"><Logo agent={entry.agent} small />{agentNames[entry.agent]}</span>
+      {(latest?.model != null || knownTokens) && <span className="cellsub row-usage" title={`${agentNames[entry.agent]} · ${latest?.model ?? '—'}`}>{latest?.model ?? '—'}{knownTokens && ` · ${compact(totalTokens)} token`}</span>}
+    </td>
     <td className="status-cell">
       <Status task={entry} />
       {stalled && <span className="row-flag warn" role="img" aria-label={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')} title={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')}><Icon name="warning" size={13} /></span>}
@@ -100,7 +108,7 @@ const JOBS_DIVIDER = 14;
 
 export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, reload, loadEvents, logState, snapshot, errorCode = null, runErrors = NO_ERRORS, retryRuns }: JobsProps) {
   const { t } = useLanguage(); const [filter, setFilter] = useState('all'); const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<'log' | 'diff' | 'brief'>('log'); const [selectedRuns, setSelectedRuns] = useState<Record<string, string>>({});
+  const [tab, setTab] = useState<'log' | 'diff' | 'brief' | 'token'>('log'); const [selectedRuns, setSelectedRuns] = useState<Record<string, string>>({});
   // Expanded ("zoom"): the list narrows to a title + status strip, and the page
   // head, filters and job meta/actions hide so the log pane gets the full height.
   const [zoom, setZoom] = useState(false);
@@ -128,13 +136,16 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   // The patch is read once per selected task (the tab count needs it) and only
   // polled while the Changes tab is open.
   const diff = useTaskDiff(task?.id ?? null, task?.status ?? null, tab === 'diff');
+  const taskUsage = useTaskModelUsage(task?.id ?? null, tab === 'token');
+  const liveUsage = task ? state.modelUsageByTask[task.id] ?? EMPTY_USAGE : EMPTY_USAGE;
+  const usageRows = useMemo(() => mergeUsageRows(taskUsage.rows, liveUsage), [taskUsage.rows, liveUsage]);
   const selectedTaskId = task?.id ?? null;
   const diffFileCount = diff.loaded ? diff.diff?.files.length ?? null : null;
   const select = useCallback((id: string) => onSelect(id), [onSelect]);
 
   useEffect(() => { if (selectedRun) loadEvents(selectedRun.id); }, [selectedRun?.id, loadEvents]);
   useEffect(() => {
-    const handler = (event: globalThis.KeyboardEvent) => { if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName) || event.ctrlKey || event.altKey || event.metaKey || document.querySelector('[role="dialog"]')) return; const index = ['1', '2', '3'].indexOf(event.key); if (index >= 0) { event.preventDefault(); setTab((['log', 'diff', 'brief'] as const)[index]); } };
+    const handler = (event: globalThis.KeyboardEvent) => { if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName) || event.ctrlKey || event.altKey || event.metaKey || document.querySelector('[role="dialog"]')) return; const index = ['1', '2', '3', '4'].indexOf(event.key); if (index >= 0) { event.preventDefault(); setTab((['log', 'diff', 'brief', 'token'] as const)[index]); } };
     document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
   }, []);
 
@@ -163,8 +174,8 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
     document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
   });
 
-  const tabs = [{ id: 'log', label: t('Log', 'Nhật ký') }, { id: 'diff', label: `${t('Changes', 'Thay đổi')}${diff.loaded ? ` (${diff.diff?.files.length ?? 0})` : ''}` }, { id: 'brief', label: t('Request', 'Yêu cầu') }] as const;
-  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => { const next = event.key === 'ArrowRight' ? (index + 1) % 3 : event.key === 'ArrowLeft' ? (index + 2) % 3 : event.key === 'Home' ? 0 : event.key === 'End' ? 2 : null; if (next !== null) { event.preventDefault(); setTab(tabs[next].id); document.getElementById(`task-tab-${tabs[next].id}`)?.focus(); } };
+  const tabs = [{ id: 'log', label: t('Log', 'Nhật ký') }, { id: 'diff', label: `${t('Changes', 'Thay đổi')}${diff.loaded ? ` (${diff.diff?.files.length ?? 0})` : ''}` }, { id: 'brief', label: t('Request', 'Yêu cầu') }, { id: 'token', label: t('Tokens', 'Token') }] as const;
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => { const count = tabs.length; const next = event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index - 1 + count) % count : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null; if (next !== null) { event.preventDefault(); setTab(tabs[next].id); document.getElementById(`task-tab-${tabs[next].id}`)?.focus(); } };
   const pathAction = async () => { if (!task) return; setLocationError(null); try { if (isDesktop()) await openLocation({ taskId: task.id, action: 'open' }); else await copyText(task.worktreePath); } catch (cause) { setLocationError(errorMessage(cause)); } };
 
   const taskRunError = task ? runErrors[task.id] : undefined;
@@ -191,13 +202,14 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
       <div className="detail-top">
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
         <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span></p>
+        <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
         <div className="detail-title"><h2>{task.title}</h2><Status task={task} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
         {task.status === 'running' && <ProgressLine row={taskObservation} />}
         <JobCheck run={latest} /><TaskActions key={task.id} task={task} run={latest} baseBranch={plan?.baseBranch ?? ''} terminalHeight={320} onTerminalHeight={() => {}} />
       </div>
       <div className="task-tabs-row"><div className="jtabs" role="tablist" aria-label={t('Job details', 'Chi tiết công việc')}>{tabs.map((item, index) => <button className="stab" id={`task-tab-${item.id}`} key={item.id} role="tab" tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls="task-tab-panel" onClick={() => setTab(item.id)} onKeyDown={event => moveTab(event, index)}>{item.label}</button>)}</div><button type="button" className="btn ghost sm zoom-toggle" aria-pressed={zoom} aria-label={zoom ? t('Shrink the log', 'Thu nhỏ nhật ký') : t('Expand the log', 'Phóng to nhật ký')} title={zoom ? t('Back to the two-column split (Esc)', 'Trở lại chia hai cột (Esc)') : t('Hide the header and widen the log', 'Ẩn đầu trang và mở rộng nhật ký')} onClick={toggleZoom}><Icon name={zoom ? 'minimize' : 'maximize'} size={13} /><span>{zoom ? t('Shrink', 'Thu nhỏ') : t('Expand', 'Phóng to')}</span></button></div>
-      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
+      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : tab === 'token' ? <TokenTab agent={task.agent} rows={usageRows} loading={!taskUsage.loaded} error={taskUsage.error} onRetry={taskUsage.reload} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
     </> : <><h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">—</span></h4><div className="empty">{t('Select a job to see its log, changes and request.', 'Chọn công việc để xem nhật ký, thay đổi và yêu cầu.')}</div></>}</section></div>
   </div>;
 }

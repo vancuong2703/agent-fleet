@@ -87,16 +87,18 @@ test('job tabs are keyboard operated, wrap arrows and ignore shortcuts in an inp
   const log = tabs.getByRole('tab', { name: 'Nhật ký', exact: true });
   const diff = tabs.getByRole('tab', { name: /^Thay đổi/ });
   const brief = tabs.getByRole('tab', { name: 'Yêu cầu', exact: true });
+  const token = tabs.getByRole('tab', { name: 'Token', exact: true });
   await page.keyboard.press('2'); await expect(diff).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('3'); await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('4'); await expect(token).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('1'); await expect(log).toHaveAttribute('aria-selected', 'true');
   await log.focus(); await page.keyboard.press('ArrowLeft');
-  await expect(brief).toBeFocused(); await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await expect(token).toBeFocused(); await expect(token).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Home'); await expect(log).toBeFocused();
-  await page.keyboard.press('End'); await expect(brief).toBeFocused();
+  await page.keyboard.press('End'); await expect(token).toBeFocused();
   const search = page.getByRole('textbox', { name: 'Tìm công việc hoặc dự án' });
   await search.fill('123');
-  await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await expect(token).toHaveAttribute('aria-selected', 'true');
 });
 
 test('palette opens, filters, navigates and Escape restores the prior focused control', async ({ page }) => {

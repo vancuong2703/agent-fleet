@@ -97,6 +97,51 @@ describe('api', () => {
       expect.objectContaining({ credentials: 'same-origin' }),
     );
   });
+
+  test('reads the agent model list and asks for a refresh when requested', async () => {
+    const fetchMock = vi.fn(async () => okJson({ agent: 'codex', defaultModel: null, verified: false, fetchedAt: null, models: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.agentModels('codex');
+    await api.agentModels('codex', true);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/agents/codex/models', expect.objectContaining({ credentials: 'same-origin' }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/agents/codex/models?refresh=1', expect.objectContaining({ credentials: 'same-origin' }));
+  });
+
+  test('patches one model and encodes the model id', async () => {
+    const fetchMock = vi.fn(async () => okJson({ id: 'a/b#c' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.patchAgentModel('opencode', 'a/b#c', { hidden: true });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/agents/opencode/models/a%2Fb%23c',
+      expect.objectContaining({ method: 'PATCH', credentials: 'same-origin' }),
+    );
+    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual({ hidden: true });
+  });
+
+  test('reads per-model usage for a task', async () => {
+    const fetchMock = vi.fn(async () => okJson([]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.taskModelUsage('t-1');
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/tasks/t-1/model-usage', expect.objectContaining({ credentials: 'same-origin' }));
+  });
+
+  test('sends a selected model with a new task and leaves it out otherwise', async () => {
+    const fetchMock = vi.fn(async () => okJson({ id: 't' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.createTask({ planId: 'p', agent: 'codex', title: 't', brief: 'b', model: 'gpt-5.1-codex' });
+    await api.createTask({ planId: 'p', agent: 'codex', title: 't', brief: 'b' });
+
+    const bodies = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => JSON.parse(init.body as string));
+    expect(bodies[0]).toMatchObject({ model: 'gpt-5.1-codex' });
+    expect(bodies[1]).not.toHaveProperty('model');
+  });
 });
 
 describe('busUrl', () => {
