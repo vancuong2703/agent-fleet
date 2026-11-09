@@ -1,6 +1,6 @@
 import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
-import { asNumber, asRecord, asString, detectCli, parseJsonRecord } from './util.js';
+import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
 
 /** opencode tool names that write a file to `state.input.path`. */
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
@@ -61,13 +61,17 @@ function createOpencodeParser(): LineParser {
       case 'step_finish': {
         const part = asRecord(record.part);
         if (part) {
-          const event: Extract<FleetEvent, { kind: 'usage' }> = { kind: 'usage' };
-          const costUsd = asNumber(part.cost);
           const tokens = asRecord(part.tokens);
-          const inputTokens = tokens ? asNumber(tokens.input) : undefined;
-          const outputTokens = tokens ? asNumber(tokens.output) : undefined;
-          if (inputTokens !== undefined) event.inputTokens = inputTokens;
-          if (outputTokens !== undefined) event.outputTokens = outputTokens;
+          const event: Extract<FleetEvent, { kind: 'usage' }> = tokens
+            ? usageFrom(tokens, { input: 'input', output: 'output', reasoning: 'reasoning' })
+            : { kind: 'usage' };
+          const cache = tokens ? asRecord(tokens.cache) : null;
+          const cachedInputTokens = cache ? asNumber(cache.read) : undefined;
+          if (cachedInputTokens !== undefined) event.cachedInputTokens = cachedInputTokens;
+          if (event.tokenSource === undefined && cachedInputTokens !== undefined && cachedInputTokens > 0) {
+            event.tokenSource = 'reported';
+          }
+          const costUsd = asNumber(part.cost);
           if (costUsd !== undefined) event.costUsd = costUsd;
           events.push(event);
         }
