@@ -338,10 +338,20 @@ body.resizing { user-select:none; }
 .jobs-head { align-items:flex-end; justify-content:flex-start; gap:8px 14px; margin-bottom:10px; padding-bottom:8px; }
 .jobs-head .eyebrow { margin:0; font-size:0.625rem; line-height:1; }
 .jobs-head h1.title.sm { font-size:1.35rem; line-height:1; height:32px; min-height:32px; display:inline-flex; align-items:center; flex:none; }
-.jobs-head .jbar { flex:1 1 auto; min-width:0; gap:6px; margin-bottom:0; display:flex; align-items:center; height:32px; min-height:32px; }
+.jobs-head .jbar { flex:1 1 auto; min-width:0; gap:6px; margin-bottom:0; display:flex; align-items:center; flex-wrap:wrap; min-height:32px; }
 .jobs-head .jbar .count { margin-left:6px; white-space:nowrap; display:inline-flex; align-items:center; height:32px; }
 .jobs-head .job-search { margin-left:auto; flex:none; height:32px; min-height:32px; }
 .jobs-head .btn { flex:none; height:32px; }
+/* reference.css locks every page head to 54px above 901px. The Jobs head has
+   to grow with its wrapped chip rows instead of painting them over the list. */
+@media(min-width:901px) {
+  .wrap.jobs-page > .jobs-head { height:auto; min-height:54px; }
+}
+@media(min-width:901px) and (max-width:1100px) {
+  /* stacked mode: title + search + New job keep the first line, chips get a full row */
+  .wrap.jobs-page > .jobs-head { flex-wrap:wrap; }
+  .jobs-head .jbar { order:3; flex:1 0 100%; }
+}
 table.jobs thead th { position:sticky; top:0; z-index:1; background:var(--surface); }
 .status-cell { white-space:nowrap; }
 .row-flag { display:inline-flex; vertical-align:middle; margin-left:5px; }
