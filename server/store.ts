@@ -409,6 +409,17 @@ export class Store {
     return toModelUsage(row);
   }
 
+  /** Replace measured tokens with authoritative reports, including unknown fields. */
+  replaceModelUsageTokens(runId: string, model: string, tokens: Pick<RunModelUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens' | 'reasoningTokens' | 'tokenSource'>): RunModelUsage {
+    const row = this.db.prepare(`UPDATE run_model_usage SET
+      inputTokens = ?, cachedInputTokens = ?, outputTokens = ?, reasoningTokens = ?, tokenSource = ?, updatedAt = ?
+      WHERE runId = ? AND model = ? RETURNING *`).get(
+      tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens, tokens.reasoningTokens, tokens.tokenSource, Date.now(), runId, model,
+    ) as Row | undefined;
+    if (!row) throw new Error(`model usage not found: ${runId}/${model}`);
+    return toModelUsage(row);
+  }
+
   listModelUsage(f: { runId?: string; taskId?: string; agent?: AgentId; sinceDay?: string }): RunModelUsage[] {
     const where: string[] = [];
     const params: DbValue[] = [];
