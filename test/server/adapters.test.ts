@@ -264,20 +264,37 @@ describe('opencode parser', () => {
 
     const usage = ofKind(events, 'usage');
     expect(usage).toHaveLength(2);
-    expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(13226);
+    expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(15530);
     expect(usage.every((event) => event.costUsd === 0)).toBe(true);
   });
 
   test('maps cache.read and reasoning tokens', () => {
     const usage = ofKind(parseAll('opencode'), 'usage');
     expect(usage[0]).toMatchObject({
-      inputTokens: 7472,
+      inputTokens: 7728,
       outputTokens: 57,
       cachedInputTokens: 256,
       reasoningTokens: 0,
       tokenSource: 'reported',
     });
     expect(usage[1]).toMatchObject({ cachedInputTokens: 2048, reasoningTokens: 0 });
+  });
+
+  test('opencode input includes cache.read; cached equals cache.read', () => {
+    const parse = getAdapter('opencode').createParser();
+    const usage = ofKind(parse(JSON.stringify({ type: 'step_finish', part: { tokens: { input: 8512, cache: { read: 8832 } } } }), 'stdout'), 'usage');
+    expect(usage).toEqual([{ kind: 'usage', inputTokens: 17344, cachedInputTokens: 8832, tokenSource: 'reported' }]);
+  });
+
+  test.each([
+    [{ input: 12 }, { inputTokens: 12, tokenSource: 'reported' }],
+    [{ cache: { read: 9 } }, { inputTokens: 9, cachedInputTokens: 9, tokenSource: 'reported' }],
+    [{ input: 0, cache: { read: 0 } }, { inputTokens: 0, cachedInputTokens: 0 }],
+    [{}, {}],
+  ])('opencode input preserves available values when fields are absent (%j)', (tokens, expected) => {
+    const parse = getAdapter('opencode').createParser();
+    const usage = ofKind(parse(JSON.stringify({ type: 'step_finish', part: { tokens } }), 'stdout'), 'usage');
+    expect(usage).toEqual([{ kind: 'usage', ...expected }]);
   });
 
   test('maps a non-write tool_use to a tool event', () => {

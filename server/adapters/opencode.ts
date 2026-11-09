@@ -67,7 +67,11 @@ function createOpencodeParser(): LineParser {
             : { kind: 'usage' };
           const cache = tokens ? asRecord(tokens.cache) : null;
           const cachedInputTokens = cache ? asNumber(cache.read) : undefined;
-          if (cachedInputTokens !== undefined) event.cachedInputTokens = cachedInputTokens;
+          if (cachedInputTokens !== undefined) {
+            // OpenCode input excludes cache reads; include them to match Codex input_tokens totals.
+            event.inputTokens = (event.inputTokens ?? 0) + cachedInputTokens;
+            event.cachedInputTokens = cachedInputTokens;
+          }
           if (event.tokenSource === undefined && cachedInputTokens !== undefined && cachedInputTokens > 0) {
             event.tokenSource = 'reported';
           }

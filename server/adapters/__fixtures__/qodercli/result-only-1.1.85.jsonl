@@ -1,0 +1,3 @@
+{"type":"assistant","message":{"id":"flash-1","model":"qfmodel","content":[{"type":"text","text":"Checking the requested change."}]}}
+{"type":"assistant","message":{"id":"flash-2","model":"auto","content":[{"type":"text","text":"The change is ready for review."}]}}
+{"type":"result","total_credits":0.1247,"result":"OK"}
