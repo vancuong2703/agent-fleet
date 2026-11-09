@@ -141,8 +141,18 @@ Bảng mới `quota_samples` có các cột: `runId`, `agent`, `group`, `window`
 - Tỉ lệ là **một số gộp** cho mỗi model, không tách riêng input và output.
 - OpenCode không có hạn mức nên chỉ thống kê token.
 
-**Bước thăm dò (đầu plan):** kiểm tra file session của Codex (`~/.codex/sessions`) có ghi `used_percent` dạng
-số thập phân hay không. Nếu có, dùng nguồn đó thay cho chụp PTY. Phần còn lại của thiết kế giữ nguyên.
+**Kết quả thăm dò (2026-11-09):** file rollout của Codex (`~/.codex/sessions/YYYY/MM/DD/rollout-*-<sessionId>.jsonl`)
+ghi sự kiện `token_count` ở mỗi lượt. Mỗi sự kiện có
+`rate_limits.primary|secondary.{used_percent, window_minutes, resets_at}`: `primary` là khung 300 phút (5h),
+`secondary` là khung 10080 phút (tuần). `used_percent` là số nguyên viết dạng float.
+
+Vì vậy với **Codex**, Fleet đọc file rollout của đúng session của run, sau khi run kết thúc:
+- "trước" = `used_percent` ở sự kiện `token_count` đầu tiên;
+- "sau" = ở sự kiện cuối;
+- không cần mở PTY.
+
+**AGY** vẫn chụp % qua PTY như mô tả ở trên. Nếu Codex không tìm thấy file rollout, dùng PTY làm phương án
+dự phòng.
 
 ### 4.5 Dữ liệu cũ
 
