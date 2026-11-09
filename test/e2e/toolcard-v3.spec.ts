@@ -13,7 +13,7 @@ test('tool cards and their dedicated detail pages preserve quotas, credit totals
   await openTool(page, 'qodercli');
   await expect(page.locator('.tool-page')).toContainText('Pro Trial');
   await expect(page.locator('.tool-page .models .m')).toHaveCount(snapshot.tools[1].lastCheck!.models!.length);
-  const labels = await page.locator('.tool-page .models .mn').allInnerTexts();
+  const labels = await page.locator('.tool-page .models .mn').allTextContents();
   expect(labels.slice(0, 3)).toEqual(['Qwen3.8-Flash', 'DeepSeek-Flash', 'GLM-5.3-Flash']);
   await expect(page.locator('.tool-page .models .mult.free')).toHaveCount(1);
   await expect(page.locator('.tool-page .models .m').first()).toContainText('Đang giảm');

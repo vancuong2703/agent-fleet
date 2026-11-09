@@ -16,6 +16,7 @@ import {
   groupByRepo,
   initialFleetState,
   mergeErrorMessage,
+  mergeUsageRows,
   reduceFleet,
   type RunsLoadState,
   taskActions,
@@ -30,6 +31,7 @@ import type {
   Task,
   TaskStatus,
 } from '../../shared/types.js';
+import type { RunModelUsage } from '../../shared/model-data.js';
 
 function makePlan(id: string, over: Partial<Plan> = {}): Plan {
   return {
@@ -159,6 +161,32 @@ describe('reduceFleet', () => {
     expect(empty.eventsByRun).toEqual({});
     expect(first.eventsByRun['r-1']?.map((event) => event.seq)).toEqual([1]);
     expect(second.eventsByRun['r-1']?.map((event) => event.seq)).toEqual([1, 2]);
+  });
+});
+
+describe('model usage rows', () => {
+  function usageRow(over: Partial<RunModelUsage> = {}): RunModelUsage {
+    return {
+      runId: 'r-1', taskId: 't-1', agent: 'qodercli', model: 'qfmodel', provider: null, day: '2026-11-09',
+      inputTokens: 100, cachedInputTokens: null, outputTokens: 40, reasoningTokens: null,
+      tokenSource: 'reported', credits: null, billable: null, creditSource: null, updatedAt: 0, ...over,
+    };
+  }
+
+  test('keeps per-model rows under their task and upserts by run and model', () => {
+    let state = reduceFleet(initialFleetState(), { type: 'modelUsage', taskId: 't-1', row: usageRow() });
+    state = reduceFleet(state, { type: 'modelUsage', taskId: 't-1', row: usageRow({ inputTokens: 250 }) });
+    state = reduceFleet(state, { type: 'modelUsage', taskId: 't-1', row: usageRow({ model: 'Qwen3.8-Flash' }) });
+
+    const rows = state.modelUsageByTask['t-1']!;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.model === 'qfmodel')!.inputTokens).toBe(250);
+  });
+
+  test('mergeUsageRows prefers the incoming row without duplicating', () => {
+    const merged = mergeUsageRows([usageRow()], [usageRow({ outputTokens: 99 })]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.outputTokens).toBe(99);
   });
 });
 

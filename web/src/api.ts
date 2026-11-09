@@ -11,6 +11,7 @@ import type {
 } from '../../shared/types.js';
 import type { RepositoryValidation } from '../../shared/repository.js';
 import type { LeaderGuide } from '../../shared/leader-guide.js';
+import type { AgentModel, AgentModelList, ModelRates, RunModelUsage } from '../../shared/model-data.js';
 export type { RepositoryValidation } from '../../shared/repository.js';
 import type { ConnectedClient } from '../../shared/connections.js';
 export type { ConnectedClient, ConnectedToolId } from '../../shared/connections.js';
@@ -123,9 +124,18 @@ export const api = {
     checkCmd?: string;
     commandPolicy?: 'ask' | 'check-only' | 'auto';
     allowedCommands?: string[];
+    model?: string;
   }): Promise<Task> => request('/api/tasks', jsonInit('POST', body)),
   task: (id: string): Promise<TaskResult> => request(`/api/tasks/${id}`),
   runs: (id: string): Promise<Run[]> => request(`/api/tasks/${id}/runs`),
+  /** Per-(run, model) usage rows for every run of a task. */
+  taskModelUsage: (id: string): Promise<RunModelUsage[]> => request(`/api/tasks/${id}/model-usage`),
+  /** Model catalogue of one CLI; `refresh` bypasses the server's 24h cache. */
+  agentModels: (agent: AgentId, refresh = false): Promise<AgentModelList> =>
+    request(`/api/agents/${agent}/models${refresh ? '?refresh=1' : ''}`),
+  /** Pin, hide or set the manual rate of one model. */
+  patchAgentModel: (agent: AgentId, model: string, patch: { pinned?: boolean; hidden?: boolean; rates?: ModelRates | null }): Promise<AgentModel> =>
+    request(`/api/agents/${agent}/models/${encodeURIComponent(model)}`, jsonInit('PATCH', patch)),
   /** Every run of every task in one read; older servers answer 404 and the caller falls back to `runs`. */
   allRuns: (): Promise<Run[]> => request('/api/runs'),
   events: (
@@ -136,7 +146,7 @@ export const api = {
 
   wait: (ids: string[], timeoutMs: number): Promise<TaskResult[]> =>
     request('/api/wait', jsonInit('POST', { ids, timeoutMs })),
-  retry: (id: string, body: { agent?: AgentId; note: string; commandPolicy?: 'ask' | 'check-only' | 'auto'; allowedCommands?: string[]; resumeSession?: boolean }): Promise<Run> =>
+  retry: (id: string, body: { agent?: AgentId; note: string; commandPolicy?: 'ask' | 'check-only' | 'auto'; allowedCommands?: string[]; resumeSession?: boolean; model?: string }): Promise<Run> =>
     request(`/api/tasks/${id}/retry`, jsonInit('POST', body)),
   stop: (id: string): Promise<void> => request(`/api/tasks/${id}/stop`, jsonInit('POST')),
   takeover: (id: string): Promise<void> =>

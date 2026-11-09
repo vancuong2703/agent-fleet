@@ -10,6 +10,7 @@ import type {
   TaskStatus,
 } from '../../shared/types.js';
 import { api, ApiError, type DiffResult, type MergeResult } from './api.js';
+import type { RunModelUsage } from '../../shared/model-data.js';
 import type { IconName } from './components/Icon.js';
 import { appStrings } from './strings.js';
 import { connectBus } from './ws.js';
@@ -27,6 +28,8 @@ export interface FleetState {
   tasks: Task[];
   runsByTask: Record<string, Run[]>;
   eventsByRun: Record<string, StoredEvent[]>;
+  /** Per-(run, model) usage rows, keyed by task, pushed live on the bus. */
+  modelUsageByTask: Record<string, RunModelUsage[]>;
   runsLoadState: RunsLoadState;
 }
 
@@ -36,6 +39,7 @@ export function initialFleetState(): FleetState {
     tasks: [],
     runsByTask: {},
     eventsByRun: {},
+    modelUsageByTask: {},
     runsLoadState: { loaded: false, refreshing: true, error: null },
   };
 }
@@ -71,10 +75,20 @@ export function reduceFleet(state: FleetState, message: BusMsg): FleetState {
     }
     case 'event':
       return addEvents(state, message.stored.runId, [message.stored]);
-    case 'modelUsage':
-      // Per-model rows are fetched by the Token tab; the run list does not hold them.
-      return state;
+    case 'modelUsage': {
+      const existing = state.modelUsageByTask[message.taskId] ?? [];
+      const rows = mergeUsageRows(existing, [message.row]);
+      return { ...state, modelUsageByTask: { ...state.modelUsageByTask, [message.taskId]: rows } };
+    }
   }
+}
+
+/** One row per (run, model); the incoming row wins so a live push updates the table. */
+export function mergeUsageRows(base: readonly RunModelUsage[], incoming: readonly RunModelUsage[]): RunModelUsage[] {
+  const merged = new Map<string, RunModelUsage>();
+  for (const row of base) merged.set(`${row.runId}\u0000${row.model}`, row);
+  for (const row of incoming) merged.set(`${row.runId}\u0000${row.model}`, row);
+  return [...merged.values()];
 }
 
 /** Merge events into a run's log, deduplicated and ordered by `seq`. */
@@ -766,5 +780,44 @@ export function useTaskDiff(taskId: string | null, status: TaskStatus | null, ac
   }, [taskId]);
 
   return { diff: current.diff, loaded: current.loaded, error: current.error, reload };
+}
+
+/**
+ * Per-model token rows of one task. The Token tab reads them when it opens and
+ * afterwards the store keeps them fresh from the `modelUsage` bus pushes, so a
+ * live run updates the table without a second fetch.
+ */
+export interface TaskModelUsage {
+  rows: RunModelUsage[];
+  loaded: boolean;
+  error: string | null;
+  reload: () => void;
+}
+
+export function useTaskModelUsage(taskId: string | null, active: boolean): TaskModelUsage {
+  const [entry, setEntry] = useState<{ taskId: string | null; rows: RunModelUsage[]; loaded: boolean; error: string | null }>({ taskId: null, rows: [], loaded: false, error: null });
+  const [attempt, setAttempt] = useState(0);
+  const current = entry.taskId === taskId ? entry : { taskId, rows: [] as RunModelUsage[], loaded: false, error: null };
+
+  useEffect(() => {
+    if (!taskId || !active) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await api.taskModelUsage(taskId);
+        if (!cancelled) setEntry({ taskId, rows, loaded: true, error: null });
+      } catch (cause) {
+        if (!cancelled) setEntry({ taskId, rows: [], loaded: false, error: cause instanceof Error ? cause.message : String(cause) });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [taskId, active, attempt]);
+
+  const reload = useCallback(() => {
+    setEntry({ taskId, rows: [], loaded: false, error: null });
+    setAttempt((value) => value + 1);
+  }, [taskId]);
+
+  return { rows: current.rows, loaded: current.loaded, error: current.error, reload };
 }
 
