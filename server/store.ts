@@ -17,6 +17,7 @@ import type {
 import type { ModelUsageDelta, QuotaSample, RunModelUsage } from '../shared/model-data.js';
 import { newId, slugify } from './ids.js';
 import { files } from './paths.js';
+import { backfillModelUsage } from './usage-backfill.js';
 
 /** Values `node:sqlite` accepts as bound parameters. */
 type DbValue = null | number | string;
@@ -180,6 +181,12 @@ export class Store {
     if (!runColumns.some(column => column.name === 'commandPolicy')) this.db.exec("ALTER TABLE runs ADD COLUMN commandPolicy TEXT NOT NULL DEFAULT 'ask'");
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
     if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
+    // One-time import of pre-existing usage from the JSONL logs; the flag lives in the database.
+    const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
+    if (version < 1) {
+      backfillModelUsage(this);
+      this.db.exec('PRAGMA user_version = 1');
+    }
   }
 
   /** Close the connection (and its WAL handles). */
