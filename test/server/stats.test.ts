@@ -39,6 +39,7 @@ function run(
     taskId: over.taskId,
     attempt: over.attempt,
     agent: over.agent,
+    model: over.model ?? null,
     brief: over.brief ?? 'b',
     note: over.note ?? null,
     status: over.status ?? 'done',

@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import type {
+  AgentId,
   ErrorCategory,
   FleetEvent,
   Plan,
@@ -12,6 +14,7 @@ import type {
   Task,
   TaskStatus,
 } from '../shared/types.js';
+import type { ModelUsageDelta, QuotaSample, RunModelUsage } from '../shared/model-data.js';
 import { newId, slugify } from './ids.js';
 import { files } from './paths.js';
 
@@ -39,6 +42,7 @@ const RUN_COLUMNS = [
   'taskId',
   'attempt',
   'agent',
+  'model',
   'brief',
   'note',
   'status',
@@ -56,6 +60,16 @@ const RUN_COLUMNS = [
   'sessionId',
   'commandPolicy',
   'allowedCommands',
+] as const;
+
+const MODEL_USAGE_COLUMNS = [
+  'runId', 'taskId', 'agent', 'model', 'provider', 'day', 'inputTokens', 'cachedInputTokens',
+  'outputTokens', 'reasoningTokens', 'tokenSource', 'credits', 'billable', 'creditSource', 'updatedAt',
+] as const;
+
+const QUOTA_SAMPLE_COLUMNS = [
+  'id', 'runId', 'agent', 'model', 'group', 'window', 'beforeUsedPct', 'afterUsedPct',
+  'deltaPct', 'tokens', 'beforeAt', 'afterAt', 'resetAt', 'excluded', 'reason',
 ] as const;
 
 /** `id` is never patched: it is the primary key used to locate the row. */
@@ -121,6 +135,41 @@ export class Store {
         errorCategory TEXT,
         sessionId     TEXT
       );
+      CREATE TABLE IF NOT EXISTS run_model_usage (
+        runId             TEXT NOT NULL,
+        taskId            TEXT NOT NULL,
+        agent             TEXT NOT NULL,
+        model             TEXT NOT NULL,
+        provider          TEXT,
+        day               TEXT NOT NULL,
+        inputTokens       INTEGER,
+        cachedInputTokens INTEGER,
+        outputTokens      INTEGER,
+        reasoningTokens   INTEGER,
+        tokenSource       TEXT NOT NULL,
+        credits           REAL,
+        billable          INTEGER,
+        creditSource      TEXT,
+        updatedAt         INTEGER NOT NULL,
+        PRIMARY KEY (runId, model)
+      );
+      CREATE TABLE IF NOT EXISTS quota_samples (
+        id            TEXT PRIMARY KEY,
+        runId         TEXT NOT NULL,
+        agent         TEXT NOT NULL,
+        model         TEXT NOT NULL,
+        "group"       TEXT NOT NULL,
+        "window"      TEXT NOT NULL,
+        beforeUsedPct REAL NOT NULL,
+        afterUsedPct  REAL NOT NULL,
+        deltaPct      REAL NOT NULL,
+        tokens        INTEGER NOT NULL,
+        beforeAt      INTEGER NOT NULL,
+        afterAt       INTEGER NOT NULL,
+        resetAt       INTEGER,
+        excluded      INTEGER NOT NULL,
+        reason        TEXT
+      );
       CREATE INDEX IF NOT EXISTS idx_tasks_planId ON tasks (planId);
       CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
       CREATE INDEX IF NOT EXISTS idx_runs_taskId ON runs (taskId, attempt);
@@ -130,6 +179,7 @@ export class Store {
     const runColumns = this.db.prepare('PRAGMA table_info(runs)').all() as Row[];
     if (!runColumns.some(column => column.name === 'commandPolicy')) this.db.exec("ALTER TABLE runs ADD COLUMN commandPolicy TEXT NOT NULL DEFAULT 'ask'");
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
+    if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
   }
 
   /** Close the connection (and its WAL handles). */
@@ -244,7 +294,7 @@ export class Store {
 
   // ── runs ─────────────────────────────────────────────────────────────────
 
-  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null }): Run {
+  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null }): Run {
     const maxRow = this.db
       .prepare('SELECT MAX(attempt) AS maxAttempt FROM runs WHERE taskId = ?')
       .get(r.taskId) as Row | undefined;
@@ -255,6 +305,7 @@ export class Store {
       taskId: r.taskId,
       attempt,
       agent: r.agent,
+      model: r.model ?? null,
       brief: r.brief,
       note: r.note,
       status: 'queued',
@@ -324,6 +375,66 @@ export class Store {
     const run = this.getRun(id);
     if (!run) throw new Error(`run not found: ${id}`);
     return run;
+  }
+
+  // ── model usage and quota samples ────────────────────────────────────────
+
+  addModelUsage(d: ModelUsageDelta): RunModelUsage {
+    const usage: RunModelUsage = { ...d, updatedAt: Date.now() };
+    const row = this.db.prepare(`
+      INSERT INTO run_model_usage (${MODEL_USAGE_COLUMNS.join(', ')})
+      VALUES (${placeholders(MODEL_USAGE_COLUMNS.length)})
+      ON CONFLICT(runId, model) DO UPDATE SET
+        taskId = excluded.taskId,
+        agent = excluded.agent,
+        provider = COALESCE(excluded.provider, run_model_usage.provider),
+        inputTokens = CASE WHEN excluded.inputTokens IS NOT NULL THEN COALESCE(run_model_usage.inputTokens, 0) + excluded.inputTokens ELSE run_model_usage.inputTokens END,
+        cachedInputTokens = CASE WHEN excluded.cachedInputTokens IS NOT NULL THEN COALESCE(run_model_usage.cachedInputTokens, 0) + excluded.cachedInputTokens ELSE run_model_usage.cachedInputTokens END,
+        outputTokens = CASE WHEN excluded.outputTokens IS NOT NULL THEN COALESCE(run_model_usage.outputTokens, 0) + excluded.outputTokens ELSE run_model_usage.outputTokens END,
+        reasoningTokens = CASE WHEN excluded.reasoningTokens IS NOT NULL THEN COALESCE(run_model_usage.reasoningTokens, 0) + excluded.reasoningTokens ELSE run_model_usage.reasoningTokens END,
+        tokenSource = excluded.tokenSource,
+        credits = CASE WHEN excluded.credits IS NOT NULL THEN COALESCE(run_model_usage.credits, 0) + excluded.credits ELSE run_model_usage.credits END,
+        billable = COALESCE(excluded.billable, run_model_usage.billable),
+        creditSource = COALESCE(excluded.creditSource, run_model_usage.creditSource),
+        updatedAt = excluded.updatedAt
+      RETURNING *
+    `).get(...MODEL_USAGE_COLUMNS.map(c => toDb(usage[c]))) as Row;
+    return toModelUsage(row);
+  }
+
+  listModelUsage(f: { runId?: string; taskId?: string; agent?: AgentId; sinceDay?: string }): RunModelUsage[] {
+    const where: string[] = [];
+    const params: DbValue[] = [];
+    for (const column of ['runId', 'taskId', 'agent'] as const) {
+      if (f[column] !== undefined) {
+        where.push(`${column} = ?`);
+        params.push(f[column]);
+      }
+    }
+    if (f.sinceDay !== undefined) {
+      where.push('day >= ?');
+      params.push(f.sinceDay);
+    }
+    const sql = 'SELECT * FROM run_model_usage' +
+      (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') + ' ORDER BY rowid ASC';
+    return (this.db.prepare(sql).all(...params) as Row[]).map(toModelUsage);
+  }
+
+  addQuotaSample(s: Omit<QuotaSample, 'id'>): QuotaSample {
+    const sample: QuotaSample = { ...s, id: randomUUID() };
+    this.db.prepare(`
+      INSERT INTO quota_samples (${QUOTA_SAMPLE_COLUMNS.map(c => `"${c}"`).join(', ')})
+      VALUES (${placeholders(QUOTA_SAMPLE_COLUMNS.length)})
+    `).run(...QUOTA_SAMPLE_COLUMNS.map(c => toDb(sample[c])));
+    return sample;
+  }
+
+  /** Samples completed within the requested window, including excluded samples. */
+  listQuotaSamples(f: { agent: AgentId; sinceMs: number }): QuotaSample[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM quota_samples WHERE agent = ? AND afterAt >= ? ORDER BY rowid ASC',
+    ).all(f.agent, f.sinceMs) as Row[];
+    return rows.map(toQuotaSample);
   }
 
   // ── events (JSONL log) ───────────────────────────────────────────────────
@@ -474,6 +585,7 @@ function toRun(row: Row): Run {
     taskId: String(row.taskId),
     attempt: Number(row.attempt),
     agent: String(row.agent) as Run['agent'],
+    model: nullableString(row.model),
     brief: String(row.brief),
     note: nullableString(row.note),
     status: String(row.status) as RunStatus,
@@ -491,6 +603,46 @@ function toRun(row: Row): Run {
     sessionId: nullableString(row.sessionId),
     commandPolicy: row.commandPolicy === 'auto' || row.commandPolicy === 'check-only' ? row.commandPolicy : 'ask',
     allowedCommands: parseCommands(row.allowedCommands),
+  };
+}
+
+function toModelUsage(row: Row): RunModelUsage {
+  return {
+    runId: String(row.runId),
+    taskId: String(row.taskId),
+    agent: String(row.agent) as AgentId,
+    model: String(row.model),
+    provider: nullableString(row.provider),
+    day: String(row.day),
+    inputTokens: nullableNumber(row.inputTokens),
+    cachedInputTokens: nullableNumber(row.cachedInputTokens),
+    outputTokens: nullableNumber(row.outputTokens),
+    reasoningTokens: nullableNumber(row.reasoningTokens),
+    tokenSource: String(row.tokenSource) as RunModelUsage['tokenSource'],
+    credits: nullableNumber(row.credits),
+    billable: nullableBoolean(row.billable),
+    creditSource: nullableString(row.creditSource) as RunModelUsage['creditSource'],
+    updatedAt: Number(row.updatedAt),
+  };
+}
+
+function toQuotaSample(row: Row): QuotaSample {
+  return {
+    id: String(row.id),
+    runId: String(row.runId),
+    agent: String(row.agent) as AgentId,
+    model: String(row.model),
+    group: String(row.group),
+    window: String(row.window) as QuotaSample['window'],
+    beforeUsedPct: Number(row.beforeUsedPct),
+    afterUsedPct: Number(row.afterUsedPct),
+    deltaPct: Number(row.deltaPct),
+    tokens: Number(row.tokens),
+    beforeAt: Number(row.beforeAt),
+    afterAt: Number(row.afterAt),
+    resetAt: nullableNumber(row.resetAt),
+    excluded: Boolean(row.excluded),
+    reason: nullableString(row.reason),
   };
 }
 

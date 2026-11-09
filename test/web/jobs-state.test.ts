@@ -9,7 +9,7 @@ import { buildLogRows, describeFailure, extendLogRows, loadRuns } from '../../we
 import type { FleetEvent, Run, StoredEvent } from '../../shared/types.js';
 
 const run = (id: string, taskId: string): Run => ({
-  id, taskId, agent: 'fake', attempt: 1, brief: '', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1, durationMs: 1,
+  id, taskId, agent: 'fake', model: null, attempt: 1, brief: '', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1, durationMs: 1,
   checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null,
 });
 

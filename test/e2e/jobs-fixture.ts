@@ -18,7 +18,7 @@ export async function mockLongJobs(page: Page, options: Options = {}) {
     status: statuses[index % statuses.length], branch: `fleet/layout/${index}`, worktreePath: `C:\\fixture\\layout\\${index}`, checkCmd: null, createdAt: now - index * 60_000, finishedAt: index ? now : null,
   }));
   const runs: Run[] = tasks.map((task, index) => ({
-    id: `r-lay-${100 + index}`, taskId: task.id, agent: task.agent, attempt: 1, brief: 'Layout fixture', note: null, status: task.status === 'merged' ? 'done' : task.status as Run['status'], pid: null,
+    id: `r-lay-${100 + index}`, taskId: task.id, agent: task.agent, model: null, attempt: 1, brief: 'Layout fixture', note: null, status: task.status === 'merged' ? 'done' : task.status as Run['status'], pid: null,
     exitCode: null, startedAt: task.createdAt, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null,
   }));
   const events = (runId: string): StoredEvent[] => Array.from({ length: options.events ?? EVENT_COUNT }, (_, index) => ({ runId, seq: index + 1, ts: now + index, event: { kind: 'message', text: `${index} ${LONG_LINE}` } }));

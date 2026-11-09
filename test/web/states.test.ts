@@ -14,6 +14,7 @@ function makeRun(id = 'r-1'): Run {
     taskId: 't-1',
     attempt: 1,
     agent: 'fake',
+    model: null,
     brief: 'raw fixture',
     note: null,
     status: 'done',
