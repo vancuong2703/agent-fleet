@@ -1,6 +1,6 @@
 {
   "name": "agent-fleet",
-  "version": "2.7.4",
+  "version": "2.7.6",
   "description": "Lightweight Windows workspace for local coding agents",
   "scripts": {
     "test": "vitest run",

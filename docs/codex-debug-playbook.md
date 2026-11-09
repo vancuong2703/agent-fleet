@@ -61,7 +61,7 @@ Rút ra từ quá trình rà soát Agent Fleet 2.2.0 ngày 03/11/2026. Đọc tr
 ## 6. Bảo mật
 - Không log, snapshot hay commit token. `~/.codex/auth.json` chỉ được decode claim cần thiết và bỏ phần còn lại.
   Thêm test khẳng định output không chứa `eyJ` hay `sk-`.
-- Chỉ gọi HTTP tới loopback cho các pool cục bộ (harbor 20130, routeway 20131).
+- Chỉ gọi HTTP tới loopback cho các pool cục bộ (harbor 20130).
 
 ## 7. Checklist trước khi báo xong
 - [ ] `npx tsc --noEmit` pass

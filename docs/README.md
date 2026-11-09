@@ -4,6 +4,8 @@
 - [Cài đặt, cấu hình và phát triển](../README.md)
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
 - [Kế hoạch Calm UI — 06/11/2026 (chờ duyệt triển khai)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
+- [Đồng bộ nền và khoảng cách Jobs khi thu nhỏ cửa sổ 2.7.6](releases/2.7.6.md)
+- [Sửa header Jobs và card Dashboard tràn/chồng ở cửa sổ thấp, hẹp 2.7.5](releases/2.7.5.md)
 - [Căn giữa icon Check và đổi viền chạy sang xám trong 2.7.4](releases/2.7.4.md)
 - [Sửa viền SVG xanh chạy dọc mép viên thuốc nút Check & giữ hiệu ứng khi Reduced Motion 2.7.3](releases/2.7.3.md)
 - [Viền xanh chạy quanh nút Check khi đang kiểm tra 2.7.2](releases/2.7.2.md)

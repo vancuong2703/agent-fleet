@@ -411,8 +411,7 @@ table.jobs thead th { position:sticky; top:0; z-index:1; background:var(--surfac
 }
 /* stacked panels: the page scrolls, so the head (title, filters, search) sticks to the top */
 @media(max-width:1100px) {
-  .wrap.jobs-page { padding-top:0; }
-  .jobs-head { position:sticky; top:0; z-index:6; background:var(--bg); padding-top:14px; }
+  .jobs-head { position:sticky; top:0; z-index:6; background:var(--canvas-bg,var(--bg)); }
   .jobs-page .detail .panes { flex-basis:300px; }
 }
 @media(max-width:560px) {

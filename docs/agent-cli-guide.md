@@ -46,7 +46,6 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   |---|---|
   | `tokenharbor/deepseek-v4.1-flash:free` | Bản free |
   | `harbor-pool/deepseek-v4.1-flash:free` | Đi qua pool cục bộ 127.0.0.1:20130, xoay vòng 13 key |
-  | `routeway/deepseek-v4.1-flash:free` | Giới hạn 200 request/ngày/key |
   | `opencode/deepseek-v4.1-flash(-free)` | |
   | `opencode/deepseek-v4-pro` | |
 
@@ -84,8 +83,8 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 
 ## 7. harbor-key (pool key cho OpenCode)
 - Chỉ dùng các cách đọc:
-  - `GET http://127.0.0.1:20130/stats`, `GET http://127.0.0.1:20131/stats`, `/health`
-  - `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%USERPROFILE%\.config\opencode\harbor-key.ps1" list [-Pool routeway]`
+  - `GET http://127.0.0.1:20130/stats`, `/health`
+  - `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%USERPROFILE%\.config\opencode\harbor-key.ps1" list`
 - **Không chạy** `check` (gửi request thật lên upstream) hay `add/remove/date/exhaust/reset/set` (ghi file).
 
 ## 8. Quy tắc chung khi gọi CLI

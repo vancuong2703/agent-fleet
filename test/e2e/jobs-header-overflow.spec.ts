@@ -152,6 +152,7 @@ for (const language of ['en', 'vi'] as const) {
 test('the stacked header stays sticky while the page scrolls', async ({ page }) => {
   await openJobsPage(page, { width: 1024, height: 625 }, 'en', 'light');
   const wrap = page.locator('.wrap.jobs-page');
+  const initialHeaderTop = await page.locator('.jobs-head').evaluate(el => Math.round(el.getBoundingClientRect().top));
   await wrap.evaluate(el => { el.scrollTop = 240; });
   const state = await page.evaluate(() => {
     const scroller = document.querySelector('.wrap.jobs-page') as HTMLElement;
@@ -159,8 +160,8 @@ test('the stacked header stays sticky while the page scrolls', async ({ page }) 
     return { scrollTop: scroller.scrollTop, scrollportTop: Math.round(scroller.getBoundingClientRect().top), stickyTop: Math.round(box.top), stickyBottom: Math.round(box.bottom), innerHeight };
   });
   expect(state.scrollTop, JSON.stringify(state)).toBeGreaterThanOrEqual(200);
-  // Sticky pins to the scrollport (the wrap starts below the 59px topbar), not the viewport.
-  expect(state.stickyTop, JSON.stringify(state)).toBe(state.scrollportTop);
+  // Sticky preserves the shared page inset instead of moving with the list.
+  expect(state.stickyTop, JSON.stringify(state)).toBe(initialHeaderTop);
   expect(state.stickyBottom, JSON.stringify(state)).toBeLessThanOrEqual(state.innerHeight);
   await wrap.evaluate(el => { el.scrollTop = 0; });
   await expectHeaderIntact(page, 'after scrolling back to the top');
@@ -175,6 +176,44 @@ for (const width of [375, 768, 1440]) {
       await expectHeaderIntact(page, `${width} ${theme}`);
       await expectControlsUsable(page, language);
       await screenshot(page, `jobs-header-${width}-${language}-${theme}`);
+    });
+  }
+}
+
+for (const width of [375, 768, 1024, 1440]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Jobs shares the page frame at ${width}px in ${theme}`, async ({ page }) => {
+      await openJobsPage(page, { width, height: 812 }, 'en', theme);
+      const frame = (selector: string) => page.locator(selector).evaluate(wrap => {
+        const head = wrap.querySelector('.head')!;
+        let surface: Element | null = head;
+        let background = 'transparent';
+        while (surface) {
+          background = getComputedStyle(surface).backgroundColor;
+          if (background !== 'transparent' && background !== 'rgba(0, 0, 0, 0)') break;
+          surface = surface.parentElement;
+        }
+        return {
+          paddingTop: getComputedStyle(wrap).paddingTop,
+          headerOffset: head.getBoundingClientRect().top - wrap.getBoundingClientRect().top,
+          background,
+        };
+      });
+      const jobs = await frame('.jobs-page');
+      await screenshot(page, `jobs-frame-${width}-${theme}`);
+      for (const [name, selector] of [
+        ['Terminal', '.terminal-page'],
+        ['Compare', '.compare-page'],
+        ['Resources & usage', '.resources-page'],
+      ] as const) {
+        if (width <= 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+        await page.getByRole('button', { name, exact: true }).click();
+        await expect(page.locator(`${selector} > .head`)).toBeVisible();
+        const reference = await frame(selector);
+        expect.soft(jobs.paddingTop, `Jobs and ${name} use the same top spacing`).toBe(reference.paddingTop);
+        expect.soft(jobs.headerOffset, `Jobs and ${name} start at the same inset`).toBeCloseTo(reference.headerOffset, 0);
+        expect.soft(jobs.background, `Jobs and ${name} use the same header surface`).toBe(reference.background);
+      }
     });
   }
 }
