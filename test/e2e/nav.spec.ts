@@ -9,7 +9,7 @@ function taskOf(id: string, title: string, status: TaskStatus, createdAt: number
   return { id, planId: PLAN.id, title, agent: 'fake', status, branch: `fleet/nav/${id}`, worktreePath: `C:\\worktrees\\${id}`, checkCmd: null, createdAt, finishedAt: null };
 }
 const TASKS = [taskOf('t-nav-run', 'Đang chạy kiểm thử', 'running', 4), taskOf('t-nav-queue', 'Chờ máy rảnh', 'queued', 3), taskOf('t-nav-review', 'Duyệt thay đổi', 'done', 2), taskOf('t-nav-fail', 'Lỗi khi merge', 'failed', 1)];
-const RUN: Run = { id: 'r-nav', taskId: 't-nav-run', attempt: 1, agent: 'fake', brief: 'synthetic request', note: null, status: 'running', pid: null, exitCode: null, startedAt: 0, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
+const RUN: Run = { id: 'r-nav', taskId: 't-nav-run', attempt: 1, agent: 'fake', model: null, brief: 'synthetic request', note: null, status: 'running', pid: null, exitCode: null, startedAt: 0, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname === '/api/plans', route => route.fulfill({ json: [PLAN] }));

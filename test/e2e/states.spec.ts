@@ -10,7 +10,7 @@ async function login(page: Page) { await page.goto(`/auth?token=${encodeURICompo
 async function jobs(page: Page) { await page.getByRole('button', { name: 'Công việc', exact: true }).click(); }
 async function mockFinishedTask(page: Page, events: Parameters<Page['route']>[1]) {
   const task: Task = { id: 't-state-log', planId: 'p-state', title: 'Synthetic log state', agent: 'fake', status: 'done', branch: 'fleet/synthetic/t-state-log', worktreePath: 'C:\\worktrees\\t-state-log', checkCmd: null, createdAt: 0, finishedAt: 1000 };
-  const run: Run = { id: 'r-state-log', taskId: task.id, attempt: 1, agent: 'fake', brief: 'synthetic', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1000, durationMs: 1000, checkPassed: true, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
+  const run: Run = { id: 'r-state-log', taskId: task.id, attempt: 1, agent: 'fake', model: null, brief: 'synthetic', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1000, durationMs: 1000, checkPassed: true, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
   await page.route(url => url.pathname === '/api/plans', route => route.fulfill({ json: [] }));
   await page.route(url => url.pathname === '/api/tasks', route => route.fulfill({ json: [task] }));
   await page.route(url => url.pathname === `/api/tasks/${task.id}/runs`, route => route.fulfill({ json: [run] }));

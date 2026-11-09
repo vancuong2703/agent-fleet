@@ -65,6 +65,7 @@ function makeRun(id: string, over: Partial<Run> = {}): Run {
     taskId: 't-1',
     attempt: 1,
     agent: 'fake',
+    model: null,
     brief: 'hi',
     note: null,
     status: 'queued',

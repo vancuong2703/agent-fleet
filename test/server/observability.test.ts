@@ -38,7 +38,7 @@ function native(now = Date.now(), processes = [processSample(11, 1)]): Record<st
 }
 
 function run(patch: Partial<Run> = {}): Run {
-  return { id: 'r-one', taskId: 't-one', attempt: 1, agent: 'codex', brief: 'do it', note: null,
+  return { id: 'r-one', taskId: 't-one', attempt: 1, agent: 'codex', model: null, brief: 'do it', note: null,
     status: 'running', pid: 11, exitCode: null, startedAt: Date.now() - 1_000, endedAt: null,
     durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null,
     finalMessage: null, errorCategory: null, sessionId: null, ...patch };

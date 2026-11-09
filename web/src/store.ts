@@ -71,6 +71,9 @@ export function reduceFleet(state: FleetState, message: BusMsg): FleetState {
     }
     case 'event':
       return addEvents(state, message.stored.runId, [message.stored]);
+    case 'modelUsage':
+      // Per-model rows are fetched by the Token tab; the run list does not hold them.
+      return state;
   }
 }
 
