@@ -82,14 +82,22 @@ export function asNumber(value: unknown): number | undefined {
  */
 export function usageFrom(
   record: Record<string, unknown>,
-  keys: { input?: string; output?: string; cost?: string },
+  keys: { input?: string; output?: string; cost?: string; cached?: string; reasoning?: string },
 ): Extract<FleetEvent, { kind: 'usage' }> {
   const event: Extract<FleetEvent, { kind: 'usage' }> = { kind: 'usage' };
   const inputTokens = keys.input === undefined ? undefined : asNumber(record[keys.input]);
   const outputTokens = keys.output === undefined ? undefined : asNumber(record[keys.output]);
+  const cachedInputTokens = keys.cached === undefined ? undefined : asNumber(record[keys.cached]);
+  const reasoningTokens = keys.reasoning === undefined ? undefined : asNumber(record[keys.reasoning]);
   const costUsd = keys.cost === undefined ? undefined : asNumber(record[keys.cost]);
   if (inputTokens !== undefined) event.inputTokens = inputTokens;
+  if (cachedInputTokens !== undefined) event.cachedInputTokens = cachedInputTokens;
   if (outputTokens !== undefined) event.outputTokens = outputTokens;
+  if (reasoningTokens !== undefined) event.reasoningTokens = reasoningTokens;
   if (costUsd !== undefined) event.costUsd = costUsd;
+  // Qoder reports zeros when it has no token accounting; those must stay unreported so the meter can fill them in.
+  if ([inputTokens, cachedInputTokens, outputTokens, reasoningTokens].some((value) => value !== undefined && value > 0)) {
+    event.tokenSource = 'reported';
+  }
   return event;
 }

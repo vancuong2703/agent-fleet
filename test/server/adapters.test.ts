@@ -89,6 +89,18 @@ describe('codex parser', () => {
     expect(usage[0]).toMatchObject({ inputTokens: 37828, outputTokens: 158 });
   });
 
+  test('maps cached and reasoning tokens', () => {
+    const usage = ofKind(parseAll('codex'), 'usage');
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      inputTokens: 37828,
+      cachedInputTokens: 26880,
+      outputTokens: 158,
+      reasoningTokens: 56,
+      tokenSource: 'reported',
+    });
+  });
+
   test('keeps unknown lines as raw', () => {
     const parse = getAdapter('codex').createParser();
     expect(parse('{"type":"turn.started"}', 'stdout')).toEqual([
@@ -112,6 +124,15 @@ describe('qodercli parser', () => {
     const usage = ofKind(events, 'usage');
     expect(usage).toHaveLength(1);
     expect(usage[0].costUsd).toBe(0);
+  });
+
+  test('zero tokens are not reported', () => {
+    const usage = ofKind(parseAll('qodercli'), 'usage');
+    expect(usage.length).toBeGreaterThan(0);
+    for (const event of usage) {
+      if (event.tokenSource !== 'reported') continue;
+      expect((event.inputTokens ?? 0) + (event.outputTokens ?? 0)).toBeGreaterThan(0);
+    }
   });
 
   test('maps a non-file tool_use to a tool event', () => {
@@ -179,8 +200,50 @@ describe('agy parser', () => {
     ]);
 
     const usage = ofKind(events, 'usage');
-    expect(usage).toHaveLength(1);
-    expect(usage[0]).toMatchObject({ inputTokens: 12857, outputTokens: 304 });
+    expect(usage).toHaveLength(3);
+    expect(usage.find((event) => event.usageScope === 'cumulative')).toMatchObject({
+      inputTokens: 12857,
+      outputTokens: 304,
+    });
+  });
+
+  test('maps cache_read and thinking tokens from step_update without double counting result', () => {
+    const usage = ofKind(parseAll('agy'), 'usage');
+    const deltas = usage.filter((event) => event.usageScope === 'delta');
+    expect(deltas).toHaveLength(2);
+    expect(new Set(deltas.map((event) => event.usageId)).size).toBe(2);
+    expect(deltas.every((event) => event.tokenSource === 'reported')).toBe(true);
+    expect(deltas[0]).toMatchObject({
+      inputTokens: 10523,
+      outputTokens: 199,
+      cachedInputTokens: 0,
+      reasoningTokens: 98,
+    });
+    expect(deltas[1]).toMatchObject({
+      inputTokens: 2334,
+      outputTokens: 105,
+      cachedInputTokens: 8469,
+      reasoningTokens: 14,
+    });
+
+    const cumulative = usage.filter((event) => event.usageScope === 'cumulative');
+    expect(cumulative).toHaveLength(1);
+    expect(cumulative[0]).toMatchObject({
+      inputTokens: 12857,
+      outputTokens: 304,
+      cachedInputTokens: 8469,
+      reasoningTokens: 112,
+    });
+
+    // runner.ts adds deltas and overwrites on cumulative: result must not be counted twice.
+    let totalInput = 0;
+    for (const event of usage) {
+      totalInput = event.usageScope === 'cumulative'
+        ? (event.inputTokens ?? totalInput)
+        : totalInput + (event.inputTokens ?? 0);
+    }
+    expect(totalInput).toBe(cumulative[0]?.inputTokens);
+    expect(totalInput).toBeLessThanOrEqual(12857);
   });
 });
 
@@ -198,6 +261,18 @@ describe('opencode parser', () => {
     expect(usage).toHaveLength(2);
     expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(13226);
     expect(usage.every((event) => event.costUsd === 0)).toBe(true);
+  });
+
+  test('maps cache.read and reasoning tokens', () => {
+    const usage = ofKind(parseAll('opencode'), 'usage');
+    expect(usage[0]).toMatchObject({
+      inputTokens: 7472,
+      outputTokens: 57,
+      cachedInputTokens: 256,
+      reasoningTokens: 0,
+      tokenSource: 'reported',
+    });
+    expect(usage[1]).toMatchObject({ cachedInputTokens: 2048, reasoningTokens: 0 });
   });
 
   test('maps a non-write tool_use to a tool event', () => {

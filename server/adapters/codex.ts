@@ -52,7 +52,12 @@ function parseCodexLine(line: string, stream: 'stdout' | 'stderr'): FleetEvent[]
       const usage = asRecord(record.usage);
       return usage === null
         ? [rawEvent(line, stream)]
-        : [usageFrom(usage, { input: 'input_tokens', output: 'output_tokens' })];
+        : [usageFrom(usage, {
+            input: 'input_tokens',
+            cached: 'cached_input_tokens',
+            output: 'output_tokens',
+            reasoning: 'reasoning_output_tokens',
+          })];
     }
     default:
       return [rawEvent(line, stream)];

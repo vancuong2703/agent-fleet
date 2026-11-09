@@ -67,13 +67,13 @@ describe('explicit model and provider usage metadata', () => {
     expect(parse(JSON.stringify({ type: 'step_start', part: { model: { modelID: 'small', providerID: 'vendor' } } }), 'stdout'))
       .toEqual(expect.arrayContaining([{ kind: 'model', model: 'small', provider: 'vendor', source: 'reported' }]));
     expect(usage(parse(JSON.stringify({ type: 'step_finish', part: { cost: 0.5, tokens: { input: 10, output: 2 } } }), 'stdout'))[0])
-      .toEqual({ kind: 'usage', inputTokens: 10, outputTokens: 2, costUsd: 0.5, model: 'small', provider: 'vendor' });
+      .toEqual({ kind: 'usage', inputTokens: 10, outputTokens: 2, tokenSource: 'reported', costUsd: 0.5, model: 'small', provider: 'vendor' });
   });
 
   test('Codex usage without model metadata stays unknown and keeps unparsed lines raw', () => {
     const parse = withMetadata(getAdapter('codex').createParser(), 'codex');
     expect(parse(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 1 } }), 'stdout'))
-      .toEqual([{ kind: 'usage', inputTokens: 5, outputTokens: 1 }]);
+      .toEqual([{ kind: 'usage', inputTokens: 5, outputTokens: 1, tokenSource: 'reported' }]);
     expect(parse('unstructured text', 'stderr')).toEqual([{ kind: 'raw', stream: 'stderr', text: 'unstructured text' }]);
   });
 
