@@ -278,6 +278,14 @@ describe('opencode parser', () => {
     expect(usage[1]).toMatchObject({ cachedInputTokens: 2048, reasoningTokens: 0 });
   });
 
+  test('opencode provider quota error is categorised as quota, not agent', () => {
+    const parse = getAdapter('opencode').createParser();
+    const quota = parse(JSON.stringify({ type: 'error', error: { type: 'provider.quota', message: 'Your Pass allowance for this period is used up' } }), 'stdout');
+    expect(quota).toEqual([{ kind: 'error', text: 'Your Pass allowance for this period is used up', category: 'quota' }]);
+    const other = parse(JSON.stringify({ type: 'error', error: { type: 'tool.failed', message: 'boom' } }), 'stdout');
+    expect(other).toEqual([{ kind: 'error', text: 'boom', category: 'agent' }]);
+  });
+
   test('opencode input includes cache.read; cached equals cache.read', () => {
     const parse = getAdapter('opencode').createParser();
     const usage = ofKind(parse(JSON.stringify({ type: 'step_finish', part: { tokens: { input: 8512, cache: { read: 8832 } } } }), 'stdout'), 'usage');

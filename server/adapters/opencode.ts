@@ -33,6 +33,16 @@ function createOpencodeParser(): LineParser {
         if (text !== undefined) events.push({ kind: 'message', text });
         break;
       }
+      case 'error': {
+        // e.g. {"type":"error","error":{"type":"provider.quota","message":"Your Pass allowance … is used up"}}
+        const error = asRecord(record.error);
+        const type = (error ? asString(error.type) : undefined) ?? '';
+        const text = (error ? asString(error.message) : undefined) ?? (type || 'OpenCode error');
+        const category = /quota|rate.?limit|allowance|insufficient.?(credit|balance)/i.test(`${type} ${text}`) ? 'quota'
+          : /auth|unauthori[sz]ed|api.?key|forbidden/i.test(type) ? 'auth' : 'agent';
+        events.push({ kind: 'error', text, category });
+        break;
+      }
       case 'tool_use': {
         const part = asRecord(record.part);
         const tool = part ? asString(part.tool) : undefined;
