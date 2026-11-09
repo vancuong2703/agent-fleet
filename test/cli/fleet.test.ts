@@ -135,10 +135,11 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(task.agent).toBe('fake');
   });
 
-  test('wait --json returns the raw API result with done status and exit code 0', async () => {
+  test('wait --json returns the raw API result with review status and exit code 0', async () => {
     const task = await run();
     const result = await wait(task.id);
-    expect(result.task.status).toBe('done');
+    expect(result.task.status).toBe('review');
+    expect(result.run).toMatchObject({ status: 'done', checkPassed: null });
     expect(result.run?.finalMessage).toBe('hi');
     expect(result).toEqual(await api(`/api/tasks/${task.id}`));
   });
@@ -163,12 +164,13 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(await readFile(path.join(repo, 'fake.txt'), 'utf8')).toContain('fake agent completed');
   });
 
-  test('wait on a fail task exits 1 and preserves API JSON', async () => {
+  test('wait on a failed run exits 1, leaves the task in review and preserves API JSON', async () => {
     const task = await run('[[fail]] x');
     const response = await cli('wait', task.id, '--json');
     expect(response.code).toBe(1);
     const results: TaskResult[] = JSON.parse(response.stdout);
-    expect(results[0]?.task.status).toBe('failed');
+    expect(results[0]?.task.status).toBe('review');
+    expect(results[0]?.run).toMatchObject({ status: 'failed' });
     expect(response.stdout).toBe(JSON.stringify(results, null, 2) + '\n');
   });
 
@@ -182,6 +184,7 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(human.stdout).toContain('Kiểm tra thất bại');
     expect(human.stdout).toContain(`fleet log ${task.id}`);
     expect((await cli('merge', task.id)).code).toBe(1);
+    expect((await cli('merge', task.id, '--force')).code).toBe(0);
   });
 
   test.each([{ checkPassed: false, errorCategory: null }, { checkPassed: true, errorCategory: 'permission' }])('wait rejects legacy done responses with %j', async (run) => {
@@ -201,13 +204,14 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     }
   });
 
-  test('list shows one task line with status, agent, title, check and duration', async () => {
+  test('list shows one task line with review status, agent, title, check and duration', async () => {
     const task = await run('hi', ['--check', 'exit 0']);
     await wait(task.id);
-    const response = await cli('list', '--plan', task.planId, '--status', 'done');
+    const response = await cli('list', '--plan', task.planId, '--status', 'review');
     expect(response.code, response.stderr).toBe(0);
-    expect(response.stdout.trim()).toMatch(new RegExp(`^${task.id}  done  fake  T3 Toolbar  \\(check ✓, \\d+s\\)$`));
+    expect(response.stdout.trim()).toMatch(new RegExp(`^${task.id}  review  fake  T3 Toolbar  \\(check ✓, \\d+s\\)$`));
     expect(await json('list', '--plan', task.planId, '--status', 'failed')).toEqual([]);
+    expect(await json('list', '--plan', task.planId, '--status', 'done')).toEqual([]);
   });
 
   test('UTF-8 brief files preserve quotes, newlines and Vietnamese text', async () => {
@@ -246,7 +250,7 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     const first = await run('first');
     const second = await run('second');
     const results = await json<TaskResult[]>('wait', first.id, second.id, '--timeout', '90s');
-    expect(results.map((result) => result.task.status)).toEqual(['done', 'done']);
+    expect(results.map((result) => result.task.status)).toEqual(['review', 'review']);
     const events = await json<StoredEvent[]>('log', first.id, '--tail', '2');
     expect(events).toHaveLength(2);
     expect(events).toEqual(await api(`/api/runs/${results[0]!.run!.id}/events?tail=2`));

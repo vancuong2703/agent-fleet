@@ -198,7 +198,7 @@ describe('TaskService', () => {
     expect(task.worktreePath).toBe(files.worktree(path.basename(repo), task.id));
     expect(task.branch).toBe(`fleet/${plan.slug}/${task.id}`);
     const result = await finished(task);
-    expect(result.task.status).toBe('done');
+    expect(result.task.status).toBe('review');
     expect(result.files).toContainEqual({ path: 'fake.txt', added: 1, removed: 0 });
     expect(result.run).toMatchObject({ attempt: 1, status: 'done', exitCode: 0, finalMessage: 'Sửa "lỗi" ở đây\n✓', errorCategory: null });
     expect(result.run!.pid).toBeGreaterThan(0);
@@ -240,8 +240,8 @@ describe('TaskService', () => {
     await service.stop(first.id);
     await running(second);
     expect(store.getTask(third.id)?.status).toBe('queued');
-    expect((await finished(second)).task.status).toBe('done');
-    expect((await finished(third)).task.status).toBe('done');
+    expect((await finished(second)).task.status).toBe('review');
+    expect((await finished(third)).task.status).toBe('review');
   });
 
   test('global limit queues immediately and stop queued never spawns', async () => {
@@ -265,7 +265,7 @@ describe('TaskService', () => {
     expect((await finished(task)).run!.status).toBe('interrupted');
   });
 
-  test('takeOver waits for shutdown, then markDone updates both task and run', async () => {
+  test('takeOver waits for shutdown, then markDone updates run and puts the task in review', async () => {
     const task = await run('[[hang]]');
     await running(task);
     await service.takeOver(task.id);
@@ -273,6 +273,7 @@ describe('TaskService', () => {
     expect(store.latestRun(task.id)?.status).toBe('taken_over');
     await service.markDone(task.id);
     expect((await finished(task)).run!.status).toBe('done');
+    expect(store.getTask(task.id)?.status).toBe('review');
   });
 
   test('merge commits changes, removes worktree and branch, preserves run history', async () => {
@@ -285,12 +286,12 @@ describe('TaskService', () => {
     expect(await service.result(task.id)).toMatchObject({ task: { status: 'merged' }, run: { status: 'done' }, files: [] });
   });
 
-  test('merge refuses a dirty original repo and keeps task done', async () => {
+  test('merge refuses a dirty original repo and keeps task in review', async () => {
     const task = await run();
     await finished(task);
     await writeFile(path.join(repo, 'dirty.txt'), 'keep');
     expect(await service.merge(task.id)).toEqual({ ok: false, reason: 'dirty' });
-    expect(store.getTask(task.id)?.status).toBe('done');
+    expect(store.getTask(task.id)?.status).toBe('review');
     expect(existsSync(task.worktreePath)).toBe(true);
   });
 
@@ -332,7 +333,7 @@ describe('TaskService', () => {
     expect(store.getTask(task.id)?.status).toBe('queued');
 
     const result = await finished(task);
-    expect(result.task.status).toBe('done');
+    expect(result.task.status).toBe('review');
     expect(result.run!.status).toBe('done');
   });
 
@@ -391,7 +392,7 @@ describe('TaskService', () => {
     expect(store.getTask(live.id)?.status).toBe('interrupted');
     await new Promise<void>((resolve) => { if (orphan.exitCode !== null || orphan.signalCode !== null) resolve(); else orphan.once('exit', () => resolve()); });
     expect(isAlive(orphan.pid!)).toBe(false);
-    expect((await finished(queued)).task.status).toBe('done');
+    expect((await finished(queued)).task.status).toBe('review');
     expect(store.readEvents(store.latestRun(queued.id)!.id).filter((e) => e.event.kind === 'message')).toHaveLength(1);
   });
 
@@ -468,7 +469,7 @@ describe('TaskService', () => {
     }
   });
 
-  test('persists usage, session and failed check as a failed run', async () => {
+  test('persists usage, session and failed check as a failed run in review; force merge accepts it', async () => {
     await service.close();
     const data = [
       { type: 'usage', inputTokens: 5, outputTokens: 2, costUsd: 0.1 },
@@ -478,18 +479,59 @@ describe('TaskService', () => {
       ...fakeBacked(id), headless: () => ({ cmd: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(data)})`] }),
     }) });
     const task = await service.run({ planId: plan.id, agent: 'fake', title: 'usage', brief: 'hi', checkCmd: 'exit 1' });
-    expect((await finished(task)).run).toMatchObject({ status: 'failed', errorCategory: 'check', checkPassed: false, inputTokens: 5, outputTokens: 2, costUsd: 0.1, sessionId: 'session-1', finalMessage: 'finished' });
-    await expect(service.merge(task.id)).rejects.toMatchObject({ code: 'invalid_state' });
+    const result = await finished(task);
+    expect(result.task.status).toBe('review');
+    expect(result.run).toMatchObject({ status: 'failed', errorCategory: 'check', checkPassed: false, inputTokens: 5, outputTokens: 2, costUsd: 0.1, sessionId: 'session-1', finalMessage: 'finished' });
+    await expect(service.merge(task.id)).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('--force') });
+    expect(await service.merge(task.id, { force: true })).toEqual({ ok: true });
+    expect(store.getTask(task.id)?.status).toBe('merged');
   });
 
-  test.each([{ checkPassed: false }, { errorCategory: 'permission' as const }])('refuses legacy done runs with %j before committing', async (patch) => {
+  test.each([{ checkPassed: false }, { errorCategory: 'permission' as const }])('refuses risky runs with %j before committing unless forced', async (patch) => {
     const task = await run();
     await finished(task);
     store.updateRun(store.latestRun(task.id)!.id, patch);
     const commit = vi.spyOn(worktree, 'commitAll');
     await expect(service.merge(task.id)).rejects.toMatchObject({ code: 'invalid_state' });
     expect(commit).not.toHaveBeenCalled();
-    expect(store.getTask(task.id)?.status).toBe('done');
+    expect(store.getTask(task.id)?.status).toBe('review');
+    expect(await service.merge(task.id, { force: true })).toEqual({ ok: true });
+    expect(store.getTask(task.id)?.status).toBe('merged');
+  });
+
+  test('legacy done task can still merge without force when its run passed', async () => {
+    const task = await run('hi');
+    await finished(task);
+    store.updateTask(task.id, { status: 'done' });
+    expect(await service.merge(task.id)).toEqual({ ok: true });
+    expect(store.getTask(task.id)?.status).toBe('merged');
+  });
+
+  test('timeout leaves the task in review and interrupted keeps its own status', async () => {
+    config.timeouts = { totalMin: 0.01, idleMin: 0.005 };
+    const timedOut = await run('[[hang]]');
+    const timedOutResult = await finished(timedOut);
+    expect(timedOutResult.run!.status).toBe('timeout');
+    expect(timedOutResult.task.status).toBe('review');
+
+    config.timeouts = { totalMin: 0.15, idleMin: 0.1 };
+    const stopped = await run('[[hang]]');
+    await running(stopped);
+    await service.stop(stopped.id);
+    const stoppedResult = await finished(stopped);
+    expect(stoppedResult.run!.status).toBe('interrupted');
+    expect(stoppedResult.task.status).toBe('interrupted');
+  });
+
+  test('retry and continue work from review', async () => {
+    const task = await run();
+    expect((await finished(task)).task.status).toBe('review');
+    const second = await service.retry(task.id, { note: 'continue from review' });
+    expect(second.attempt).toBe(2);
+    expect((await finished(task)).task.status).toBe('review');
+    const third = await service.retry(task.id, { note: 'continue again' });
+    expect(third.attempt).toBe(3);
+    expect((await finished(task)).task.status).toBe('review');
   });
 
   test('rejects unknown ids and invalid lifecycle transitions', async () => {

@@ -2,7 +2,7 @@ import type { RunModelUsage } from './model-data.js';
 
 export type AgentId = 'codex' | 'qodercli' | 'agy' | 'opencode' | 'fake';
 export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timeout' | 'interrupted' | 'taken_over';
-export type TaskStatus = RunStatus | 'merged' | 'discarded';
+export type TaskStatus = RunStatus | 'review' | 'merged' | 'discarded';
 export type ErrorCategory = 'quota' | 'auth' | 'permission' | 'check' | 'agent' | 'system';
 export type CommandPolicy = 'ask' | 'check-only' | 'auto';
 export type FleetEvent =

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import { TaskActions } from '../../web/src/components/TaskActions.js';
 import { JobCheck } from '../../web/src/ui/JobCheck.js';
+import { RunResultChip, Status, jobStatusFilters } from '../../web/src/ui/Jobs.js';
 
 vi.mock('../../web/src/components/TerminalPanel.js', () => ({ TerminalPanel: () => null }));
 
@@ -17,7 +18,9 @@ import {
   initialFleetState,
   mergeErrorMessage,
   mergeUsageRows,
+  needsForceMerge,
   reduceFleet,
+  runOutcomeChip,
   type RunsLoadState,
   taskActions,
   taskCounts,
@@ -32,6 +35,7 @@ import type {
   TaskStatus,
 } from '../../shared/types.js';
 import type { RunModelUsage } from '../../shared/model-data.js';
+import { summarizeTaskUsage } from '../../shared/model-data.js';
 
 function makePlan(id: string, over: Partial<Plan> = {}): Plan {
   return {
@@ -190,6 +194,66 @@ describe('model usage rows', () => {
   });
 });
 
+describe('review status', () => {
+  test('renders the neutral "Chờ duyệt" badge', () => {
+    const html = renderToStaticMarkup(createElement(Status, { task: taskWith('review') }));
+    expect(html).toContain('Chờ duyệt');
+    expect(html).toContain('badge plain');
+    expect(html).not.toContain('badge warn');
+    expect(html).not.toContain('badge bad');
+  });
+
+  test.each([
+    [{ status: 'done', checkPassed: true }, '✓ Check đạt'],
+    [{ status: 'failed', checkPassed: false, errorCategory: 'check' }, '✗ Check lỗi'],
+    [{ status: 'failed', errorCategory: 'permission' }, '⚠ Lỗi agent'],
+    [{ status: 'timeout' }, '⏱ Hết giờ'],
+    [{ status: 'done', checkPassed: null }, 'Không có check'],
+  ] as const)('shows the latest run outcome %j as %s', (over, text) => {
+    expect(runOutcomeChip(makeRun('r-1', over), (_en, vi) => vi).text).toBe(text);
+  });
+
+  test('renders the outcome chip only next to a review task', () => {
+    const review = renderToStaticMarkup(createElement(RunResultChip, {
+      task: taskWith('review'), run: makeRun('r-1', { status: 'done', checkPassed: true }),
+    }));
+    expect(review).toContain('✓ Check đạt');
+    expect(review).toContain('run-result ok');
+    const merged = renderToStaticMarkup(createElement(RunResultChip, {
+      task: taskWith('merged'), run: makeRun('r-1', { status: 'done', checkPassed: true }),
+    }));
+    expect(merged).toBe('');
+  });
+
+  test('puts the review filter first after All and keeps legacy done separate', () => {
+    expect(jobStatusFilters.map(filter => filter.id)).toEqual(['all', 'review', 'running', 'waiting', 'queued', 'done', 'failed']);
+    expect(jobStatusFilters[1]!.match('review')).toBe(true);
+    expect(jobStatusFilters[1]!.match('done')).toBe(false);
+    expect(jobStatusFilters.find(filter => filter.id === 'done')!.match('done')).toBe(true);
+  });
+});
+
+describe('summarizeTaskUsage', () => {
+  const row = (over: Partial<RunModelUsage>): RunModelUsage => ({
+    runId: 'r-1', taskId: 't-1', agent: 'qodercli', model: 'a', provider: null, day: '2026-11-09',
+    inputTokens: 100, cachedInputTokens: null, outputTokens: 40, reasoningTokens: null,
+    tokenSource: 'reported', credits: null, billable: null, creditSource: null, updatedAt: 0, ...over,
+  });
+
+  test('sums input and output per task and marks measured rows', () => {
+    const summaries = summarizeTaskUsage([
+      row({ model: 'a', inputTokens: 100, outputTokens: 40 }),
+      row({ model: 'b', inputTokens: 300, outputTokens: 10, tokenSource: 'measured' }),
+    ]);
+    expect(summaries.get('t-1')).toEqual({ taskId: 't-1', totalTokens: 450, measured: true, model: 'b' });
+  });
+
+  test('returns null, never zero, when no row reports tokens', () => {
+    const summaries = summarizeTaskUsage([row({ inputTokens: null, outputTokens: null })]);
+    expect(summaries.get('t-1')).toEqual({ taskId: 't-1', totalTokens: null, measured: false, model: null });
+  });
+});
+
 describe('addEvents', () => {
   test('merges by seq, keeps order and ignores duplicates', () => {
     const state = initialFleetState();
@@ -213,6 +277,7 @@ describe('taskCounts', () => {
       taskWith('running', 't-a'),
       taskWith('running', 't-b'),
       taskWith('queued', 't-c'),
+      taskWith('review', 't-r'),
       taskWith('done', 't-d'),
       taskWith('merged', 't-e'),
       taskWith('failed', 't-f'),
@@ -224,7 +289,8 @@ describe('taskCounts', () => {
 
     // The Lỗi chip covers the three statuses a person has to act on; taken_over
     // and discarded need no attention, so they are only ever visible under "all".
-    expect(counts).toEqual({ running: 2, waiting: 1, failed: 3, done: 2 });
+    // Review is its own bucket and must not inflate done or failed.
+    expect(counts).toEqual({ running: 2, waiting: 1, failed: 3, review: 1, done: 2 });
   });
 });
 
@@ -331,7 +397,7 @@ describe('eventText', () => {
 });
 
 describe('taskActions', () => {
-  test.each(['queued', 'merged', 'discarded', 'running', 'taken_over', 'done', 'failed', 'timeout', 'interrupted'] as const)('terminal button visibility for %s', (status) => {
+  test.each(['queued', 'merged', 'discarded', 'running', 'taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'] as const)('terminal button visibility for %s', (status) => {
     const html = renderToStaticMarkup(createElement(TaskActions, { task: taskWith(status), baseBranch: 'main' }));
     const label = status === 'running' ? 'Tiếp quản terminal' : 'Mở terminal';
     expect(html.includes(label)).toBe(!['queued', 'merged', 'discarded'].includes(status));
@@ -339,17 +405,19 @@ describe('taskActions', () => {
   test('maps each status to the actions the task supports', () => {
     expect(taskActions('running')).toEqual(['stop']);
     expect(taskActions('taken_over')).toEqual(['markDone']);
+    expect(taskActions('review')).toEqual(['merge', 'discard']);
     expect(taskActions('done')).toEqual(['merge', 'discard']);
     expect(taskActions('failed')).toEqual(['discard']);
     expect(taskActions('timeout')).toEqual(['discard']);
     expect(taskActions('interrupted')).toEqual(['discard']);
   });
 
-  test('legacy done task cannot offer an enabled merge when its check failed', () => {
-    const html = renderToStaticMarkup(createElement(TaskActions, {
-      task: taskWith('done'), baseBranch: 'main', run: makeRun('r-1', { checkPassed: false }),
-    }));
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Merge<\/button>/);
+  test('a review run with a failed check or agent error needs explicit force', () => {
+    expect(needsForceMerge(makeRun('r-1', { status: 'done', checkPassed: false }))).toBe(true);
+    expect(needsForceMerge(makeRun('r-1', { status: 'done', errorCategory: 'permission' }))).toBe(true);
+    expect(needsForceMerge(makeRun('r-1', { status: 'timeout' }))).toBe(true);
+    expect(needsForceMerge(makeRun('r-1', { status: 'done', checkPassed: true }))).toBe(false);
+    expect(needsForceMerge(null)).toBe(false);
   });
 
   test('header distinguishes a passing fleet check from a blocked agent', () => {

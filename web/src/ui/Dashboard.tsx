@@ -109,8 +109,8 @@ export function Dashboard({
   const dailyBins = useMemo(() => buildDailyTokenSeries(allRuns, 7), [allRuns]);
 
   const warnings = tools.filter(tool => ['warn', 'bad'].includes(toolHealth(tool)));
-  const todaySegs = (['running', 'done', 'queued', 'failed', 'merged', 'interrupted'] as const).map(status => ({ status, count: todayTasks.filter(task => task.status === status).length }));
-  const todayLegend = [{ status: 'running', label: t('running', 'đang chạy') }, { status: 'done', label: t('review', 'chờ duyệt') }, { status: 'failed', label: t('failed', 'lỗi') }].map(item => ({ count: todaySegs.find(seg => seg.status === item.status)!.count, label: item.label })).filter(item => item.count > 0);
+  const todaySegs = (['running', 'review', 'done', 'queued', 'failed', 'merged', 'interrupted'] as const).map(status => ({ status, count: todayTasks.filter(task => task.status === status).length }));
+  const todayLegend = [{ status: 'running', label: t('running', 'đang chạy') }, { status: 'review', label: t('to review', 'chờ duyệt') }, { status: 'done', label: t('done', 'xong') }, { status: 'failed', label: t('failed', 'lỗi') }].map(item => ({ count: todaySegs.find(seg => seg.status === item.status)!.count, label: item.label })).filter(item => item.count > 0);
   const todayCaption = !todayTasks.length ? t('No jobs today yet', 'Chưa có việc nào hôm nay') : todayLegend.length ? todayLegend.map(item => `${item.count} ${item.label}`).join(' · ') : `${todayTasks.length} ${t('jobs', 'việc')}`;
   const [focusedCardId, setFocusedCardId] = useState<DashboardCardId | null>(null);
   const focusBtnRefs = useRef<Partial<Record<DashboardCardId, HTMLButtonElement | null>>>({});
@@ -218,7 +218,7 @@ export function Dashboard({
             <button className="lastjob" disabled={!last} onClick={() => last && onTask(last.id)}>
               <span className="lj-head">
                 <span className="lj-k">{t('Last job', 'Công việc gần nhất')}</span>
-                <span className={`lj-s ${last?.status === 'failed' ? 'bad' : 'ok'}`}>{last?.status ?? '—'}</span>
+                <span className={`lj-s ${last?.status === 'failed' || last?.status === 'timeout' || last?.status === 'interrupted' ? 'bad' : last?.status === 'review' || last?.status === 'queued' ? 'plain' : 'ok'}`}>{last?.status === 'review' ? t('Review', 'Chờ duyệt') : last?.status ?? '—'}</span>
               </span>
               <span className="lj-t" title={last?.title}>
                 {last ? <><b>{last.id}</b> {last.title}</> : t('No jobs yet', 'Chưa có công việc')}
@@ -336,9 +336,11 @@ export function Dashboard({
         <div className="stackbar">
           {todaySegs.map((seg) => {
             const segTone =
-              seg.count > 0 && seg.status === 'failed'
+              seg.count > 0 && (seg.status === 'failed' || seg.status === 'interrupted')
                 ? 'bad'
-                : seg.count > 0 && (seg.status === 'running' || seg.status === 'merged')
+                : seg.count > 0 && seg.status === 'review'
+                ? 'warn'
+                : seg.count > 0 && (seg.status === 'running' || seg.status === 'merged' || seg.status === 'done')
                 ? 'ok'
                 : 'plain';
             return (

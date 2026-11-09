@@ -185,8 +185,8 @@ for (const [action, status] of [['stop', 'interrupted'], ['discard', 'discarded'
   });
 }
 
-program.command('merge <id>').action(async (id: string) => {
-  const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, {});
+program.command('merge <id>').option('--force', 'Merge even when the run has a failed check or agent error').action(async (id: string, opts: { force?: boolean }) => {
+  const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, opts.force ? { force: true } : {});
   output(result, () => console.log(result.ok ? `${id}  merged` : `${id}  merge refused: ${result.reason}${result.files?.length ? `  ${result.files.join(', ')}` : ''}`));
   if (!result.ok) process.exitCode = 1;
 });

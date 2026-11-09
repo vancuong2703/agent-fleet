@@ -23,6 +23,7 @@ import { validateRepository } from './repository-validation.js';
 import { leaderGuide } from './leader-guide.js';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-data.js';
+import { summarizeTaskUsage } from '../shared/model-data.js';
 import { configuredModel } from './adapters/metadata.js';
 import { codexDefaultModel, listAgentModels } from './model-list.js';
 import { readModelPrefs, updateModelPref } from './model-catalog.js';
@@ -30,7 +31,7 @@ import { calibratedRates } from './calibration.js';
 import { usageDay } from './usage-recorder.js';
 
 const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'fake'];
-const statuses = ['queued', 'running', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
+const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
 const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };
 const agent = { type: 'string', enum: agentIds };
@@ -232,6 +233,15 @@ export function buildServer(o: {
       task(request.params.id);
       return store.listModelUsage({ taskId: request.params.id });
     });
+    // Batched per-task totals for the Jobs list: one request instead of one per row.
+    routes.get<{ Querystring: { taskIds: string } }>('/api/model-usage', {
+      schema: { querystring: objectSchema({ taskIds: nonempty }, ['taskIds']) },
+    }, async request => {
+      const ids = [...new Set(request.query.taskIds.split(',').map(id => id.trim()).filter(Boolean))];
+      if (ids.length === 0) throw new FleetError('bad_request', 'taskIds must not be empty');
+      for (const id of ids) task(id);
+      return [...summarizeTaskUsage(store.listModelUsage({ taskIds: ids })).values()];
+    });
     routes.post<{ Body: { repoPath: string } }>('/api/repositories/validate', {
       schema: { body: objectSchema({ repoPath: { type: 'string', minLength: 1, maxLength: 32_767 } }, ['repoPath']) },
     }, async (request) => validateRepository(request.body.repoPath));
@@ -296,7 +306,11 @@ export function buildServer(o: {
         return reply.code(204).send();
       });
     }
-    routes.post<IdParams>('/api/tasks/:id/merge', async (request) => service.merge(request.params.id));
+    routes.post<IdParams & { Body?: { force?: unknown } }>('/api/tasks/:id/merge', async (request) => {
+      const force = request.body && typeof request.body === 'object' ? (request.body as { force?: unknown }).force : undefined;
+      if (force !== undefined && typeof force !== 'boolean') throw new FleetError('bad_request', 'Invalid force flag');
+      return service.merge(request.params.id, { force: force === true });
+    });
     routes.post<{ Body: { ids: string[]; timeoutMs: number } }>('/api/wait', {
       schema: { body: objectSchema({ ids: { type: 'array', items: nonempty }, timeoutMs: { ...nonnegativeInteger, maximum: 2_147_483_647 } }, ['ids', 'timeoutMs']) },
     }, async (request) => service.wait(request.body.ids, request.body.timeoutMs));
@@ -343,7 +357,7 @@ export function buildServer(o: {
         let session;
         try {
           const found = task(taskId);
-          if (!['taken_over', 'done', 'failed', 'timeout', 'interrupted'].includes(found.status)) {
+          if (!['taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'].includes(found.status)) {
             socket.close(1008, `Task ${taskId} is ${found.status}`);
             return;
           }

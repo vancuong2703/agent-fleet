@@ -10,7 +10,7 @@ import type {
   TaskStatus,
 } from '../../shared/types.js';
 import { api, ApiError, type DiffResult, type MergeResult } from './api.js';
-import type { RunModelUsage } from '../../shared/model-data.js';
+import type { RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
 import type { IconName } from './components/Icon.js';
 import { appStrings } from './strings.js';
 import { connectBus } from './ws.js';
@@ -123,6 +123,7 @@ export interface TaskCounts {
   running: number;
   waiting: number;
   failed: number;
+  review: number;
   done: number;
 }
 
@@ -131,6 +132,7 @@ export interface TaskCounts {
  * act on: a failed check, a timeout and an interrupted attempt all need a person.
  */
 export const FILTER_STATUSES = {
+  review: ['review'],
   running: ['running'],
   waiting: ['queued'],
   failed: ['failed', 'timeout', 'interrupted'],
@@ -154,14 +156,16 @@ export function taskCounts(tasks: Task[]): TaskCounts {
   let running = 0;
   let waiting = 0;
   let failed = 0;
+  let review = 0;
   let done = 0;
   for (const task of tasks) {
     if (task.status === 'running') running += 1;
     else if (task.status === 'queued') waiting += 1;
     else if ((FILTER_STATUSES.failed as readonly TaskStatus[]).includes(task.status)) failed += 1;
+    if (task.status === 'review') review += 1;
     if (task.status === 'done' || task.status === 'merged') done += 1;
   }
-  return { running, waiting, failed, done };
+  return { running, waiting, failed, review, done };
 }
 
 export interface Progress {
@@ -819,5 +823,25 @@ export function useTaskModelUsage(taskId: string | null, active: boolean): TaskM
   }, [taskId]);
 
   return { rows: current.rows, loaded: current.loaded, error: current.error, reload };
+}
+
+/**
+ * Batched per-task token totals for the Jobs list. One request covers every
+ * visible task instead of one `/model-usage` call per row.
+ */
+export function useTaskUsageSummaries(taskIds: readonly string[]): Record<string, TaskUsageSummary> {
+  const [summaries, setSummaries] = useState<Record<string, TaskUsageSummary>>({});
+  const key = [...taskIds].sort().join(',');
+  useEffect(() => {
+    if (key === '') { setSummaries({}); return; }
+    let cancelled = false;
+    const load = typeof (api as { usageSummaries?: unknown }).usageSummaries === 'function'
+      ? api.usageSummaries(key.split(',')) : Promise.resolve([] as TaskUsageSummary[]);
+    void load.then((rows) => {
+      if (!cancelled) setSummaries(Object.fromEntries(rows.map(row => [row.taskId, row])));
+    }, () => { if (!cancelled) setSummaries({}); });
+    return () => { cancelled = true; };
+  }, [key]);
+  return summaries;
 }
 

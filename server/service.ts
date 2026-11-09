@@ -37,7 +37,7 @@ interface ActiveAttempt {
 
 /** Mirrors config.ts DEFAULT_NETWORK_MIN for injected configs that omit networkMin. */
 const DEFAULT_NETWORK_MIN = 5;
-const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged']);
+const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged', 'review']);
 const pending = (task: Task): boolean => task.status === 'queued' || task.status === 'running';
 // These are the quota groups exposed by the existing AGY status parser.
 function agyQuotaGroup(model: string): string {
@@ -178,16 +178,18 @@ export class TaskService {
     });
   }
 
-  merge(taskId: string): Promise<MergeResult> {
+  merge(taskId: string, options: { force?: boolean } = {}): Promise<MergeResult> {
     return this.withTask(taskId, async () => {
       await this.prepareWorktree(taskId);
       const task = this.task(taskId);
-      this.requireState(task, new Set(['done']));
-      // Older versions stored done even when checks failed. Reject those runs
-      // before committing the worktree, too.
+      // `done` is accepted for tasks written by older servers.
+      this.requireState(task, new Set(['review', 'done']));
+      // A failed check, an agent error or a timeout must be acknowledged by a
+      // person. The run keeps its true outcome; only the merge gate changes.
       const run = this.latest(taskId);
-      if (run.checkPassed === false || run.errorCategory !== null) {
-        throw new FleetError('invalid_state', 'Task has a failed check or agent error; retry and review before merging');
+      const risky = run.checkPassed === false || run.errorCategory !== null || run.status !== 'done';
+      if (risky && options.force !== true) {
+        throw new FleetError('invalid_state', 'Task has a failed check or agent error; review the run, then retry or pass --force to merge anyway');
       }
       const plan = this.plan(task.planId);
       await commitAll(task.worktreePath, `fleet: ${task.title}`);
@@ -427,7 +429,10 @@ export class TaskService {
     const updated = this.updateRun(run.id, { ...patch, endedAt, durationMs: run.startedAt === null ? null : endedAt - run.startedAt });
     const task = this.task(run.taskId);
     if (this.latest(task.id).id === run.id && task.status !== 'merged' && task.status !== 'discarded') {
-      this.updateTask(task.id, { status: updated.status, finishedAt: endedAt });
+      // A listener reviews every finished result, including a failed check or a
+      // timeout. A newer queued run is not touched: `latest` is that new run.
+      const status = updated.status === 'done' || updated.status === 'failed' || updated.status === 'timeout' ? 'review' : updated.status;
+      this.updateTask(task.id, { status, finishedAt: endedAt });
     }
     this.event(run, { kind: 'status', status: updated.status });
   }

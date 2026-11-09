@@ -36,7 +36,7 @@ async function waitForDone(page: Page, task: Task): Promise<void> {
   });
   expect(response.ok()).toBeTruthy();
   const results = await response.json() as TaskResult[];
-  expect(results[0]?.task.status).toBe('done');
+  expect(results[0]?.task.status).toBe('review');
   await page.getByRole('button', { name: task.title, exact: false }).click();
   await expect(page.locator('.detail-title .badge')).toHaveText('Chờ duyệt');
 }
@@ -69,19 +69,32 @@ test('finished task shows fake.txt and its patch in Diff', async ({ page }) => {
   await expect(page.locator('.diff-pane .diff-add')).toContainText('fake agent completed');
 });
 
-test('failed check is visible and cannot be merged', async ({ page }) => {
+test('failed check lands in review and forces an explicit merge confirmation', async ({ page }) => {
   const task = await createTask(page, 'Failed check smoke', 'UI smoke test', 'exit 1');
   const response = await page.request.post('/api/wait', { data: { ids: [task.id], timeoutMs: 10_000 } });
   expect(response.ok()).toBeTruthy();
   const results = await response.json() as TaskResult[];
+  expect(results[0]?.task.status).toBe('review');
   expect(results[0]?.run).toMatchObject({ status: 'failed', errorCategory: 'check', checkPassed: false });
   await page.getByRole('button', { name: task.title, exact: false }).click();
-  await expect(page.locator('.detail-title .badge')).toHaveText('Lỗi');
+  await expect(page.locator('.detail-title .badge')).toHaveText('Chờ duyệt');
+  await expect(page.locator('.detail-title .run-result')).toHaveText('✗ Check lỗi');
   await expect(page.locator('.job-check')).toHaveText('Kiểm tra: FAIL');
   await expect(page.locator('.kind-line-check .log-text')).toContainText('exit 1');
   await expect(page.locator('.kind-line-error .log-text')).toContainText('[check] Check failed: exit 1');
-  await expect(page.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Mở terminal', exact: true })).toBeVisible();
+  let forceBody: unknown;
+  await page.route('**/api/tasks/*/merge', async route => {
+    forceBody = route.request().postDataJSON();
+    await route.fulfill({ json: { ok: true } });
+  });
+  const merge = page.getByRole('button', { name: 'Merge', exact: true });
+  await expect(merge).toBeEnabled();
+  await merge.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Run này có check lỗi / lỗi agent. Vẫn merge?');
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(forceBody).toEqual({ force: true });
   await page.screenshot({ path: test.info().outputPath('failed-check.png'), fullPage: true });
 });
 

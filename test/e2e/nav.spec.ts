@@ -8,7 +8,7 @@ const PLAN: Plan = { id: 'p-nav', name: 'Kế hoạch điều hướng', slug: '
 function taskOf(id: string, title: string, status: TaskStatus, createdAt: number): Task {
   return { id, planId: PLAN.id, title, agent: 'fake', status, branch: `fleet/nav/${id}`, worktreePath: `C:\\worktrees\\${id}`, checkCmd: null, createdAt, finishedAt: null };
 }
-const TASKS = [taskOf('t-nav-run', 'Đang chạy kiểm thử', 'running', 4), taskOf('t-nav-queue', 'Chờ máy rảnh', 'queued', 3), taskOf('t-nav-review', 'Duyệt thay đổi', 'done', 2), taskOf('t-nav-fail', 'Lỗi khi merge', 'failed', 1)];
+const TASKS = [taskOf('t-nav-run', 'Đang chạy kiểm thử', 'running', 4), taskOf('t-nav-queue', 'Chờ máy rảnh', 'queued', 3), taskOf('t-nav-review', 'Duyệt thay đổi', 'review', 2), taskOf('t-nav-fail', 'Lỗi khi merge', 'failed', 1)];
 const RUN: Run = { id: 'r-nav', taskId: 't-nav-run', attempt: 1, agent: 'fake', model: null, brief: 'synthetic request', note: null, status: 'running', pid: null, exitCode: null, startedAt: 0, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
 
 test.beforeEach(async ({ page }) => {
@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname === '/api/tasks', route => route.fulfill({ json: TASKS }));
   await page.route(url => /^\/api\/tasks\/[^/]+\/runs$/.test(url.pathname), route => {
     const id = route.request().url().split('/api/tasks/')[1]!.split('/')[0]!;
-    return route.fulfill({ json: [{ ...RUN, id: `r-${id}`, taskId: id, status: TASKS.find(task => task.id === id)?.status ?? 'running' }] });
+    return route.fulfill({ json: [{ ...RUN, id: `r-${id}`, taskId: id, status: TASKS.find(task => task.id === id)?.status === 'review' ? 'done' : TASKS.find(task => task.id === id)?.status ?? 'running' }] });
   });
   await page.route(url => /^\/api\/runs\/[^/]+\/events$/.test(url.pathname), route => route.fulfill({ json: [] }));
   await page.route(url => /^\/api\/tasks\/[^/]+\/diff$/.test(url.pathname), route => route.fulfill({ json: { files: [], patch: '' } }));

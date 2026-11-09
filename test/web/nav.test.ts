@@ -15,7 +15,7 @@ describe('status chips', () => {
   const tasks = [
     task('a', 'running'), task('b', 'queued'), task('c', 'queued'),
     task('d', 'failed'), task('e', 'timeout'), task('f', 'interrupted'),
-    task('g', 'done'), task('h', 'merged'), task('i', 'discarded'),
+    task('g', 'done'), task('h', 'merged'), task('i', 'discarded'), task('j', 'review'),
   ];
 
   test('every chip count matches the rows the chip filters to', () => {
@@ -23,7 +23,8 @@ describe('status chips', () => {
     expect(counts.running).toBe(filterTasks(tasks, 'running').length);
     expect(counts.waiting).toBe(filterTasks(tasks, 'waiting').length);
     expect(counts.failed).toBe(filterTasks(tasks, 'failed').length);
-    expect(counts).toMatchObject({ running: 1, waiting: 2, failed: 3, done: 2 });
+    expect(counts.review).toBe(filterTasks(tasks, 'review').length);
+    expect(counts).toMatchObject({ running: 1, waiting: 2, failed: 3, review: 1, done: 2 });
   });
 
   test('a person must act on failed, timeout and interrupted alike', () => {
@@ -32,6 +33,8 @@ describe('status chips', () => {
     expect(matchesFilter('interrupted', 'failed')).toBe(true);
     expect(matchesFilter('discarded', 'failed')).toBe(false);
     expect(matchesFilter('done', 'failed')).toBe(false);
+    expect(matchesFilter('review', 'review')).toBe(true);
+    expect(matchesFilter('done', 'review')).toBe(false);
   });
 
   test('the neutral filter keeps every row and the original order', () => {
@@ -40,7 +43,7 @@ describe('status chips', () => {
   });
 
   test('an empty fleet reports zero of everything instead of NaN', () => {
-    expect(taskCounts([])).toEqual({ running: 0, waiting: 0, failed: 0, done: 0 });
+    expect(taskCounts([])).toEqual({ running: 0, waiting: 0, failed: 0, review: 0, done: 0 });
     expect(filterTasks([], 'failed')).toEqual([]);
   });
 });
