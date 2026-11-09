@@ -494,15 +494,18 @@
   .row3 .panel { justify-content: space-between; }
 }
 
-/* Desktop: the dashboard never scrolls as a page. The tool cards absorb the
-   leftover height and scroll inside themselves only when their own content is
-   taller than the space they get. */
+/* Desktop: the dashboard is a normal scrolling page. The tool-zone row grows
+   to absorb leftover window height so a tall window still ends flush, but its
+   grid rows size to their content and the row may never be squeezed below that
+   content (flex-shrink: 0). When the cards are taller than the window — short
+   heights, or two card rows at medium widths — the page scrolls instead of
+   clipping the cards, and no row collapses to 0. */
 @media (min-width: 901px) {
-  .wrap.dashboard-page { overflow: hidden; }
-  .wrap.dashboard-page > .zones { flex: 1 1 0; min-height: 230px; grid-template-rows: minmax(0, 1fr); }
+  .wrap.dashboard-page { overflow-y: auto; }
+  .wrap.dashboard-page > .zones { flex: 1 0 auto; min-height: 230px; }
   .wrap.dashboard-page > .zones > .card { min-height: 0; overflow: hidden; }
   .wrap.dashboard-page > .zones > .card > * { flex-shrink: 0; }
-  .wrap.dashboard-page > .row3 { flex: 0 1 auto; min-height: 120px; }
+  .wrap.dashboard-page > .row3 { flex: 0 0 auto; min-height: 120px; }
   .wrap.dashboard-page > .row3 > .panel[data-card-id="tokens"] { overflow: visible; z-index: 20; }
   .wrap.dashboard-page > .row3 > .panel:not([data-card-id="tokens"]) { overflow-y: auto; }
 }
