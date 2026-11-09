@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import type { AgentId, FleetEvent } from '../../shared/types.js';
@@ -319,18 +317,8 @@ describe('headless command lines', () => {
     ]);
   });
 
-  test('codex may write the shared .git of a linked worktree so it can commit', () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'codex-wt-'));
-    try {
-      const common = path.win32.join(root, 'repo', '.git');
-      const worktree = path.win32.join(root, 'wt');
-      mkdirSync(worktree, { recursive: true });
-      writeFileSync(path.win32.join(worktree, '.git'), `gitdir: ${path.win32.join(common, 'worktrees', 't-1')}\n`);
-      expect(codexSandboxArgs(worktree)).toEqual([...NET, '--add-dir', common]);
-      // A plain checkout (.git directory) is already inside the workspace.
-      mkdirSync(path.win32.join(root, 'plain', '.git'), { recursive: true });
-      expect(codexSandboxArgs(path.win32.join(root, 'plain'))).toEqual(NET);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+  test('codex sandbox only adds network access (its .git stays read-only by design)', () => {
+    expect(codexSandboxArgs()).toEqual(NET);
   });
 
   test('qodercli passes the brief as the last positional argument', () => {
