@@ -1,0 +1,86 @@
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import type { DashboardAgent } from '../shared/dashboard.js';
+import { isValidModelId } from './adapters/metadata.js';
+import { dataDir, files } from './paths.js';
+import { Store } from './store.js';
+
+interface ModelList { ids: { id: string; label: string }[]; verified: boolean; fetchedAt: number | null }
+const cache = new Map<string, ModelList>();
+const inFlight = new Map<string, Promise<ModelList>>();
+const CACHE_MS = 24 * 60 * 60_000;
+
+/** Only root scalar model settings count; profiles are not the CLI default. */
+export async function codexDefaultModel(): Promise<string | null> {
+  const directory = process.env.CODEX_HOME ?? path.join(process.env.USERPROFILE ?? homedir(), '.codex');
+  try {
+    const toml = await readFile(path.join(directory, 'config.toml'), 'utf8');
+    let model: string | null = null;
+    for (const line of toml.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      if (/^\s*\[/.test(line)) break;
+      const match = /^\s*(?:model|"model"|'model')\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/.exec(line);
+      if (!match) continue;
+      const id: unknown = match[1]!.startsWith('"') ? JSON.parse(match[1]!) : match[1]!.slice(1, -1);
+      if (typeof id === 'string' && isValidModelId(id)) model = id;
+    }
+    return model;
+  } catch { return null; }
+}
+
+export async function listAgentModels(agent: DashboardAgent, bin: string, opts: { refresh?: boolean; now?: number } = {}): Promise<ModelList> {
+  const now = opts.now ?? Date.now();
+  const key = JSON.stringify([dataDir(), agent, bin, agent === 'codex' ? process.env.CODEX_HOME ?? process.env.USERPROFILE ?? homedir() : '']);
+  const previous = cache.get(key);
+  if (!opts.refresh && previous?.verified && previous.fetchedAt !== null && now >= previous.fetchedAt && now - previous.fetchedAt < CACHE_MS) return structuredClone(previous);
+  const pending = inFlight.get(key);
+  if (pending) return structuredClone(await pending);
+  const fetch = async (): Promise<ModelList> => {
+    try {
+      const ids: ModelList['ids'] = [];
+      const add = (id: string, label = id) => {
+        if (isValidModelId(id) && !ids.some(row => row.id === id)) ids.push({ id, label });
+      };
+      if (agent === 'codex') {
+        const model = await codexDefaultModel();
+        if (model) add(model);
+        if (existsSync(files.db())) {
+          const store = new Store(files.db());
+          try { for (const row of store.listModelUsage({ agent })) if (row.model !== 'unknown') add(row.model); }
+          finally { store.close(); }
+        }
+      } else {
+        const args = agent === 'qodercli' ? ['--list-models'] : ['models'];
+        const stdout = await new Promise<string>((resolve, reject) => {
+          if (!bin) { reject(new Error('Missing executable')); return; }
+          execFile(bin, args, { timeout: 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' }, (error, stdout) => {
+            if (error) reject(error); else resolve(String(stdout));
+          });
+        });
+        for (const raw of stripVTControlCharacters(stdout).split(/\r?\n/)) {
+          const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim();
+          if (!line) continue;
+          const [id, ...label] = line.split('\t');
+          if (agent === 'opencode' && !id!.includes('/')) continue;
+          if (/^(?:id|name|models?|available|usage|context|price|credit)$/i.test(id!)) continue;
+          add(id!.trim(), label.join('\t').trim() || id!.trim());
+        }
+      }
+      if (!ids.length) throw new Error('No models listed');
+      const result = { ids, verified: true, fetchedAt: now };
+      cache.set(key, result);
+      return result;
+    } catch {
+      const result = { ids: previous?.ids ?? [], verified: false, fetchedAt: previous?.fetchedAt ?? null };
+      cache.set(key, result);
+      return result;
+    }
+  };
+  const request = fetch();
+  inFlight.set(key, request);
+  try { return structuredClone(await request); }
+  finally { inFlight.delete(key); }
+}

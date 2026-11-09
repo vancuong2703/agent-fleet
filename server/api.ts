@@ -21,12 +21,18 @@ import type { Store } from './store.js';
 import { diffWorktree } from './worktree.js';
 import { validateRepository } from './repository-validation.js';
 import { leaderGuide } from './leader-guide.js';
+import type { DashboardAgent } from '../shared/dashboard.js';
+import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-data.js';
+import { configuredModel } from './adapters/metadata.js';
+import { codexDefaultModel, listAgentModels } from './model-list.js';
+import { readModelPrefs, updateModelPref } from './model-catalog.js';
 
 const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'fake'];
 const statuses = ['queued', 'running', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
 const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };
 const agent = { type: 'string', enum: agentIds };
+const model = { type: 'string', minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$' };
 const nonnegativeInteger = { type: 'integer', minimum: 0 };
 const commandOptionsSchema = {
   commandPolicy: { type: 'string', enum: ['ask', 'check-only', 'auto'] },
@@ -35,6 +41,25 @@ const commandOptionsSchema = {
 const objectSchema = (properties: Record<string, object>, required: string[] = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 });
+// Check the original JSON before AJV can coerce a number into a model string.
+async function validateModelBody(request: { body: unknown }): Promise<void> {
+  const body = request.body as Record<string, unknown> | null;
+  if (body && Object.hasOwn(body, 'model') && typeof body.model !== 'string') throw new FleetError('bad_request', 'Invalid model id');
+}
+async function validateModelPrefBody(request: { body: unknown }): Promise<void> {
+  if (!request.body || typeof request.body !== 'object') return; // The schema reports the body shape.
+  const body = request.body as Record<string, unknown>;
+  for (const flag of ['pinned', 'hidden']) {
+    if (Object.hasOwn(body, flag) && typeof body[flag] !== 'boolean') throw new FleetError('bad_request', 'Invalid model preference');
+  }
+  for (const key of ['rate', 'rates']) {
+    const rates = body[key];
+    if (rates === undefined || rates === null) continue;
+    if (typeof rates !== 'object' || Array.isArray(rates) || Object.values(rates).some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+      throw new FleetError('bad_request', 'Invalid model rate');
+    }
+  }
+}
 type IdParams = { Params: { id: string } };
 
 /**
@@ -145,6 +170,34 @@ export function buildServer(o: {
 
   // Register routes after the websocket plugin so upgrades use its lifecycle hooks.
   app.register(async (routes) => {
+    const modelParams = objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode'] }, model }, ['id']);
+    const modelsFor = async (id: DashboardAgent, refresh = false): Promise<AgentModelList> => {
+      const cfg = getAdapterConfig(id, loadConfig());
+      const list = await listAgentModels(id, cfg.bin ?? '', { refresh });
+      const prefs = readModelPrefs(id);
+      const defaultModel = configuredModel(cfg.extraArgs) ?? (id === 'codex' ? await codexDefaultModel() : null);
+      const labels = new Map(list.ids.map(row => [row.id, row.label]));
+      // Keep preferences and old selections editable after a model is removed.
+      for (const key of [...prefs.pinned, ...prefs.hidden, ...Object.keys(prefs.rates), ...(defaultModel ? [defaultModel] : [])]) {
+        if (!labels.has(key)) labels.set(key, key);
+      }
+      const models: AgentModel[] = [...labels].map(([id, label]) => ({ id, label, pinned: prefs.pinned.includes(id), hidden: prefs.hidden.includes(id), manualRates: Object.hasOwn(prefs.rates, id) ? prefs.rates[id]! : {}, calibrated: [], tokens7d: null }));
+      return { agent: id, defaultModel, verified: list.verified, fetchedAt: list.fetchedAt, models };
+    };
+    routes.get<{ Params: { id: DashboardAgent }; Querystring: { refresh?: string } }>('/api/agents/:id/models', {
+      schema: { params: modelParams, querystring: objectSchema({ refresh: { type: 'string', enum: ['0', '1'] } }) },
+    }, async request => modelsFor(request.params.id, request.query.refresh === '1'));
+    const rates = { anyOf: [objectSchema({ credit: { type: 'number', minimum: 0 }, pct5h: { type: 'number', minimum: 0 }, pctWeek: { type: 'number', minimum: 0 } }), { type: 'null' }] };
+    routes.patch<{ Params: { id: DashboardAgent; model: string }; Body: { pinned?: boolean; hidden?: boolean; rate?: ModelRates | null; rates?: ModelRates | null } }>('/api/agents/:id/models/:model', {
+      preValidation: validateModelPrefBody,
+      schema: { params: { ...modelParams, required: ['id', 'model'] }, body: objectSchema({ pinned: { type: 'boolean' }, hidden: { type: 'boolean' }, rate: rates, rates }) },
+    }, async request => {
+      const { id, model } = request.params;
+      const { rate, rates, ...patch } = request.body;
+      updateModelPref(id, model, { ...patch, ...((rates !== undefined || rate !== undefined) ? { rates: rates !== undefined ? rates : rate } : {}) });
+      const list = await modelsFor(id);
+      return list.models.find(row => row.id === model) ?? { id: model, label: model, pinned: false, hidden: false, manualRates: {}, calibrated: [], tokens7d: null } satisfies AgentModel;
+    });
     const dashboardTerminals = registerDashboardRoutes(routes, { store, ptyManager: o.ptyManager ?? {
       openTarget() { throw new FleetError('invalid_state', 'Terminal is unavailable in this server'); },
       async kill() {},
@@ -180,7 +233,8 @@ export function buildServer(o: {
     }, async (request) => service.createPlan(request.body));
 
     routes.post<{ Body: Parameters<TaskService['run']>[0] }>('/api/tasks', {
-      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
+      preValidation: validateModelBody,
+      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, model, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
     }, async (request) => service.run(request.body));
     routes.get<{ Querystring: { planId?: string; status?: TaskStatus } }>('/api/tasks', {
       schema: { querystring: objectSchema({ planId: nonempty, status: { type: 'string', enum: statuses } }) },
@@ -211,9 +265,12 @@ export function buildServer(o: {
       diffsInFlight.set(found.id, started);
       return started;
     });
-    routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>('/api/tasks/:id/retry', {
-      schema: { body: objectSchema({ agent, note: text, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
-    }, async (request) => service.retry(request.params.id, request.body));
+    for (const action of ['retry', 'continue']) {
+      routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>(`/api/tasks/:id/${action}`, {
+        preValidation: validateModelBody,
+        schema: { body: objectSchema({ agent, note: text, model, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
+      }, async (request) => service.retry(request.params.id, request.body));
+    }
     for (const [action, method] of [
       ['stop', 'stop'], ['takeover', 'takeOver'], ['done', 'markDone'], ['discard', 'discard'],
     ] as const) {

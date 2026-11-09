@@ -11,6 +11,8 @@ import { files } from './paths.js';
 import { isAlive, killTree, processImage } from './process.js';
 import { runAttempt, type RunOutcome } from './runner.js';
 import type { Store } from './store.js';
+import { applyModelArg, isValidModelId } from './adapters/metadata.js';
+import { listAgentModels } from './model-list.js';
 import {
   commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, removeWorktree,
   type MergeResult,
@@ -79,13 +81,15 @@ export class TaskService {
     return plan;
   }
 
-  async run(i: { planId: string; agent: AgentId; title: string; brief: string; checkCmd?: string } & CommandOptions): Promise<Task> {
+  async run(i: { planId: string; agent: AgentId; title: string; brief: string; checkCmd?: string; model?: string } & CommandOptions): Promise<Task & { verified?: boolean }> {
     this.assertOpen();
+    this.assertModelId(i.model);
     try { validateCommandOptions(i); } catch (error) { throw new FleetError('bad_request', String(error)); }
     if (i.agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
       throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
     }
     const plan = this.plan(i.planId);
+    const verified = await this.verifyModel(i.agent, i.model ?? null);
     await this.available(i.agent);
     this.assertOpen();
     let id = newId('t');
@@ -99,23 +103,28 @@ export class TaskService {
     await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch, path: worktreePath });
     const task = this.store.createTask({ id, planId: plan.id, agent: i.agent, title: i.title, branch, worktreePath, checkCmd: i.checkCmd ?? null });
     this.bus.emit({ type: 'task', task });
-    this.createRun({ taskId: id, agent: i.agent, brief: i.brief, note: null, commandPolicy: i.commandPolicy, allowedCommands: i.allowedCommands });
+    this.createRun({ taskId: id, agent: i.agent, model: i.model ?? null, brief: i.brief, note: null, commandPolicy: i.commandPolicy, allowedCommands: i.allowedCommands });
     this.schedule();
-    return this.task(id);
+    return { ...this.task(id), ...(i.model !== undefined ? { verified } : {}) };
   }
 
-  retry(taskId: string, i: { agent?: AgentId; note: string; resumeSession?: boolean } & CommandOptions): Promise<Run> {
-    try { validateCommandOptions(i); } catch (error) { return Promise.reject(new FleetError('bad_request', String(error))); }
+  retry(taskId: string, i: { agent?: AgentId; note: string; resumeSession?: boolean; model?: string } & CommandOptions): Promise<Run & { verified?: boolean }> {
+    try { this.assertModelId(i.model); validateCommandOptions(i); } catch (error) { return Promise.reject(new FleetError('bad_request', String(error))); }
     return this.withTask(taskId, async () => {
-      await this.prepareWorktree(taskId);
       this.assertOpen();
       const task = this.task(taskId);
       this.requireState(task, retryable);
+      const agent = i.agent ?? task.agent;
+      const previous = this.latest(taskId);
+      // A model id belongs to one CLI: switching agents without a new pick falls back to its config default.
+      const model = i.model ?? (previous.agent === agent ? previous.model : null);
+      this.assertModelId(model ?? undefined);
+      const verified = await this.verifyModel(agent, model, i.model === undefined);
+      await this.prepareWorktree(taskId);
       if (!existsSync(task.worktreePath)) {
         const plan = this.plan(task.planId);
         await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch, path: task.worktreePath });
       }
-      const agent = i.agent ?? task.agent;
       if (agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
         throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
       }
@@ -123,15 +132,14 @@ export class TaskService {
       const original = this.store.listRuns({ taskId })[0];
       if (!original) throw new FleetError('invalid_state', 'Task has no original run');
       const attempt = this.latest(taskId).attempt + 1;
-      const previous = this.latest(taskId);
       const sessionId = i.resumeSession !== false && previous.agent === agent ? previous.sessionId : null;
-      const run = this.createRun({ taskId, agent, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
+      const run = this.createRun({ taskId, agent, model, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
         commandPolicy: i.commandPolicy ?? (previous.agent === agent ? previous.commandPolicy : 'ask'),
         allowedCommands: i.allowedCommands ?? (previous.agent === agent ? previous.allowedCommands : []),
         sessionId });
       this.updateTask(taskId, { agent, status: 'queued', finishedAt: null });
       this.schedule();
-      return this.store.getRun(run.id)!;
+      return { ...this.store.getRun(run.id)!, ...(model !== null ? { verified } : {}) };
     });
   }
 
@@ -263,7 +271,9 @@ export class TaskService {
     const cfg = getAdapterConfig(run.agent, this.config);
     let outcome: RunOutcome;
     try {
-      const approval = run.agent === 'agy' ? agyCommandArgs(cfg.extraArgs, run, task.checkCmd, task.worktreePath) : { args: cfg.extraArgs, rules: [] };
+      const args = applyModelArg(cfg.extraArgs, run.model);
+      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath) : { args, rules: [] };
+      if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
       if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
       outcome = await runAttempt({
         adapter: this.adapters(run.agent), bin: cfg.bin!, extraArgs: approval.args,
@@ -275,7 +285,11 @@ export class TaskService {
         signal,
         sessionId: run.sessionId,
         prompt: run.sessionId && run.note && run.agent !== 'fake' ? run.note : run.brief,
-        onEvent: (event) => this.event(run, event),
+        onEvent: (event) => {
+          // The runner sees the injected flag as configured; selection was already recorded above.
+          if (run.model !== null && event.kind === 'model' && event.source === 'configured') return;
+          this.event(run, event);
+        },
         onSpawn: (pid) => {
           this.updateRun(run.id, { pid, startedAt: Date.now(), status: 'running' });
           this.updateTask(task.id, { status: 'running', finishedAt: null });
@@ -319,7 +333,7 @@ export class TaskService {
     this.bus.emit({ type: 'event', taskId: run.taskId, stored });
   }
 
-  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null }): Run {
+  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null }): Run {
     const run = this.store.createRun(input);
     this.bus.emit({ type: 'run', run });
     return run;
@@ -353,6 +367,18 @@ export class TaskService {
     const run = this.store.latestRun(taskId);
     if (!run) throw new FleetError('invalid_state', 'Task has no run');
     return run;
+  }
+
+  private assertModelId(model: string | undefined): void {
+    if (model !== undefined && !isValidModelId(model)) throw new FleetError('bad_request', 'Invalid model id');
+  }
+
+  private async verifyModel(agent: AgentId, model: string | null, inherited = false): Promise<boolean> {
+    if (model === null || agent === 'fake') return false;
+    const list = await listAgentModels(agent, getAdapterConfig(agent, this.config).bin ?? '');
+    const verified = list.verified && list.ids.some(row => row.id === model);
+    if (list.verified && !verified && !inherited) throw new FleetError('bad_request', 'Model is not in the verified list');
+    return verified;
   }
 
   private async available(id: AgentId): Promise<AgentAdapter> {
