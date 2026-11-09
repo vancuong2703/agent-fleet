@@ -97,13 +97,14 @@ program.command('run').requiredOption('--plan <id>').requiredOption('--agent <ag
   .addOption(new Option('--brief <file>').conflicts('briefText'))
   .addOption(new Option('--brief-text <text>').conflicts('brief'))
   .option('--check <cmd>')
+  .option('--model <id>', 'Model for this run')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow for check-only policy (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
-  .action(async (opts: { plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string; commandPolicy?: CommandPolicy; allowCommand?: string[] }) => {
+  .action(async (opts: { plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string; model?: string; commandPolicy?: CommandPolicy; allowCommand?: string[] }) => {
     if (opts.brief === undefined && opts.briefText === undefined) throw new Error('Provide --brief <file> or --brief-text <text>');
     const brief = opts.brief === undefined ? opts.briefText! : await readFile(path.win32.resolve(opts.brief), 'utf8');
     const task = await apiRequest<Task>(await ensureServer(), '/api/tasks', {
-      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check, commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
+      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check, model: opts.model, commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
     });
     output(task, () => console.log(task.id));
   });
@@ -150,9 +151,10 @@ program.command('diff <id>').option('--stat').action(async (id: string, opts: { 
   output(diff, () => { if (opts.stat) printFiles(diff.files); else process.stdout.write(diff.patch); });
 });
 
-const retryAction = async (id: string, opts: { agent?: string; note: string; commandPolicy?: CommandPolicy; allowCommand?: string[]; session?: boolean }) => {
+const retryAction = async (id: string, opts: { agent?: string; note: string; model?: string; commandPolicy?: CommandPolicy; allowCommand?: string[]; session?: boolean }) => {
   const run = await apiRequest<Run>(await ensureServer(), `${taskRoute(id)}/retry`, {
     agent: opts.agent,
+    model: opts.model,
     note: opts.note,
     commandPolicy: opts.commandPolicy,
     allowedCommands: opts.allowCommand,
@@ -162,6 +164,7 @@ const retryAction = async (id: string, opts: { agent?: string; note: string; com
 };
 
 program.command('retry <id>').option('--agent <agent>').requiredOption('--note <text>')
+  .option('--model <id>', 'Override the previous run model')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')
@@ -169,6 +172,7 @@ program.command('retry <id>').option('--agent <agent>').requiredOption('--note <
 
 program.command('continue <id>').description('Continue a finished task in the same session to preserve context')
   .option('--agent <agent>').requiredOption('--note <text>')
+  .option('--model <id>', 'Override the previous run model')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')

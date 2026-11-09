@@ -129,3 +129,25 @@ export function configuredModel(args: string[]): string | null {
   }
   return model;
 }
+
+export function isValidModelId(id: string): boolean {
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$/.test(id) && !/\s/.test(id);
+}
+
+/** A selected model replaces every CLI/config model override, preserving other options. */
+export function applyModelArg(args: string[], model: string | null): string[] {
+  if (model === null) return args;
+  if (!isValidModelId(model)) throw new Error('Invalid model id');
+  const result: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === '-m' || arg === '--model') {
+      if (args[index + 1] && !args[index + 1]!.startsWith('-')) index++;
+      continue;
+    }
+    if (arg.startsWith('--model=')) continue;
+    if ((arg === '-c' || arg === '--config') && /^model\s*=/.test(args[index + 1] ?? '')) { index++; continue; }
+    result.push(arg);
+  }
+  return [...result, '--model', model];
+}
