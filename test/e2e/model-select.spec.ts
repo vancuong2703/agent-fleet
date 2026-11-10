@@ -114,16 +114,16 @@ test('a model can be hidden and shown again from the tool page', async ({ page }
   await page.setViewportSize({ width: 1920, height: 1080 });
   await login(page);
   await openTool(page, 'codex');
-  const row = page.locator('.tool-page .model-manager-table tr[data-model-id="gpt-5.1-codex"]');
+  const row = page.locator('.tool-page .model-manager-row[data-model-id="gpt-5.1-codex"]');
   await expect(row).toBeVisible();
   await expect(row).toContainText('1.6');
 
   await row.getByRole('button', { name: 'Ẩn GPT-5.1 Codex', exact: true }).click();
-  await expect(page.locator('.model-manager-table tr[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Hiện GPT-5.1 Codex', exact: true })).toBeVisible();
+  await expect(page.locator('.model-manager-row[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Hiện GPT-5.1 Codex', exact: true })).toBeVisible();
   expect(patches).toEqual([{ model: 'gpt-5.1-codex', body: { hidden: true } }]);
 
-  await page.locator('.model-manager-table tr[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Hiện GPT-5.1 Codex', exact: true }).click();
-  await expect(page.locator('.model-manager-table tr[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Ẩn GPT-5.1 Codex', exact: true })).toBeVisible();
+  await page.locator('.model-manager-row[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Hiện GPT-5.1 Codex', exact: true }).click();
+  await expect(page.locator('.model-manager-row[data-model-id="gpt-5.1-codex"]').getByRole('button', { name: 'Ẩn GPT-5.1 Codex', exact: true })).toBeVisible();
   expect(patches[1]).toEqual({ model: 'gpt-5.1-codex', body: { hidden: false } });
 
   await noPageScroll(page, 'tool detail');
@@ -140,4 +140,34 @@ test('the composer with an open picker and the tool detail do not scroll the pag
   await dialog.getByRole('button', { name: 'Đã ẩn (1)' }).click();
   await expect(dialog.getByRole('button', { name: /GPT Legacy/ })).toBeVisible();
   await noPageScroll(page, 'composer with picker');
+});
+
+test('the model manager wraps its rows inside a narrow panel without sideways scroll', async ({ page }) => {
+  await stubDashboard(page);
+  const longName = 'Gemini 4 Argon (Medium)';
+  const agyModels: AgentModel[] = [
+    { id: 'gemini-4-argon-medium', label: longName, pinned: true, hidden: false, manualRates: { pct5h: 2, pctWeek: 0.5 }, calibrated: [{ unit: 'pct5h', per1M: 1.6, samples: 6, enough: true }, { unit: 'pctWeek', per1M: 0.9, samples: 3, enough: false }], tokens7d: 1_200_000 },
+    { id: 'gemini-4-argon-preview', label: 'Gemini 4 Argon Experimental Preview (Very Long Name)', pinned: false, hidden: false, manualRates: {}, calibrated: [], tokens7d: null },
+  ];
+  await page.route('**/api/agents/agy/models**', (route) => route.fulfill({ json: modelList('agy', agyModels) }));
+  await login(page);
+  await openTool(page, 'agy');
+
+  const manager = page.locator('.model-manager');
+  const row = page.locator('.model-manager-row[data-model-id="gemini-4-argon-medium"]');
+  await expect(row).toBeVisible();
+
+  for (const width of [360, 480, 640, 800, 1200]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await manager.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+    expect(box.scrollWidth, `manager overflow at ${width}px: ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.clientWidth + 1);
+
+    const nameBox = await row.locator('.model-name').boundingBox();
+    expect(nameBox, `name box at ${width}px`).not.toBeNull();
+    expect(nameBox!.width, `name width at ${width}px`).toBeGreaterThanOrEqual(120);
+
+    const toggle = row.locator('.model-visibility');
+    await expect(toggle, `toggle text at ${width}px`).toHaveText('Ẩn');
+    await expect(toggle, `toggle label at ${width}px`).toHaveAttribute('aria-label', `Ẩn ${longName}`);
+  }
 });
