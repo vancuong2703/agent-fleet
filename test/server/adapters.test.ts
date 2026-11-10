@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { AgentId, FleetEvent } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
 import { codexSandboxArgs } from '../../server/adapters/codex.js';
+import { QODER_NO_MCP_ARGS } from '../../server/adapters/qodercli.js';
+import { opencodeNoMcpEnv } from '../../server/adapters/opencode.js';
 
 const NET = ['-c', 'sandbox_workspace_write.network_access=true'];
 
@@ -357,10 +359,28 @@ describe('headless command lines', () => {
         'auto',
         '-w',
         'C:\\wt\\repo',
+        ...QODER_NO_MCP_ARGS,
         '--',
         headlessInput.brief,
       ],
     });
+  });
+
+  test('qodercli loads no MCP servers unless extraArgs bring their own --mcp-config', () => {
+    expect(QODER_NO_MCP_ARGS).toEqual(['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}']);
+    const own = getAdapter('qodercli').headless({ ...headlessInput, extraArgs: ['--mcp-config', 'mine.json'] });
+    expect(own.args).not.toContain('--strict-mcp-config');
+    expect(own.args).toContain('mine.json');
+  });
+
+  test('opencode disables every configured MCP server for the run only', () => {
+    const config = JSON.stringify({ model: 'x', mcp: { blender: { type: 'local', command: ['uvx', 'mcp-for-blender'], enabled: true }, off: { type: 'local', command: ['y'], enabled: false } } });
+    const env = opencodeNoMcpEnv({ USERPROFILE: 'C:\\Users\\u' }, () => config);
+    expect(JSON.parse(env!.OPENCODE_CONFIG_CONTENT!)).toEqual({ mcp: { blender: { type: 'local', command: ['uvx', 'mcp-for-blender'], enabled: false } } });
+    // An explicit override, a config without MCP, or an unreadable file add nothing.
+    expect(opencodeNoMcpEnv({ OPENCODE_CONFIG_CONTENT: '{}' }, () => config)).toBeUndefined();
+    expect(opencodeNoMcpEnv({}, () => JSON.stringify({ model: 'x' }))).toBeUndefined();
+    expect(opencodeNoMcpEnv({}, () => { throw new Error('missing'); })).toBeUndefined();
   });
 
   test('agy gives the brief to -p with nothing after it', () => {
@@ -385,7 +405,8 @@ describe('headless command lines', () => {
       ...headlessInput,
       extraArgs: ['-m', 'harbor-pool/deepseek-v4.1-flash:free'],
     });
-    expect(spec).toEqual({
+    // `env` depends on the machine's opencode.json (MCP switch-off); covered separately.
+    expect({ cmd: spec.cmd, args: spec.args }).toEqual({
       cmd: 'C:\\bin\\agent.exe',
       args: [
         'run',
@@ -512,6 +533,7 @@ describe('headless session resumption', () => {
       'sess-123',
       '-w',
       headlessInput.cwd,
+      ...QODER_NO_MCP_ARGS,
       '--',
       headlessInput.brief,
     ]);

@@ -1,6 +1,37 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
 import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
+
+/**
+ * Headless Fleet runs start none of the user's MCP servers (the Blender MCP alone
+ * costs ~110 MB per run, measured on opencode 2.2.5). opencode has no flag for it,
+ * so every configured server is re-declared with `enabled: false` through
+ * OPENCODE_CONFIG_CONTENT, which is merged over the user's config for this process
+ * only; the config file is never touched. An explicit OPENCODE_CONFIG_CONTENT wins.
+ */
+export function opencodeNoMcpEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  read: (file: string) => string = (file) => readFileSync(file, 'utf8'),
+): Record<string, string> | undefined {
+  if (env.OPENCODE_CONFIG_CONTENT) return undefined;
+  const file = env.OPENCODE_CONFIG ?? path.win32.join(env.USERPROFILE ?? homedir(), '.config', 'opencode', 'opencode.json');
+  try {
+    const mcp = asRecord(asRecord(JSON.parse(read(file)))?.mcp);
+    if (!mcp) return undefined;
+    const off: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(mcp)) {
+      const server = asRecord(entry);
+      if (server && server.enabled !== false) off[name] = { ...server, enabled: false };
+    }
+    return Object.keys(off).length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: off }) } : undefined;
+  } catch {
+    return undefined; // no readable config: nothing to switch off
+  }
+}
 
 /** opencode tool names that write a file to `state.input.path`. */
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
@@ -110,9 +141,11 @@ export const opencodeAdapter: AgentAdapter = {
   },
 
   headless(i) {
+    const env = opencodeNoMcpEnv();
     return {
       cmd: i.bin,
       args: ['run', '--standalone', '--format', 'json', '--auto', ...(i.sessionId ? ['--session', i.sessionId] : []), ...i.extraArgs, '--', i.brief],
+      ...(env ? { env } : {}),
     };
   },
 
