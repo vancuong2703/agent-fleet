@@ -67,7 +67,7 @@ export function TokenTab({ agent, rows, loading, error, onRetry }: TokenTabProps
               <th>Output</th>
               <th>Reasoning</th>
               {credit && <th>Credit</th>}
-              <th>Nguồn</th>
+              <th className="token-source">Nguồn</th>
             </tr>
           </thead>
           <tbody>

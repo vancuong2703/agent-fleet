@@ -28,6 +28,12 @@ describe('TokenTab markup', () => {
     expect(html).toContain('Fleet đo');
   });
 
+  test('source header shares the cell alignment class so the column lines up', () => {
+    const html = renderToStaticMarkup(createElement(TokenTab, { agent: 'opencode', rows: [row({ agent: 'opencode' })], loading: false, error: null }));
+    expect(html).toContain('<th class="token-source">Nguồn</th>');
+    expect(html).toMatch(/<td class="token-source"[^>]*>/);
+  });
+
   test('renders a converted credit in italics with its tooltip', () => {
     const html = renderToStaticMarkup(createElement(TokenTab, {
       agent: 'qodercli',
