@@ -4,7 +4,7 @@ import type { DashboardAgent, DashboardTool } from '../../../shared/dashboard.js
 import type { AgentModel, AgentModelList, ModelRates, RateUnit } from '../../../shared/model-data.js';
 import { api } from '../api.js';
 import { ModelRows } from './Dashboard.js';
-import { RATE_UNIT_LABELS } from '../components/ModelPicker.js';
+import { RATE_UNIT_LABELS, modelTokensLabel } from '../components/ModelPicker.js';
 
 export type ManagerFilter = 'used' | 'hidden' | 'all';
 
@@ -171,33 +171,35 @@ export function ModelManager({ agent, tool }: ModelManagerProps) {
       </div>
       {error && <p className="model-error" role="alert">{error}</p>}
       <div className="model-manager-list">
-        <table className="model-manager-table" aria-label="Quản lý model">
-          <thead>
-            <tr>
-              <th>Ghim</th>
-              <th>Tên</th>
-              {units.map((unit) => <th key={unit}>Nhập tay · {RATE_UNIT_LABELS[unit]}</th>)}
-              {units.map((unit) => <th key={`cal-${unit}`}>Tự hiệu chỉnh · {RATE_UNIT_LABELS[unit]}</th>)}
-              {units.length > 0 && <th>Chênh lệch</th>}
-              <th>Ẩn/hiện</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((model) => (
-              <tr key={model.id} data-model-id={model.id} className={model.hidden ? 'is-hidden' : undefined}>
-                <td><button type="button" className="model-pin" aria-pressed={model.pinned} title={model.pinned ? `Bỏ ghim ${model.label}` : `Ghim ${model.label}`} onClick={() => void patch(model, { pinned: !model.pinned })}>{model.pinned ? '★' : '☆'}</button></td>
-                <td><span className="model-name" title={model.id}>{model.label}</span></td>
-                {units.map((unit) => <td key={`manual-${unit}`}><RateInput model={model} unit={unit} onCommit={(value) => setRate(model, unit, value)} /></td>)}
-                {units.map((unit) => {
-                  const view = rateView(agent, model, unit);
-                  return <td key={`cal-${unit}`} className="model-calibrated">{formatNumber(view.calibrated)}{view.samples > 0 && <span className="model-samples">{view.samples} mẫu</span>}{!view.enough && <span className="model-samples">Chưa đủ mẫu</span>}</td>;
-                })}
-                {units.length > 0 && <td className="model-delta">{units.map((unit) => <span key={unit}>{units.length > 1 ? `${RATE_UNIT_LABELS[unit]}: ` : ''}{formatDelta(rateView(agent, model, unit).deltaPct)}</span>)}</td>}
-                <td><button type="button" className="model-visibility" aria-pressed={model.hidden} onClick={() => void patch(model, { hidden: !model.hidden })}>{model.hidden ? `Hiện ${model.label}` : `Ẩn ${model.label}`}</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="model-manager-rows" role="list" aria-label="Quản lý model">
+          {rows.map((model) => (
+            <div key={model.id} className={`model-manager-row${model.hidden ? ' is-hidden' : ''}`} role="listitem" data-model-id={model.id}>
+              <div className="model-row-head">
+                <button type="button" className="model-pin" aria-pressed={model.pinned} title={model.pinned ? `Bỏ ghim ${model.label}` : `Ghim ${model.label}`} onClick={() => void patch(model, { pinned: !model.pinned })}>{model.pinned ? '★' : '☆'}</button>
+                <span className="model-name" title={model.id}>{model.label}</span>
+                <button type="button" className="model-visibility" aria-pressed={model.hidden} aria-label={model.hidden ? `Hiện ${model.label}` : `Ẩn ${model.label}`} onClick={() => void patch(model, { hidden: !model.hidden })}>{model.hidden ? 'Hiện' : 'Ẩn'}</button>
+              </div>
+              {units.length > 0 ? (
+                <div className="model-row-units">
+                  {units.map((unit) => {
+                    const view = rateView(agent, model, unit);
+                    return (
+                      <div className="model-unit" key={unit}>
+                        <RateInput model={model} unit={unit} onCommit={(value) => setRate(model, unit, value)} />
+                        <span className="model-calibrated">{formatNumber(view.calibrated)}{view.samples > 0 && <span className="model-samples">{view.samples} mẫu</span>}{!view.enough && <span className="model-samples">Chưa đủ mẫu</span>}</span>
+                        <span className="model-delta" title={`Chênh lệch ${RATE_UNIT_LABELS[unit]}`}>{formatDelta(view.deltaPct)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="model-row-units">
+                  <span className="model-tokens7d">{modelTokensLabel(model.tokens7d) ?? 'Chưa có dữ liệu token 7 ngày'}</span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
         {rows.length === 0 && <p className="model-empty">{loading ? 'Đang tải model...' : 'Chưa có model để hiển thị.'}</p>}
       </div>
       <ModelRows tool={tool} limit={1000} />
