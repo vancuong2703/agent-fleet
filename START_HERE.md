@@ -2,8 +2,8 @@
 
 Thư mục dự án: `C:\Qoder\agent-fleet-upgrade`.
 
-**Bản làm việc hiện tại: Agent Fleet Desktop 2.7.9.** Mở
-`dist/AgentFleet-2.7.9/AgentFleet.exe`; xem [ghi chú 2.7.9](docs/releases/2.7.9.md) và
+**Bản làm việc hiện tại: Agent Fleet Desktop 2.7.10.** Mở
+`dist/AgentFleet-2.7.10/AgentFleet.exe`; xem [ghi chú 2.7.10](docs/releases/2.7.10.md) và
 [hướng dẫn desktop](desktop/README.md). UI đã xây lại theo toàn bộ bố cục OpenCode;
 mục **Hướng dẫn leader** sao chép kết nối hiện tại và quy trình vào hội thoại.
 Mục tiêu tổng gói <115 MB vẫn **chưa đạt** vì Node và .NET portable.

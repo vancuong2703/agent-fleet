@@ -4,6 +4,7 @@
 - [Cài đặt, cấu hình và phát triển](../README.md)
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
 - [Kế hoạch Calm UI — 06/11/2026 (chờ duyệt triển khai)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
+- [Bảng quản lý model không bóp tên, cột Nguồn thẳng hàng 2.7.10](releases/2.7.10.md)
 - [Trạng thái Chờ duyệt, bảng Jobs gọn, sửa dữ liệu token Qoder/OpenCode 2.7.9](releases/2.7.9.md)
 - [Codex có mạng trong sandbox 2.7.8](releases/2.7.8.md)
 - [Chọn model khi tạo job, thống kê token theo model, chi phí / 1M token 2.7.7](releases/2.7.7.md)
