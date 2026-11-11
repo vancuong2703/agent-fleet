@@ -731,8 +731,21 @@ h1.title em {
 .logo.lg-qoder img { padding: 15%; }
 .logo.lg-agy { background: var(--surface-2); border: 1px solid var(--border); }
 .logo.lg-agy img { padding: 0; }
-.logo.lg-opencode { background: #141416; border-color: transparent; }
+/* OpenCode ships two ink variants of the same 240x300 mark: a light mark for a
+   dark bed and a dark mark for a light bed. Only one of the two images is laid
+   out, so the tile keeps a single centred, undistorted mark at every size. */
+.logo.lg-opencode { background: #FFFFFF; border-color: transparent; }
 .logo.lg-opencode img { padding: 15%; }
+.logo.lg-opencode img.mark-on-light { display: block; }
+.logo.lg-opencode img.mark-on-dark { display: none; }
+:root[data-theme="dark"] .logo.lg-opencode { background: #141416; }
+:root[data-theme="dark"] .logo.lg-opencode img.mark-on-light { display: none; }
+:root[data-theme="dark"] .logo.lg-opencode img.mark-on-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo.lg-opencode { background: #141416; }
+  :root:not([data-theme="light"]) .logo.lg-opencode img.mark-on-light { display: none; }
+  :root:not([data-theme="light"]) .logo.lg-opencode img.mark-on-dark { display: block; }
+}
 .logo.lg-dsh { background: #FFFFFF; }
 .logo.lg-dsh img { padding: 12%; }
 .logo.lg-claude { background: #FFFFFF; }
