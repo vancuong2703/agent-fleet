@@ -1100,3 +1100,25 @@ h1.title em {
   .zones .foot .when { display: none; }
   .zones .foot .btn { padding: 0 9px; font-size: 11px; }
 }
+
+/* quota overview */
+.quota-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; width: 100%; }
+.quota-tile { display: flex; flex-direction: column; gap: 7px; align-items: stretch; text-align: left; min-width: 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--ink); font-family: var(--sans); cursor: pointer; box-shadow: var(--shadow); transition: border-color .15s ease, transform .15s ease; }
+.quota-tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+.quota-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.quota-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.quota-name { font-weight: 650; font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-head .dot { margin-left: auto; }
+.quota-figure { display: flex; align-items: baseline; gap: 6px; }
+.quota-value { font-family: var(--display); font-size: 1.6rem; font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
+.quota-unit { font-size: .75rem; font-weight: 600; color: var(--muted); }
+.quota-label { font-size: .6875rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-reset { font-size: .6875rem; color: var(--faint); }
+.quota-bar { display: block; height: 4px; border-radius: 999px; background: var(--ring-track); overflow: hidden; }
+.quota-bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.quota-tile.ok .quota-bar i { background: var(--ok); }
+.quota-tile.warn .quota-bar i { background: var(--warn); }
+.quota-tile.bad .quota-bar i { background: var(--bad); }
+.quota-tile.warn .quota-value { color: var(--warn); }
+.quota-tile.bad .quota-value { color: var(--bad); }
+.quota-tile.plain .quota-value { color: var(--muted); }
