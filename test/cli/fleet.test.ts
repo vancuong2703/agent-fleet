@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ensureServer } from '../../cli/client.js';
 import type { Plan, Run, StoredEvent, Task, TaskResult } from '../../shared/types.js';
+import type { BenchScore, EvalResponse, TaskReview } from '../../shared/eval.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
 const bin = fileURLToPath(new URL('../../cli/fleet-bin.cjs', import.meta.url));
@@ -142,6 +143,23 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(result.run).toMatchObject({ status: 'done', checkPassed: null });
     expect(result.run?.finalMessage).toBe('hi');
     expect(result).toEqual(await api(`/api/tasks/${task.id}`));
+  });
+
+  test('leader review and benchmark commands round trip through the real server', async () => {
+    const task = await run();
+    const result = await wait(task.id);
+    const first = await json<TaskReview>('review', task.id, '--run', result.run!.id, '--score', '7', '--defects', '2', '--verdict', 'partial', '--category', 'code');
+    const updated = await json<TaskReview>('review', task.id, '--run', result.run!.id, '--score', '9', '--defects', '0', '--verdict', 'pass', '--category', 'code');
+    expect(updated.id).toBe(first.id);
+    expect((await json<TaskReview[]>('reviews')).filter(r => r.runId === result.run!.id)).toEqual([updated]);
+    const local = await json<BenchScore>('bench', 'add', '--model', 'fixture-model', '--benchmark', 'CLI fixture', '--score', '8', '--scale', '0-10', '--source', 'local', '--task', task.id, '--evaluator', 'leader');
+    expect(local).toMatchObject({ model: 'fixture-model', score: 8, taskId: task.id, source: 'local' });
+    const file = path.join(dataDir, 'published.json');
+    await writeFile(file, JSON.stringify([{ model: 'published-only', benchmark: 'Published fixture', score: 62.4, scale: '%', source: 'web', url: 'https://example.com/results', measuredAt: Date.now() }]));
+    expect(await json<BenchScore[]>('bench', 'import', file)).toHaveLength(1);
+    expect(await json<BenchScore[]>('bench', 'list', '--model', 'published-only')).toHaveLength(1);
+    expect((await api<EvalResponse>('/api/eval')).rows.some(r => r.model === 'published-only')).toBe(false);
+    expect((await api<EvalResponse>('/api/eval?all=1')).rows.some(r => r.model === 'published-only')).toBe(true);
   });
 
   test('diff --stat prints fake.txt and --json keeps files and patch', async () => {

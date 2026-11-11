@@ -158,6 +158,43 @@ test('model prices persist atomically, reject invalid input and fail visibly on 
   expect(readFileSync(file, 'utf8')).toBe('{broken json'); // never overwritten by a failed read
 });
 
+test('aliases from different providers within one run retain separate identities', async () => {
+  const { run } = makeRun({ model: 'm-a' });
+  usage(run, 'm-a', { provider: 'p1', input: 100, output: 50 });
+  usage(run, 'alias-name', { provider: 'p2', input: 200, output: 100 });
+  await putPrices({ ...prices, models: { ...prices.models, 'm-a': { ...prices.models['m-a']!, aliases: ['alias-name'] } } });
+  const response = await getEval();
+  expect(response.rows).toHaveLength(2);
+  expect(response.rows.map(row => row.provider).sort()).toEqual(['p1', 'p2']);
+  expect(response.rows.reduce((sum, row) => sum + row.tokens.total!, 0)).toBe(450);
+  expect(response.rows.every(row => row.speed.samples === 0)).toBe(true);
+});
+
+test('a selected-model review is not copied onto other models in the same run', async () => {
+  const { task, run } = makeRun({ model: 'm-a' });
+  usage(run, 'm-a'); usage(run, 'm-b');
+  await postReview(task.id, { score: 8, defects: 2, verdict: 'partial' });
+  const response = await getEval();
+  expect(response.rows.find(row => row.model === 'm-a')!.review.count).toBe(1);
+  expect(response.rows.find(row => row.model === 'm-b')!.review.count).toBe(0);
+  expect(response.rows.reduce((sum, row) => sum + row.review.defects, 0)).toBe(2);
+});
+
+test('missing token counters never count as a speed sample', async () => {
+  const { run } = makeRun();
+  usage(run, 'm-a', { input: null, output: null, cached: null });
+  const row = (await getEval()).rows[0];
+  expect(row.speed).toEqual({ outTps: null, totalTps: null, samples: 0 });
+});
+
+test('a Qoder selected model with no reported identity remains provisional', async () => {
+  const { run } = makeRun({ agent: 'qodercli', model: 'Qwen4-Max-Preview' });
+  usage(run, 'Qwen4-Max-Preview');
+  expect((await getEval()).rows[0].identityVerified).toBe(false);
+  store.appendEvent(run.id, { kind: 'model', model: 'Qwen4-Max-Preview', source: 'reported' });
+  expect((await getEval()).rows[0].identityVerified).toBe(true);
+});
+
 test('multi-model runs split tokens per model without double counting and give no speed samples', async () => {
   const { run } = makeRun({ inputTokens: 99_000, outputTokens: 99_000, costUsd: 9 });
   usage(run, 'm-a', { input: 1000, output: 500 });

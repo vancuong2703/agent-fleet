@@ -60,11 +60,13 @@ function runEntries(run: Run, usage: RunModelUsage[], prices: ModelPrices): Entr
   const byCanonical = new Map<string, RunModelUsage[]>();
   for (const row of usage) {
     const canonical = canonicalModel(row.model, prices);
-    const list = byCanonical.get(canonical);
-    if (list) list.push(row); else byCanonical.set(canonical, [row]);
+    const key = JSON.stringify([row.provider, canonical]);
+    const list = byCanonical.get(key);
+    if (list) list.push(row); else byCanonical.set(key, [row]);
   }
   const single = byCanonical.size === 1;
-  return [...byCanonical.entries()].map(([canonical, rows]) => {
+  return [...byCanonical.values()].map(rows => {
+    const canonical = canonicalModel(rows[0]!.model, prices);
     let tokens = emptyTokens();
     let credits: number | null = null;
     for (const row of rows) {
@@ -122,7 +124,7 @@ function accumulate(agg: Agg, entry: Entry, review: TaskReview | undefined, pric
   }
   if (entry.single && run.status === 'done' && run.errorCategory === null && run.checkPassed !== false) {
     const speed = tokensPerSecond(entry.tokens.input, entry.tokens.output, run.durationMs);
-    if (run.durationMs !== null && run.durationMs >= 5_000) {
+    if (speed.outTps !== null || speed.totalTps !== null) {
       agg.speedSamples += 1;
       if (speed.outTps !== null) agg.speedOut.push(speed.outTps);
       if (speed.totalTps !== null) agg.speedTotal.push(speed.totalTps);
@@ -191,11 +193,20 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
   const aggs = new Map<string, Agg>();
   for (const run of runs) {
     const review = latestByRun.get(run.id);
+    // Qoder's recorder may label usage with the requested model even after an
+    // upstream fallback. Token authority alone cannot verify model identity.
+    const reportedModels = run.agent === 'qodercli' ? new Set(store.readEvents(run.id).flatMap(({ event }) =>
+      event.kind === 'model' && event.source === 'reported' && !genericModel(event.model)
+        ? [canonicalModel(event.model, prices)] : [])) : null;
     for (const entry of runEntries(run, usageByRun.get(run.id) ?? [], prices)) {
+      if (reportedModels !== null) entry.reported = reportedModels.has(entry.canonical) && (!entry.single || reportedModels.size === 1);
       const id = evalIdentity(run.agent, entry.provider, entry.canonical);
       let agg = aggs.get(id);
       if (!agg) { agg = newAgg(run.agent, entry.provider, entry.canonical); aggs.set(id, agg); }
-      accumulate(agg, entry, review, prices);
+      const matchingReview = review && (review.model !== null
+        ? canonicalModel(review.model, prices) === entry.canonical && review.provider === entry.provider
+        : entry.single) ? review : undefined;
+      accumulate(agg, entry, matchingReview, prices);
     }
   }
   const benches = store.listBenchScores().map(b => ({ ...b, model: canonicalModel(b.model, prices) }));
