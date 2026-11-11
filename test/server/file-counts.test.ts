@@ -1,0 +1,185 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { TaskFileCountsResponse } from '../../shared/file-counts.js';
+import type { Task, TaskStatus } from '../../shared/types.js';
+import { buildServer } from '../../server/api.js';
+import { Bus } from '../../server/bus.js';
+import type { FleetConfig } from '../../server/config.js';
+import { git } from '../../server/git.js';
+import { files } from '../../server/paths.js';
+import { TaskService } from '../../server/service.js';
+import { Store } from '../../server/store.js';
+import * as worktree from '../../server/worktree.js';
+import { createWorktree } from '../../server/worktree.js';
+import { makeTempRepo } from '../helpers/repo.js';
+
+const token = '0123456789abcdef0123456789abcdef';
+const headers = { 'x-fleet-token': token };
+let root: string;
+let repo: string;
+let worktreeRoot: string;
+let store: Store;
+let service: TaskService;
+let app: FastifyInstance;
+let planId: string;
+const worktrees: string[] = [];
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'fleet file-counts-'));
+  vi.stubEnv('FLEET_DATA_DIR', root);
+  repo = await makeTempRepo();
+  worktreeRoot = await mkdtemp(path.join(os.tmpdir(), 'fleet counts worktrees-'));
+  const agent = { bin: null, maxParallel: 2, extraArgs: [] };
+  const config: FleetConfig = {
+    port: 4500,
+    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent }, dsh: { ...agent } },
+    maxParallelTotal: 4,
+    timeouts: { totalMin: 1, idleMin: 1 },
+  };
+  await writeFile(files.config(), JSON.stringify(config));
+  store = new Store(files.db());
+  const bus = new Bus();
+  service = new TaskService({ store, bus, config });
+  app = buildServer({ service, store, bus, token });
+  planId = store.createPlan({ name: 'counts', repoPath: repo, baseBranch: 'main' }).id;
+});
+
+afterEach(async () => {
+  await app.close();
+  await service.close();
+  store.close();
+  for (const wt of worktrees.splice(0)) await git(repo, ['worktree', 'remove', '--force', wt]);
+  await git(repo, ['worktree', 'prune']);
+  await rm(root, { recursive: true, force: true });
+  await rm(path.dirname(repo), { recursive: true, force: true });
+  await rm(worktreeRoot, { recursive: true, force: true });
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+function get() {
+  return app.inject({ url: '/api/tasks/file-counts', headers });
+}
+
+function makeTask(worktreePath: string, status: TaskStatus): Task {
+  const task = store.createTask({ planId, title: 'counts', agent: 'fake', branch: 'unused', worktreePath, checkCmd: null });
+  return store.updateTask(task.id, { status });
+}
+
+async function makeWorktree(id: string): Promise<string> {
+  const wt = path.join(worktreeRoot, id);
+  await createWorktree({ repoPath: repo, baseBranch: 'main', branch: `fleet/counts/${id}`, path: wt });
+  worktrees.push(wt);
+  return wt;
+}
+
+test('summarizes a review worktree with text and binary files as live', async () => {
+  expect((await app.inject({ url: '/api/tasks/file-counts' })).statusCode).toBe(401);
+  const wt = await makeWorktree('live');
+  await writeFile(path.join(wt, 'README.md'), 'Changed line\n');
+  await writeFile(path.join(wt, 'notes.txt'), 'a\nb\n');
+  await writeFile(path.join(wt, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+  const task = makeTask(wt, 'review');
+  const response = await get();
+  expect(response.statusCode).toBe(200);
+  expect(response.json<TaskFileCountsResponse>().counts[task.id]).toEqual({
+    files: 3, binary: 1, added: 3, removed: 1, at: expect.any(Number), source: 'live',
+  });
+});
+
+test('merged and discarded tasks report their filesSnapshot', async () => {
+  const merged = store.createTask({
+    planId, title: 'merged', agent: 'fake', branch: 'b1', worktreePath: 'gone', checkCmd: null,
+    filesSnapshot: [{ path: 'a.txt', added: 5, removed: 2 }, { path: 'b.png', added: 0, removed: 0, binary: true }],
+    filesSnapshotAt: 1_700_000_000_000,
+  });
+  store.updateTask(merged.id, { status: 'merged', finishedAt: 1_700_000_000_100 });
+  const discarded = store.createTask({
+    planId, title: 'discarded', agent: 'fake', branch: 'b2', worktreePath: 'gone', checkCmd: null,
+    filesSnapshot: [{ path: 'c.txt', added: 1, removed: 1 }], filesSnapshotAt: null,
+  });
+  store.updateTask(discarded.id, { status: 'discarded', finishedAt: 1_700_000_000_200 });
+  const response = await get();
+  expect(response.statusCode).toBe(200);
+  const counts = response.json<TaskFileCountsResponse>().counts;
+  expect(counts[merged.id]).toEqual({ files: 2, binary: 1, added: 5, removed: 2, at: 1_700_000_000_000, source: 'snapshot' });
+  // No filesSnapshotAt: fall back to finishedAt.
+  expect(counts[discarded.id]).toEqual({ files: 1, binary: 0, added: 1, removed: 1, at: 1_700_000_000_200, source: 'snapshot' });
+});
+
+test('merged without snapshot and tasks with a deleted worktree are omitted, not fatal', async () => {
+  makeTask('gone', 'merged');
+  const wt = await makeWorktree('deleted');
+  const deleted = makeTask(wt, 'review');
+  await rm(wt, { recursive: true, force: true });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const response = await get();
+  expect(response.statusCode).toBe(200);
+  expect(response.json<TaskFileCountsResponse>().counts).toEqual({});
+  expect(log).toHaveBeenCalledWith(expect.stringContaining(deleted.id));
+});
+
+test('consecutive calls reuse the cache; a status change recomputes', async () => {
+  const wt = await makeWorktree('cache');
+  await writeFile(path.join(wt, 'a.txt'), 'hello\n');
+  const task = makeTask(wt, 'review');
+  const diff = vi.spyOn(worktree, 'diffWorktree');
+  const first = (await get()).json<TaskFileCountsResponse>().counts[task.id];
+  const second = (await get()).json<TaskFileCountsResponse>().counts[task.id];
+  expect(diff).toHaveBeenCalledTimes(1);
+  expect(second).toEqual(first);
+  store.updateTask(task.id, { status: 'running' });
+  const third = (await get()).json<TaskFileCountsResponse>().counts[task.id];
+  expect(diff).toHaveBeenCalledTimes(2);
+  expect(third).toMatchObject({ files: 1, source: 'live' });
+});
+
+test('a new run invalidates the cached count', async () => {
+  const task = makeTask('unused', 'review');
+  const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
+  await get();
+  expect(diff).toHaveBeenCalledTimes(1);
+  store.createRun({ taskId: task.id, agent: 'fake', brief: '', note: null });
+  await get();
+  expect(diff).toHaveBeenCalledTimes(2);
+});
+
+test('running counts expire after 10s; settled counts after 5 minutes', async () => {
+  const running = makeTask('unused-running', 'running');
+  const review = makeTask('unused-review', 'review');
+  const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
+  const now = vi.spyOn(Date, 'now');
+  const t0 = 1_000_000;
+  now.mockReturnValue(t0);
+  await get();
+  expect(diff).toHaveBeenCalledTimes(2);
+  now.mockReturnValue(t0 + 11_000);
+  const second = (await get()).json<TaskFileCountsResponse>().counts;
+  expect(diff).toHaveBeenCalledTimes(3);
+  expect(second[running.id]!.at).toBe(t0 + 11_000);
+  expect(second[review.id]!.at).toBe(t0);
+  now.mockReturnValue(t0 + 6 * 60_000);
+  await get();
+  expect(diff).toHaveBeenCalledTimes(5);
+});
+
+test('at most two worktree diffs run at once', async () => {
+  let active = 0;
+  let peak = 0;
+  const diff = vi.spyOn(worktree, 'diffWorktree').mockImplementation(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    active -= 1;
+    return { files: [], patch: '' };
+  });
+  for (let i = 0; i < 5; i++) makeTask(`unused-${i}`, 'review');
+  const response = await get();
+  expect(response.statusCode).toBe(200);
+  expect(Object.keys(response.json<TaskFileCountsResponse>().counts)).toHaveLength(5);
+  expect(diff).toHaveBeenCalledTimes(5);
+  expect(peak).toBe(2);
+});

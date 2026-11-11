@@ -18,7 +18,7 @@ import type { PtyManager, PtyResolver } from './pty.js';
 import { FleetError, type TaskService } from './service.js';
 import { computeStats } from './stats.js';
 import type { Store } from './store.js';
-import { diffWorktree } from './worktree.js';
+import { FileCounts } from './file-counts.js';
 import { validateRepository } from './repository-validation.js';
 import { leaderGuide } from './leader-guide.js';
 import type { DashboardAgent } from '../shared/dashboard.js';
@@ -108,7 +108,7 @@ export function buildServer(o: {
   const { service, store, bus } = o;
   const instanceId = randomUUID();
   const connections = new ConnectionRegistry();
-  const diffsInFlight = new Map<string, ReturnType<typeof diffWorktree>>();
+  const fileCounts = new FileCounts(store);
   const app = fastify({ ajv: { customOptions: { coerceTypes: true, removeAdditional: false } } });
   const observability = new Observability(store, bus);
   app.addHook('onClose', async () => { observability.close(); });
@@ -266,6 +266,8 @@ export function buildServer(o: {
     routes.get<{ Querystring: { planId?: string; status?: TaskStatus } }>('/api/tasks', {
       schema: { querystring: objectSchema({ planId: nonempty, status: { type: 'string', enum: statuses } }) },
     }, async (request) => store.listTasks(request.query));
+    // Batched file counts for the Jobs list; static route wins over /api/tasks/:id.
+    routes.get('/api/tasks/file-counts', async () => fileCounts.collect());
     routes.get<IdParams>('/api/tasks/:id', async (request) => service.result(request.params.id));
     // Light read for pollers: no git or worktree access.
     routes.get<IdParams>('/api/tasks/:id/summary', async (request) => ({ task: task(request.params.id) }));
@@ -286,11 +288,7 @@ export function buildServer(o: {
       const plan = store.getPlan(found.planId);
       if (!plan) throw new FleetError('not_found', `Plan not found: ${found.planId}`);
       // Each diff stages the worktree (`git add -A`); concurrent polls share one in-flight result.
-      const running = diffsInFlight.get(found.id);
-      if (running) return running;
-      const started = diffWorktree(found.worktreePath, plan.baseBranch).finally(() => { diffsInFlight.delete(found.id); });
-      diffsInFlight.set(found.id, started);
-      return started;
+      return fileCounts.diff(found, plan.baseBranch);
     });
     for (const action of ['retry', 'continue']) {
       routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>(`/api/tasks/:id/${action}`, {
