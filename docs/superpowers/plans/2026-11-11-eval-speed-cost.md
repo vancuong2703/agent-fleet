@@ -1,6 +1,17 @@
 # Kế hoạch 2.7.15 — Timeout 60 phút, trang Đánh giá (thay Compare), token/s, chấm điểm của leader, ước tính chi phí
 
-Ngày: 2026-11-11 · **Trạng thái: CHỜ TRIỂN KHAI** (chưa code). Viết cho một leader khác tiếp quản.
+Ngày: 2026-11-11 · **Trạng thái: ĐANG TRIỂN KHAI** (2.7.15).
+
+### Quyết định triển khai sau review (ưu tiên hơn bản thiết kế bên dưới)
+- Người dùng đã yêu cầu triển khai qua Fleet: OpenCode model free, Qoder `Qwen4-Max-Preview`. Astra là `gpt-6-astra`; dùng adapter Codex hiện có nếu model list cho phép, không thêm CLI giả. Giá lấy từ nguồn chính hãng, kèm URL/ngày. Giữ thang 0–10 và view id `compare` theo mặc định của plan.
+- Hợp đồng thực thi: `shared/eval.ts`. Một dòng theo `(agent, provider, canonicalModel)`, model chỉ có bench dùng `agent: null`. Không tự map `dsh`, `auto`, `qmodel_latest` sang model cụ thể. Model chưa xác minh không được xếp hạng chính thức.
+- Tổng hợp usage theo từng run/model trước khi ghép review/bench, không JOIN làm nhân token. Không cộng `run` totals lần nữa khi đã có `run_model_usage`. Thiếu token giữ `null`; token total = input + output, cache/reasoning không cộng thêm.
+- Tốc độ chỉ lấy run `done`, `checkPassed !== false`, không lỗi, >=5s; run nhiều model giữ tổng token/chi phí nhưng không lấy làm mẫu tốc độ từng model. Dùng trung vị; `review` không phải RunStatus.
+- Chi phí token = `((input-cached)*inputPrice + cached*cachedPrice + output*outputPrice)/1e6`. Thiếu breakdown cache với hai giá input khác nhau trả unknown. Tách phí phát sinh, phí thuộc gói và API tương đương. Không sửa `run.costUsd`; kèm coverage để không coi tổng một phần là tổng đầy đủ.
+- Review upsert theo `(runId, reviewer)`; tổng hợp chỉ dùng review mới nhất của mỗi run, tránh nhiều người chấm làm tăng số mẫu/lỗi. Kiểm tra run thuộc task, score 0–10, defects là số nguyên không âm. Import bench phải atomic, kiểm tra URL web/ngày/scale.
+- `GET /api/reviews?model=` phục vụ CLI; `GET /api/eval/model?agent=&provider=&model=&days=&category=` trả `EvalDetail` (review, daily). Ngày daily là ngày ghi nhận usage của run, không quảng cáo là phân bổ billing chính xác qua nửa đêm.
+- Rank: review/10; successRate; outTps/maxOutTps; chi phí hiệu dụng/1M token (chi phí/totalTokens*1e6), chuẩn hóa `1-cost/maxCost` (mọi cost=0 thì 1). Loại cost thiếu coverage. Chia lại trọng số thiếu. Dưới 3 run hoặc chưa có score hoặc model chưa xác minh: provisional, `rank: null`; tie dùng identity để ổn định. Không trộn thang điểm bench khác nhau vào rank.
+- Bench tốc độ chuẩn và tab review trong Jobs là tùy chọn, theo sau bản lõi; không chặn 2.7.15. Không tự gọi Astra/tạo ảnh chỉ để thử, tránh tiêu quota ngoài task.
 
 Nền: nhánh `codex/remove-claude-credit` @ `1c32122` (release 2.7.14). Đọc trước:
 - `AGENTS.md`;
