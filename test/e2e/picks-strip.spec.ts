@@ -35,7 +35,7 @@ test('unchecked or healthy tools do not invent attention warnings and never trig
   snapshot.tools = snapshot.tools.map(tool => ({ ...tool, lastCheck: null }));
   await stubDashboard(page, snapshot); await login(page);
   await expect(page.locator('.dashboard-page .attn li')).toHaveCount(0);
-  await expect(page.locator('.dashboard-page')).toContainText('Chưa có cảnh báo trong lần kiểm tra gần nhất.');
+  await expect(page.locator('.dashboard-page')).toContainText('Mọi thứ ổn');
   await openAgents(page);
   await expect(page.locator('.agents-page .card-top .dot.plain')).toHaveCount(4);
   snapshot.tools = dashboardFixture().tools.map(tool => ({ ...tool, lastCheck: { ...tool.lastCheck!, quotaWindows: tool.lastCheck!.quotaWindows?.map(row => ({ ...row, remainingPct: 80 })), keyPools: tool.lastCheck!.keyPools?.map(pool => ({ ...pool, exhausted: 0 })) } }));

@@ -104,7 +104,7 @@ async function expectCardsHealthy(page: Page, label: string) {
   // The overview panels now live on the Dashboard page, separate from the cards.
   await openDashboard(page);
   const panels = await boxes(page, '.row3 > [data-card-id]');
-  expect(panels, `${label}: three info panels`).toHaveLength(3);
+  expect(panels, `${label}: six info panels`).toHaveLength(6);
   for (let i = 0; i < panels.length; i++) {
     for (let j = i + 1; j < panels.length; j++) {
       expect(overlaps(panels[i]!, panels[j]!), `${label}: panel ${panels[i]!.id} overlaps ${panels[j]!.id}`).toBe(false);
