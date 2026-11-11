@@ -1,0 +1,133 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { evalResponse, PRICES, stubEval, type EvalStub } from './eval-fixture.js';
+import { setTheme } from './nav-helpers.js';
+
+let token: string;
+test.beforeEach(async () => { token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim(); });
+
+async function openEvaluate(page: Page): Promise<void> {
+  await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+  await page.getByRole('button', { name: 'Đánh giá', exact: true }).click();
+  await expect(page.locator('.compare-page')).toBeVisible();
+}
+
+test('ranks the used models, hides quota gauges and only expands the full list in an overlay', async ({ page }) => {
+  await stubEval(page);
+  await openEvaluate(page);
+  await expect(page.locator('.eval-table tbody tr')).toHaveCount(8);
+  // The old usage/credit widgets are gone from this screen.
+  await expect(page.locator('.compare-page .gbar, .compare-page .donut, .compare-page .cmp')).toHaveCount(0);
+  await expect(page.locator('.eval-bench')).toBeVisible();
+  await expect(page.locator('.eval-speed')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Mở rộng', exact: true }).click();
+  const overlay = page.getByRole('dialog', { name: 'Bảng xếp hạng đầy đủ' });
+  await expect(overlay.locator('.eval-table tbody tr')).toHaveCount(10);
+  // A row below the official threshold shows the provisional label, not a rank.
+  await expect(overlay.locator('.eval-table').getByText('tạm thời')).toHaveCount(1);
+  // Only the expanded panel may scroll; the ranked row is what overflows it.
+  await page.setViewportSize({ width: 1280, height: 300 });
+  const expanded = await overlay.locator('.eval-table-wrap').evaluate(el => el.scrollHeight > el.clientHeight);
+  expect(expanded).toBe(true);
+});
+
+test('sorts by column and sends the day window and category to the API', async ({ page }) => {
+  const stub: EvalStub = {};
+  await stubEval(page, stub);
+  await openEvaluate(page);
+  await page.getByRole('button', { name: 'Lỗi', exact: true }).click();
+  await expect(page.locator('.eval-table tbody tr').first().locator('td').nth(3)).toHaveText('0');
+  await page.getByRole('button', { name: '7 ngày', exact: true }).click();
+  await expect.poll(() => stub.calls?.at(-1)?.get('days')).toBe('7');
+  await page.getByRole('combobox', { name: 'Danh mục' }).selectOption('ui');
+  await expect.poll(() => stub.calls?.at(-1)?.get('category')).toBe('ui');
+});
+
+test('unused bench-only models are hidden by default and shown on request', async ({ page }) => {
+  const stub: EvalStub = {};
+  await stubEval(page, stub);
+  await openEvaluate(page);
+  await expect(page.locator('.eval-bench').getByText('bench-only/model')).toHaveCount(0);
+  expect(stub.calls?.[0]?.has('all')).toBe(false);
+  await page.getByRole('button', { name: 'Hiện cả model chưa dùng', exact: true }).click();
+  await expect.poll(() => stub.calls?.at(-1)?.get('all')).toBe('1');
+  await expect(page.locator('.eval-bench').getByText('bench-only/model')).toHaveCount(1);
+});
+
+test('a row opens the model detail with reviews, task links and the attribution-day caveat', async ({ page }) => {
+  await stubEval(page);
+  await openEvaluate(page);
+  await page.locator('.eval-table tbody tr').first().click();
+  const detail = page.getByRole('dialog', { name: 'Chi tiết model' });
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('Good plan and check');
+  await expect(detail).toContainText('2026-11-09');
+  await expect(detail).toContainText('ngày ghi nhận usage');
+  await expect(detail.getByRole('button', { name: 't-eval-1', exact: true })).toBeVisible();
+});
+
+test('adds a bench score through a validated form', async ({ page }) => {
+  const stub: EvalStub = {};
+  await stubEval(page, stub);
+  await openEvaluate(page);
+  await page.getByRole('button', { name: 'Thêm điểm', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Thêm điểm bench' });
+  await form.getByLabel('Benchmark').fill('');
+  await form.getByLabel('Điểm').fill('62.4');
+  await form.getByRole('button', { name: 'Lưu điểm', exact: true }).click();
+  await expect(form.getByRole('alert')).toContainText('Cần model và tên benchmark');
+  await form.getByLabel('Benchmark').fill('SWE-bench Verified');
+  await form.getByLabel('Nguồn').selectOption('web');
+  await form.getByLabel('URL').fill('https://example.com/bench');
+  await form.getByRole('button', { name: 'Lưu điểm', exact: true }).click();
+  await expect.poll(() => stub.benchPosts?.length).toBe(1);
+  expect(stub.benchPosts?.[0]).toMatchObject({ benchmark: 'SWE-bench Verified', score: 62.4, source: 'web' });
+});
+
+test('edits model prices as JSON and reports a validation error before saving', async ({ page }) => {
+  await stubEval(page);
+  await openEvaluate(page);
+  await page.getByRole('button', { name: 'Sửa giá', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sửa giá model' });
+  const area = dialog.getByRole('textbox', { name: 'JSON giá model' });
+  await expect(area).toHaveValue(/rankWeights/);
+  await area.fill('{"currency":"EUR"}');
+  await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('currency');
+  await area.fill(JSON.stringify(PRICES, null, 2));
+  await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('Đã lưu giá');
+});
+
+test('shows a skeleton while the ranking loads', async ({ page }) => {
+  await page.route(url => url.pathname === '/api/eval', async route => { await new Promise(resolve => setTimeout(resolve, 1200)); await route.fulfill({ json: evalResponse() }); });
+  await openEvaluate(page);
+  await expect(page.locator('.eval-skeleton').first()).toBeVisible();
+  await expect(page.locator('.eval-table')).toBeVisible();
+});
+
+test('offers helpful commands when there is no evaluation data yet', async ({ page }) => {
+  await stubEval(page, { list: [], allList: [] });
+  await openEvaluate(page);
+  await expect(page.getByRole('heading', { name: 'Chưa có dữ liệu đánh giá' })).toBeVisible();
+  await expect(page.locator('.compare-page')).toContainText('fleet review');
+  await expect(page.locator('.compare-page')).toContainText('fleet bench add');
+});
+
+test('fits one window on desktop and never scrolls sideways on mobile', async ({ page }) => {
+  await stubEval(page);
+  await openEvaluate(page);
+  for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
+    await page.setViewportSize({ width, height });
+    const overflow = await page.locator('.compare-page').evaluate(el => el.scrollHeight - el.clientHeight);
+    expect(overflow, `page scroll at ${width}x${height}`).toBeLessThanOrEqual(1);
+  }
+  for (const width of [375, 768, 1440]) for (const theme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await setTheme(page, theme);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll at ${width}`).toBe(true);
+    await page.screenshot({ path: `.tmp/eval-qa/eval-${width}-${theme}.png`, animations: 'disabled' });
+  }
+});

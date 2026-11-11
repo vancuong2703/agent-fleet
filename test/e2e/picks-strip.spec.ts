@@ -17,13 +17,11 @@ test('attention panel links low quota and exhausted keys to the corresponding re
   expect(checks).toEqual([]); expect(launches).toEqual([]);
 });
 
-test('health markers agree on dashboard, compare, resources and tool details', async ({ page }) => {
+test('health markers agree on dashboard, agents, resources and tool details', async ({ page }) => {
   await stubDashboard(page); await login(page); await openAgents(page);
   const headerDot = card(page, 'opencode').locator('.card-top .dot');
   await expect(headerDot).toHaveClass(/warn/);
   await expect(headerDot).toHaveAttribute('aria-label', /key cạn/);
-  await navigate(page, 'So sánh agent');
-  await expect(page.locator('.compare-page article[data-tool="opencode"] .card-top .dot')).toHaveClass(/warn/);
   await navigate(page, 'Tài nguyên', 'Tài nguyên & sử dụng');
   await expect(page.getByRole('table', { name: 'Mức sử dụng theo agent' }).getByRole('row').filter({ hasText: 'OpenCode' }).locator('.badge')).toHaveClass(/warn/);
 });

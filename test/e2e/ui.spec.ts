@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Plan, Task, TaskResult } from '../../shared/types.js';
+import { stubEval } from './eval-fixture.js';
 
 let repoPath: string;
 
@@ -119,18 +120,10 @@ test('finished fake task opens a working cmd terminal', async ({ page }) => {
   await expect(terminal).toHaveCount(0);
 });
 
-test('Compare shows the fake agent and its completed runs', async ({ page }) => {
-  const task = await createTask(page, 'Compare smoke');
-  await waitForDone(page, task);
-  // Other E2E scenarios intentionally create failed runs. Compare the UI to
-  // its actual stats response instead of assuming the shared history is 100%.
-  const statsResponse = await page.request.get('/api/stats?sinceDays=7');
-  expect(statsResponse.ok()).toBeTruthy();
-  const stats = await statsResponse.json() as Array<{ agent: string; runs: number; successRate: number }>;
-  const fake = stats.find((entry) => entry.agent === 'fake')!;
-  expect(fake.runs).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'So sánh agent', exact: true }).click();
-  const row = page.getByRole('row').filter({ has: page.getByText('Test agent', { exact: true }) });
-  await expect(row).toBeVisible();
-  await expect(row.getByRole('cell').last()).toHaveText(`${+(fake.successRate * 100).toFixed(1)}%`);
+test('Evaluate ranks the models returned by the eval API', async ({ page }) => {
+  await stubEval(page);
+  await page.getByRole('button', { name: 'Đánh giá', exact: true }).click();
+  const row = page.locator('.eval-table tbody tr').first();
+  await expect(row).toContainText('gpt-6.1-sol');
+  await expect(row).toContainText('8.0');
 });

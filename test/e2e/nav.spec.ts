@@ -107,10 +107,10 @@ test('palette opens, filters, navigates and Escape restores the prior focused co
   const palette = page.getByRole('dialog', { name: 'Ô lệnh nhanh' });
   const input = palette.getByRole('combobox', { name: 'Tìm lệnh' });
   await expect(input).toBeFocused();
-  await input.fill('so sánh'); await expect(palette.getByRole('option')).toHaveCount(1);
+  await input.fill('đánh giá'); await expect(palette.getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(palette).toBeHidden();
-  await expect(page.getByRole('button', { name: 'So sánh agent', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: 'Đánh giá', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'VI', exact: true }).focus();
   await page.keyboard.press('Control+k'); await expect(palette).toBeVisible();
   await page.keyboard.press('Escape'); await expect(palette).toBeHidden();

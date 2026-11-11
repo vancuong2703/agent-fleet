@@ -11,23 +11,25 @@ test.beforeEach(async ({ page }) => {
   await page.goto(`/auth?token=${encodeURIComponent(token)}`);
 });
 
-test('the app uses the OpenCode navigation shell and compare composition', async ({ page }) => {
+test('the app uses the OpenCode navigation shell and evaluate composition', async ({ page }, info) => {
   const side = page.getByRole('complementary', { name: 'Navigation' });
   await expect(side).toBeVisible();
   expect(Math.round((await side.boundingBox())!.width)).toBe(212);
   await expect(side.locator('.task-row,.sidebar-search,.new-task-button')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Compare', exact: true }).click();
-  await expect(page.locator('.cmp > .card')).toHaveCount(4);
-  // Compare draws quotas as bars (rounding to a whole percent), while the
-  // dashboard keeps the rings.
-  await expect(page.locator('.cmp .gbar')).toHaveCount(6);
-  await expect(page.locator('.cmp .donut')).toHaveCount(0);
-  await expect(page.locator('.summary table')).toBeVisible();
+  await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
+  // The Evaluate screen ranks models: a table on the left, bench and speed on
+  // the right. Quota gauges and donuts belong to the dashboard and resources.
+  await expect(page.locator('.eval-table')).toBeVisible();
+  await expect(page.locator('.eval-table tbody tr')).toHaveCount(8);
+  await expect(page.locator('.eval-page .gbar')).toHaveCount(0);
+  await expect(page.locator('.eval-page .donut')).toHaveCount(0);
+  await expect(page.locator('.eval-bench')).toBeVisible();
+  await expect(page.locator('.eval-speed')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Hardware', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'EN', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.topbar .status-chips,.statusbar,.workspace-sidebar .sidebar')).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: 'docs/images/redesign/compare-1874-light.png' });
+  await page.screenshot({ path: info.outputPath('evaluate-1874-light.png') });
 });
 
 test('jobs use a table and adjacent detail panel instead of sidebar task navigation', async ({ page }) => {
@@ -59,11 +61,11 @@ test('the log zoom narrows the job list and widens the detail', async ({ page })
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [375, 768, 1440]) {
-    test(`all rebuilt pages fit ${width}px in ${theme}`, async ({ page }) => {
+    test(`all rebuilt pages fit ${width}px in ${theme}`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 940 });
       if (theme === 'dark') await page.getByRole('button', { name: 'Theme', exact: true }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      for (const [view, nav] of [['dashboard', 'Dashboard'], ['tasks', 'Jobs'], ['compare', 'Compare'], ['usage', 'Resources & usage'], ['terminal', 'Terminal'], ['guide', 'Leader guide']] as const) {
+      for (const [view, nav] of [['dashboard', 'Dashboard'], ['tasks', 'Jobs'], ['compare', 'Evaluate'], ['usage', 'Resources & usage'], ['terminal', 'Terminal'], ['guide', 'Leader guide']] as const) {
         if (width <= 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
         await page.getByRole('button', { name: nav, exact: true }).click();
         const screen = page.locator(`[data-page="${view}"]`);
@@ -84,7 +86,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(geometry.document, `${view}: ${JSON.stringify(geometry)}`).toBeLessThanOrEqual(width);
         expect(geometry.topbar).toBeLessThanOrEqual(width + 1);
         await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: `docs/images/redesign/${view}-${width}-${theme}.png` });
+        await page.screenshot({ path: info.outputPath(`${view}-${width}-${theme}.png`) });
       }
     });
   }

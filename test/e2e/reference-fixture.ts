@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import type { DashboardCheck, DashboardSnapshot } from '../../shared/dashboard.js';
 import type { AgentStats } from '../../web/src/api.js';
 import type { Task, Run } from '../../shared/types.js';
+import { stubEval } from './eval-fixture.js';
 
 /** Synthetic values from the OpenCode reference, used only for visual comparisons. */
 export async function referenceFixture(page: Page) {
@@ -40,5 +41,6 @@ export async function referenceFixture(page: Page) {
   await page.route(/\/api\/tasks\/t-ref-\d+\/runs$/, route => route.fulfill({ json: runs.filter(run => route.request().url().includes(run.taskId)) }));
   await page.route(/\/api\/runs\/r-ref-\d+\/events(?:\?.*)?$/, route => { const id = /r-ref-\d+/.exec(route.request().url())![0]; return route.fulfill({ json: [{ runId: id, seq: 1, ts: time, event: { kind: 'message', text: 'plan: 1 step · 2 files\nread source and inspect the reference\ncheck: npx tsc --noEmit → OK\nreview: 0 blockers, 2 nits' } }] }); });
   await page.route(/\/api\/tasks\/t-ref-\d+\/diff$/, route => route.fulfill({ json: { files: [{ path: 'web/src/ui/Jobs.tsx', added: 46, removed: 0 }], patch: 'diff --git a/web/src/ui/Jobs.tsx b/web/src/ui/Jobs.tsx\n--- a/web/src/ui/Jobs.tsx\n+++ b/web/src/ui/Jobs.tsx\n@@ -0,0 +1 @@\n+export const reference = true;\n' } }));
+  await stubEval(page);
   return { tools, stats, tasks };
 }
