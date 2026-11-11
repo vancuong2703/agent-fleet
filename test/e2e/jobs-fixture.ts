@@ -33,6 +33,8 @@ export async function mockLongJobs(page: Page, options: Options = {}) {
   await page.route(/\/api\/tasks\/t-lay-\d+\/runs$/, route => route.fulfill({ json: runs.filter(run => route.request().url().includes(run.taskId)) }));
   await page.route(/\/api\/runs\/r-lay-\d+\/events(?:\?.*)?$/, route => route.fulfill({ json: events(/r-lay-\d+/.exec(route.request().url())![0]) }));
   await page.route(/\/api\/tasks\/t-lay-\d+\/diff$/, route => route.fulfill({ json: { files, patch } }));
+  const counts = Object.fromEntries(tasks.map((task, index) => [task.id, { files: 1 + (index % 5), binary: index % 3 === 0 ? 1 : 0, added: 2 * (1 + index), removed: index, at: now, source: 'live' as const }]));
+  await page.route(/\/api\/tasks\/file-counts(?:\?.*)?$/, route => route.fulfill({ json: { counts } }));
   return { tasks, runs };
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DashboardAgent, DashboardCheck, DashboardTool, ModelOffer, QuotaWindow } from '../../../shared/dashboard.js';
-import type { AgentId, Run } from '../../../shared/types.js';
+import type { AgentId, Run, TaskStatus } from '../../../shared/types.js';
+import type { TaskFileCount } from '../../../shared/file-counts.js';
 import { api, type AgentStats } from '../api.js';
 export const AGENTS = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] as const;
 export const agentNames: Record<AgentId, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', fake: 'Test agent' };
@@ -22,6 +23,40 @@ export const compact = (value: number | null | undefined) => !known(value) ? '�
 export const rate = (value: number | null | undefined) => known(value) ? `${+(value * 100).toFixed(1)}%` : '—';
 export const duration = (value: number | null | undefined) => known(value) ? `${+(value / 1000).toFixed(1)} s` : '—';
 export const clock = (value: number | null | undefined) => known(value) ? new Date(value).toLocaleTimeString('en-GB', { hour12: false }) : '—';
+const pad2 = (value: number) => String(value).padStart(2, '0');
+const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+/** When a job was handed over: `HH:MM`, prefixed with `dd/MM` on any day but today. */
+export function assignedAt(value: number | null | undefined, now = Date.now()): string {
+  if (!known(value)) return '—';
+  const date = new Date(value);
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return dayKey(date) === dayKey(new Date(now)) ? time : `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)} ${time}`;
+}
+/** Elapsed run time: `12s`, `4m 12s`, `1h 04m`. */
+export function elapsed(startedAt: number | null | undefined, now = Date.now()): string {
+  if (!known(startedAt)) return '—';
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad2(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad2(minutes % 60)}m`;
+}
+/** Second line of the Time column: live clock, finished duration, or `null` while queued. */
+export function runClock(status: TaskStatus, startedAt: number | null | undefined, durationMs: number | null | undefined, now = Date.now()): string | null {
+  if (status === 'queued') return null;
+  return status === 'running' ? elapsed(startedAt, now) : duration(durationMs);
+}
+/** Files cell text for one task: `12`, `12 · 3 bin`, or `—` while unknown. */
+export function fileCountLabel(count: TaskFileCount | null | undefined): string {
+  if (!count) return '—';
+  return count.binary > 0 ? `${count.files} · ${count.binary} bin` : String(count.files);
+}
+/** Files cell tooltip: `+added −removed · updated HH:MM:SS (live|snapshot at merge)`. */
+export function fileCountTitle(count: TaskFileCount | null | undefined, t: (en: string, vi: string) => string): string {
+  if (!count) return t('No change counts yet', 'Chưa có số tệp thay đổi');
+  const suffix = count.source === 'snapshot' ? t('snapshot at merge', 'ảnh chụp lúc merge') : 'live';
+  return `+${count.added} −${count.removed} · ${t('updated', 'cập nhật')} ${clock(count.at)} (${suffix})`;
+}
 export const tone = (pct: number | null | undefined) => !known(pct) ? 'plain' : pct < 25 ? 'bad' : pct < 50 ? 'warn' : 'ok';
 export function toolHealth(tool: DashboardTool): 'plain' | 'warn' | 'bad' | 'ok' {
   const check = tool.lastCheck;

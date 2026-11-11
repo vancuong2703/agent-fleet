@@ -11,12 +11,13 @@ import { ResizeHandle } from '../components/ResizeHandle.js';
 import { usePaneSize } from '../components/usePaneSize.js';
 import { copyText, errorMessage, openLocation, isDesktop } from '../desktop.js';
 import { progressOf, progressText } from '../stuck.js';
-import { mergeUsageRows, useTaskDiff, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
+import { mergeUsageRows, useTaskDiff, useTaskFileCounts, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, compact, duration } from './model.js';
+import { agentNames, assignedAt, compact, fileCountLabel, fileCountTitle, runClock } from './model.js';
 import { TokenTab } from './TokenTab.js';
 import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
+import { summarizeFiles, type TaskFileCount } from '../../../shared/file-counts.js';
 import { runOutcomeChip, statusTone } from '../store.js';
 
 const EMPTY_RUNS: Run[] = [];
@@ -54,8 +55,10 @@ interface JobRowProps {
   latest: Run | undefined;
   usage: TaskUsageSummary | undefined;
   selected: boolean;
-  /** File count, known only for the selected task. */
-  files: number | null;
+  /** Changed-file summary: the selected task's patch once loaded, else the batched poll. */
+  files: TaskFileCount | null;
+  /** Current time, passed only to a running row so idle rows skip redraws. */
+  now: number | undefined;
   stalled: boolean;
   runError: string | undefined;
   onSelect: (id: string) => void;
@@ -65,22 +68,25 @@ interface JobRowProps {
  * One row of the job list. Memoized: polling and streamed events re-render the
  * page often, and a row only needs to redraw when one of its own props changed.
  */
-const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, files, stalled, runError, onSelect }: JobRowProps) {
+const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
   const totalTokens = usage?.totalTokens ?? null;
   const measured = usage?.measured === true;
   const tokenText = totalTokens === null ? '—' : `${measured ? '≈' : ''}${compact(totalTokens)} token`;
   const model = latest?.model ?? usage?.model ?? '—';
-  const when = latest?.durationMs ? duration(latest.durationMs) : clock(entry.createdAt);
+  const running = entry.status === 'running';
+  // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
+  const assigned = assignedAt(entry.createdAt, now ?? Date.now());
+  const runText = runClock(entry.status, latest?.startedAt, latest?.durationMs, now) ?? t('waiting', 'chờ');
   return <tr className={selected ? 'sel' : ''} onClick={select}>
     <td className="job-tool">
       <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}</span>
     </td>
     <td className="job-name">
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
-      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${when} · ${model} · ${tokenText}`}>
-        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span><span className="job-sep">·</span><span className="job-when">{when}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>
+      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · ${tokenText}`}>
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span><span className="job-sep">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span><span className="job-sep job-time-inline">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>
       </span>
     </td>
     <td className="status-cell">
@@ -89,7 +95,15 @@ const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, 
       {stalled && <span className="row-flag warn" role="img" aria-label={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')} title={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')}><Icon name="warning" size={13} /></span>}
       {runError !== undefined && <span className="row-flag bad" role="img" aria-label={t('Run history could not be loaded', 'Không tải được lịch sử chạy')} title={`${t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: ${runError}`}><Icon name="warning" size={13} /></span>}
     </td>
-    <td className="num job-files">{files ?? '—'}</td>
+    <td className="job-time">
+      <span className="job-time-line job-assigned">{assigned}</span>
+      <span className={`job-time-line job-run${running ? ' is-live' : ''}`}>{runText}</span>
+    </td>
+    <td className="num job-files" title={fileCountTitle(files, t)}>
+      {files === null
+        ? '—'
+        : <span className={`job-files-count${running ? ' bump' : ''}`} key={running ? `${files.files}/${files.binary}` : 'still'} title={fileCountLabel(files)}>{files.files}{files.binary > 0 && <span className="job-files-bin"> · {files.binary} bin</span>}</span>}
+    </td>
   </tr>;
 });
 
@@ -161,7 +175,21 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   const liveUsage = task ? state.modelUsageByTask[task.id] ?? EMPTY_USAGE : EMPTY_USAGE;
   const usageRows = useMemo(() => mergeUsageRows(taskUsage.rows, liveUsage), [taskUsage.rows, liveUsage]);
   const selectedTaskId = task?.id ?? null;
-  const diffFileCount = diff.loaded ? diff.diff?.files.length ?? null : null;
+  // The selected task's patch is newer than the batched poll, so it wins there.
+  const selectedFiles = useMemo<TaskFileCount | null>(() => diff.loaded && diff.diff ? summarizeFiles(diff.diff.files.map(file => ({ added: file.added, removed: file.removed, binary: file.binary === true })), 'live', Date.now()) : null, [diff.loaded, diff.diff]);
+  // A status or finishedAt change re-reads the counts at once instead of waiting for the poll.
+  const statusRevision = useMemo(() => tasks.map(entry => `${entry.id}:${entry.status}:${entry.finishedAt ?? ''}`).join('|'), [tasks]);
+  const hasRunning = tasks.some(entry => entry.status === 'running');
+  const hasLive = tasks.some(entry => entry.status === 'running' || entry.status === 'queued');
+  const fileCounts = useTaskFileCounts(true, hasLive, statusRevision);
+  // One 1s tick for the whole list: only running rows receive `now`, so the rest skip redraws.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasRunning) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunning]);
+  const filesFor = (id: string) => id === selectedTaskId && selectedFiles !== null ? selectedFiles : fileCounts.counts[id] ?? null;
   const select = useCallback((id: string) => onSelect(id), [onSelect]);
 
   useEffect(() => { if (selectedRun) loadEvents(selectedRun.id); }, [selectedRun?.id, loadEvents]);
@@ -215,8 +243,8 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
       <button className="btn primary" onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
     </header>
     {pageError && <Notice message={pageError} error onRetry={reload} />}
-    <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
-      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={entry.id === selectedTaskId ? diffFileCount : null} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
+    <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="job-time-th">{t('Time', 'Thời gian')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
+      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
     </tbody></table>{!loaded && !error && <p className="empty" role="status">{t('Loading jobs…', 'Đang tải công việc…')}</p>}{loaded && !visible.length && <div className="empty"><h3>{tasks.length ? t('No matching jobs', 'Không có công việc phù hợp') : t('Start a new job', 'Bắt đầu công việc mới')}</h3><p>{t('Choose a repo → Write a request → Review the changes', 'Chọn repo → Viết yêu cầu → Duyệt thay đổi')}</p><button className="btn" onClick={tasks.length ? () => { setFilter('all'); setQuery(''); } : onCreate}>{tasks.length ? t('Clear filters', 'Xoá bộ lọc') : t('Create first job', 'Tạo công việc đầu tiên')}</button></div>}</div></section>
     {!zoom && <ResizeHandle className="jobs-divider" orientation="vertical" label={t('Resize the job list', 'Điều chỉnh độ rộng danh sách công việc')} value={listPane.size} min={listPane.min} max={listPane.max} onChange={listPane.setSize} onReset={listPane.reset} />}
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
