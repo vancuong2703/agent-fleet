@@ -21,9 +21,18 @@ export function formatGroupName(name: string): string { if (!/^[A-Z0-9&. ]+$/.te
 export function tabIndexForKey(key: string, current: number, count: number): number | null { if (count <= 0) return null; return key === 'ArrowRight' ? (current + 1) % count : key === 'ArrowLeft' ? (current - 1 + count) % count : key === 'Home' ? 0 : key === 'End' ? count - 1 : null; }
 export const compact = (value: number | null | undefined) => !known(value) ? '—' : value >= 1e6 ? `${+(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${+(value / 1e3).toFixed(1)}K` : String(value);
 export const rate = (value: number | null | undefined) => known(value) ? `${+(value * 100).toFixed(1)}%` : '—';
-export const duration = (value: number | null | undefined) => known(value) ? `${+(value / 1000).toFixed(1)} s` : '—';
-export const clock = (value: number | null | undefined) => known(value) ? new Date(value).toLocaleTimeString('en-GB', { hour12: false }) : '—';
 const pad2 = (value: number) => String(value).padStart(2, '0');
+/** Whole seconds as `45s`, `30m 00s` or `1h 04m` — shared by finished durations and the live clock. */
+function formatSeconds(value: number): string {
+  const seconds = Math.max(0, Math.floor(value));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad2(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad2(minutes % 60)}m`;
+}
+/** Recorded run length in the same shape as the live clock: `45s`, `30m 00s`, `1h 04m`. */
+export const duration = (value: number | null | undefined) => known(value) ? formatSeconds(value / 1000) : '—';
+export const clock = (value: number | null | undefined) => known(value) ? new Date(value).toLocaleTimeString('en-GB', { hour12: false }) : '—';
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 /** When a job was handed over: `HH:MM`, prefixed with `dd/MM` on any day but today. */
 export function assignedAt(value: number | null | undefined, now = Date.now()): string {
@@ -35,11 +44,7 @@ export function assignedAt(value: number | null | undefined, now = Date.now()): 
 /** Elapsed run time: `12s`, `4m 12s`, `1h 04m`. */
 export function elapsed(startedAt: number | null | undefined, now = Date.now()): string {
   if (!known(startedAt)) return '—';
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${pad2(seconds % 60)}s`;
-  return `${Math.floor(minutes / 60)}h ${pad2(minutes % 60)}m`;
+  return formatSeconds((now - startedAt) / 1000);
 }
 /** Second line of the Time column: live clock, finished duration, or `null` while queued. */
 export function runClock(status: TaskStatus, startedAt: number | null | undefined, durationMs: number | null | undefined, now = Date.now()): string | null {

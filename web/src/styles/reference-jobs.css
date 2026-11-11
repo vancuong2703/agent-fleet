@@ -28,8 +28,10 @@ table.jobs td { padding: 10px 6px; vertical-align: middle; overflow: hidden; }
 /* The narrow layout folds the time into the meta line instead. */
 .job-time-inline { display: none; }
 .job-files { font-variant-numeric: tabular-nums; }
-.job-files-count { display: inline-block; }
-.job-files-bin { color: var(--faint); font-size: 0.875em; }
+/* Two stacked lines like the Time column: the full count, then the binary count. */
+.job-files-count { display: inline-flex; flex-direction: column; align-items: flex-end; font: 500 0.6875rem/1.45 var(--mono); }
+.job-files-total { display: block; }
+.job-files-bin { display: block; color: var(--faint); font-size: 0.875em; }
 .job-files-count.bump { animation: job-files-bump var(--dur-normal) var(--ease-out); }
 @keyframes job-files-bump {
   0% { transform: scale(1); }

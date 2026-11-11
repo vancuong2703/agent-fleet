@@ -102,7 +102,7 @@ const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, 
     <td className="num job-files" title={fileCountTitle(files, t)}>
       {files === null
         ? '—'
-        : <span className={`job-files-count${running ? ' bump' : ''}`} key={running ? `${files.files}/${files.binary}` : 'still'} title={fileCountLabel(files)}>{files.files}{files.binary > 0 && <span className="job-files-bin"> · {files.binary} bin</span>}</span>}
+        : <span className={`job-files-count${running ? ' bump' : ''}`} key={running ? `${files.files}/${files.binary}` : 'still'} title={fileCountLabel(files)}><span className="job-files-total">{files.files}</span>{' '}{files.binary > 0 && <span className="job-files-bin">{files.binary} bin</span>}</span>}
     </td>
   </tr>;
 });
