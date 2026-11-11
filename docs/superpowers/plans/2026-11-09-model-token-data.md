@@ -3,6 +3,16 @@
 > **Dành cho agent thực thi:** làm từng task theo checklist `- [ ]`, đúng thứ tự các bước TDD. Mỗi task được
 > giao qua Agent Fleet, chạy trong một worktree riêng. Chỉ sửa các file liệt kê trong task của mình.
 
+**Trạng thái (11/11/2026): ĐÃ TRIỂN KHAI — phần 1 ship trong [2.7.7](../../releases/2.7.7.md) (09/11/2026).**
+Các ô `- [ ]` bên dưới **chưa được đánh dấu**: plan này được dùng làm bản đặc tả và công cụ giao việc, không phải
+bảng theo dõi tiến độ. Nguồn sự thật về kết quả là release note, không phải các ô này.
+Bằng chứng còn trong mã: `server/store.ts` (`run_model_usage`, `quota_samples`), `server/model-usage.ts`,
+`server/model-catalog.ts`, `server/model-list.ts`, `server/usage-recorder.ts`, `server/token-meter.ts`,
+`server/calibration.ts`, `web/src/components/ModelPicker.tsx`, `web/src/ui/ModelManager.tsx`,
+`web/src/ui/TokenTab.tsx`, `test/e2e/model-select.spec.ts`.
+Kiểm chứng lại 11/11/2026: `npx tsc --noEmit` PASS, `npx vitest run` 954/954 PASS.
+Phần 2–5 của chuỗi (xem [§7 trong spec](../specs/2026-11-09-model-token-data-design.md)) **chưa làm**.
+
 **Mục tiêu:** chọn được model khi tạo job; lưu token và chi phí theo từng cặp (run, model); ước tính chi phí
 trên 1M token cho Qoder (credit), Codex và AGY (% hạn mức).
 

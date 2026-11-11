@@ -2,7 +2,8 @@
 
 - Đọc `docs/codex-debug-playbook.md` trước khi làm task; tuân theo checklist ở mục 7.
 - Cách gọi/cấu hình các CLI agent (Codex, Qoder, AGY, OpenCode + DeepSeek 1017): `docs/agent-cli-guide.md`.
-- Kế hoạch hiện tại: `docs/superpowers/plans/2026-11-06-calm-ui-ux-motion.md` (đề xuất chờ duyệt triển khai). Kế hoạch Dashboard v3 cũ: `docs/dashboard-v3-plan.md`; mockup lịch sử: `docs/mockups/dashboard-v3.html`.
+- Kế hoạch/đặc tả UI hiện tại: `docs/superpowers/plans/2026-11-06-calm-ui-ux-motion.md` — **đã triển khai một phần** trong 2.7.0–2.7.4 (bảng màu §2.2 không được dùng, T2 thiếu báo lỗi khi lưu, T6 thiếu dấu tích success; xem bảng trạng thái trong plan và `docs/releases/2.7.0.md`). Phần 1 dữ liệu model & token: `docs/superpowers/plans/2026-11-09-model-token-data.md` — **đã triển khai** trong 2.7.7; phần 2–5 chưa làm. Kế hoạch Dashboard v3 cũ: `docs/dashboard-v3-plan.md`; mockup lịch sử: `docs/mockups/dashboard-v3.html`.
+- Khi làm xong một plan: ghi release note, cập nhật dòng trạng thái trong chính plan đó và chỉ mục `docs/README.md`. Không để plan đã ship vẫn mang nhãn "chờ duyệt/chưa triển khai".
 - Chỉ sửa file trong phạm vi brief. Không đưa token/API key vào log, fixture hay test.
 - Kiểm tra: `npx tsc --noEmit`, `npx vitest run`; task UI thêm `npm run test:e2e`.
 - Build/đóng gói bản phát hành (bump version, scripts/package-desktop.ps1, release notes): main agent tự chạy, không giao subagent. Mỗi lần sửa code/UI xong đều phải đóng gói lại bản desktop và tăng version thêm 0.0.1 (patch). Quy trình: đổi version bằng lệnh thay chuỗi nếu nâng bản (xem test/release.test.ts để biết đủ file), chạy `powershell -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -OutputName AgentFleet-x.y.z`, rồi chỉ chạy `npx vitest run test/release.test.ts` và `npx tsc --noEmit`. Bỏ `desktop:check` khi `dotnet publish` đã thành công.

@@ -1,10 +1,13 @@
 # Agent Fleet Desktop
 
-Bản **2.5.0** xây lại toàn bộ UI theo bản OpenCode: khung điều hướng, Dashboard,
-Jobs hai cột, Terminal, Compare, Resources và trang chi tiết từng công cụ.
-Có EN/VI, giấy ấm/trắng thuần, sáng/tối và **Hướng dẫn leader** để sao chép
+Bản hiện tại: **2.7.11** (10/11/2026). UI được xây lại theo bản OpenCode từ 2.5.0
+— khung điều hướng, Dashboard, Jobs hai cột, Terminal, Compare, Resources và trang
+chi tiết từng công cụ; từ 2.7.0 dùng giao diện **Calm Workspace**, biểu đồ token
+7 ngày và tuỳ chọn **Diện mạo** lưu bền qua Desktop.
+Có EN/VI, nền trắng/giấy ấm, sáng/tối và **Hướng dẫn leader** để sao chép
 kết nối cùng quy trình giao việc vào hội thoại.
-Xem [ghi chú 2.7.11](docs/releases/2.7.11.md) và [kế hoạch nền tảng](docs/dashboard-v3-plan.md).
+Xem [ghi chú 2.7.11](docs/releases/2.7.11.md), [ghi chú 2.7.0](docs/releases/2.7.0.md)
+và [kế hoạch nền tảng](docs/dashboard-v3-plan.md).
 
 Agent Fleet là ứng dụng local cho Windows giúp một model leader giao việc cho
 các coding agent `codex`, `qodercli`, `agy`, `opencode`. Mỗi công việc có git worktree

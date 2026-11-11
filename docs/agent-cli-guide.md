@@ -39,7 +39,7 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 ## 3. OpenCode + DeepSeek V4.1 Flash 1017
 
 - Model id chính xác: **`tokenharbor/deepseek-v4.1-flash-1017`** ("DeepSeek V4.1 Flash 1017 (Token Harbor plan)",
-  context 1M, output 64K). Provider `tokenharbor` gọi thẳng tới `https://tokenharbor.ai/v1`, không đi qua pool.
+  context 1M, output 128K). Provider `tokenharbor` gọi thẳng tới `https://tokenharbor.ai/v1`, không đi qua pool.
 - Các biến thể dễ nhầm:
 
   | Model id | Đặc điểm |
@@ -60,6 +60,13 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Luôn dùng `--standalone`. Thiếu cờ này, lệnh sẽ bám vào background service của app desktop và có thể treo.
 - Luôn đóng stdin (`</dev/null` hoặc `-NonInteractive`). Nếu không, CLI có thể chờ input.
 - Model sau `-m` phải có dạng `provider/model`. Biến thể (variant) dùng `#`, ví dụ `provider/model#high`.
+- Thinking cho 3 model Token Harbor (`tokenharbor/*`, `harbor-pool/*`), giống DSH:
+  - Đã cấu hình `reasoning: true`. Mặc định gửi `thinking: {type: enabled}` + `reasoning_effort: high`.
+  - Các variant: `#off` (`thinking: disabled`), `#low`, `#high`, `#max`.
+  - Token Harbor chỉ tôn trọng bật/tắt, nên thực tế chỉ `#off` khác. Ví dụ: `-m harbor-pool/deepseek-v4.1-flash:free#off` cho task đơn giản.
+  - Đo ngày 11/11: mặc định ra 7 token output, `#off` ra 1 token cho cùng câu hỏi.
+  - OpenCode báo `tokens.reasoning: 0` vì không tách phần reasoning, nhưng token suy nghĩ vẫn nằm trong `output`.
+  - Bản cũ: `opencode.json.bak-before-thinking`.
 
 ## 4. Qoder
 - Adapter đã dựng sẵn lệnh `qodercli -p -o stream-json --permission-mode auto -w <cwd> <extraArgs> -- <brief>`
@@ -86,6 +93,53 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   - `GET http://127.0.0.1:20130/stats`, `/health`
   - `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%USERPROFILE%\.config\opencode\harbor-key.ps1" list`
 - **Không chạy** `check` (gửi request thật lên upstream) hay `add/remove/date/exhaust/reset/set` (ghi file).
+
+## 7b. DeepSeek Harness (dsh) + th-key (pool key Token Harbor)
+- CLI: `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd` (không có trên PATH).
+  Một task rồi thoát: `dsh.cmd headless [--json] [--permission-mode workspace-write] "<task>"`.
+- Profile `headless` mặc định dùng `tokenharbor/deepseek-v4.1-flash:free`; profile desktop có thêm route này để chọn.
+  Key free gọi model `-1017` (cần gói) sẽ nhận 402 "No active plan". Pool trả lỗi này về cho client, không khoá key.
+  Cấu hình nằm ở `~/.dsh/profiles/<profile>/cordis.patch.yml` (bản cũ: `*.bak-before-th-key`).
+- Pool riêng của DSH: `127.0.0.1:20131`, các file nằm trong `~/.dsh/th-key/`:
+  - `key-pool.json`: cùng thuộc tính với pool harbor
+  - `key-pool-server.mjs`: bản port Node của `key-pool.ts`
+  - `plugin/`: plugin `dsh-th-key`, tự bật pool khi dsh khởi động
+- Lệnh `th-key` (shim `~/.local/bin/th-key.cmd`) có các lệnh giống `harbor-key`:
+  `add/list/remove/check/date/exhaust/reset/set`, thêm `start/stop`.
+  Key mới đặt tên `TH_API_KEY`, `TH_API_KEY_2`… Chỉ đọc: `th-key list`, `GET :20131/stats`, `/health`.
+- Pool chưa có key thì dsh báo `503 key_pool_exhausted`.
+- Bundle bật thêm (khai báo ở `~/.dsh/profiles/<profile>/package.json`, bản cũ: `*.bak-before-bundles`):
+  - Cả hai profile:
+    - `experimental-terminal-bundle`: tool `terminal_*`, giữ shell sống qua nhiều lần gọi
+    - `experimental-session-search`: tool `session_*`, tìm lại các session cũ
+    - `experimental-tool-worktree`: tool `create_worktree`
+  - Chỉ desktop: `cot-translation-bundle`, `forge-bundle`, `plugin-market-bundle`.
+  - Không bật `session-titles` và `auto-review` cho headless, vì chúng gọi thêm LLM và tốn quota pool.
+- Lệnh chung `key` (`~/.local/bin/key.cmd`):
+  - `key --help`: trợ giúp của tất cả các lệnh.
+  - `key th|harbor|routeway <lệnh>`: gọi lệnh của pool đó.
+  - `key list` / `key stats`: chạy cho cả hai pool.
+  - Mỗi lệnh riêng cũng nhận `--help`, `-h`, `/?` hoặc `help`.
+- Route `tokenharbor` khai báo output 128K (`maxTokens: 128000`, giống `limit.output` trong `opencode.json`),
+  `input: [text, image]` và effort `off/low/high/max` (mặc định `high`).
+  Effort gửi theo `thinkingFormat: deepseek`, tức `thinking: {type}` kèm `reasoning_effort`.
+  Đo ngày 2026-11-10:
+  - Token Harbor chỉ tôn trọng bật/tắt `thinking`.
+  - `low` và `max` đều dùng hết 30K token output với cùng một câu khó, và giá trị sai (`bogus`) vẫn được chấp nhận.
+- 429 dạng `rate_limit` hoặc "heavy load" chỉ làm key tạm nghỉ (theo `retry-after`, hoặc 3 phút).
+  Chỉ 402 hoặc thông báo quota thật mới khoá key tới hết chu kỳ.
+  Pool `harbor` của OpenCode (`key-pool.ts`) đã được sửa giống vậy từ 2026-11-10.
+- Giới hạn mềm (cả `th` lẫn `harbor`):
+  - Key chạm 100% vẫn được dùng, nhưng chỉ khi mọi key dưới 100% đều không dùng được.
+  - Key chỉ bị khoá khi upstream báo hết (402 hoặc quota), hoặc khi chạy `exhaust` tay.
+  - "429 hai lần" chỉ khoá key, không học giới hạn.
+- Giới hạn tự học theo từng key, đánh dấu `*` ở cột Limit của `list`:
+  - Upstream báo hết → giới hạn = số token output lúc đó.
+  - Hết chu kỳ mà key vượt 100% vẫn chưa bị báo hết → nâng giới hạn lên bằng số đã dùng.
+  - `forget NAME` xoá giới hạn đã học.
+- Thống kê nằm ở `key-pool-history*.json`: mỗi chu kỳ một bản ghi, gồm output và request theo từng giờ (giờ máy).
+  - Lệnh `th-key stats` / `harbor-key stats` tính giới hạn thật trung bình và tỷ lệ dùng theo 4 khung giờ.
+  - Khi có từ 4 chu kỳ hết quota trở lên, lệnh ước lượng hệ số "tốn quota" của từng khung giờ (bình phương tối thiểu).
 
 ## 8. Quy tắc chung khi gọi CLI
 1. Gọi lệnh đọc trước (`--version`, `--help`, list). Chỉ giao việc thật khi các lệnh này chạy bình thường.

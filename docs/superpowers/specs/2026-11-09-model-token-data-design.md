@@ -1,6 +1,6 @@
 # Phần 1 — Dữ liệu model & token (thiết kế)
 
-Ngày: 2026-11-09 · Trạng thái: chờ duyệt · Thuộc chuỗi nâng cấp 5 phần (xem cuối file).
+Ngày: 2026-11-09 · Trạng thái: đã triển khai phần 1 trong [2.7.7](../../releases/2.7.7.md) (09/11/2026); phần 2–5 chờ làm · Thuộc chuỗi nâng cấp 5 phần (xem cuối file).
 
 ## 1. Mục tiêu
 

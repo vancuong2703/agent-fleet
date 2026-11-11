@@ -3,7 +3,9 @@
 - [Bắt đầu và tiếp nhận dự án](../START_HERE.md)
 - [Cài đặt, cấu hình và phát triển](../README.md)
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
-- [Kế hoạch Calm UI — 06/11/2026 (chờ duyệt triển khai)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
+- [Đặc tả Calm UI — 06/11/2026 (đã triển khai một phần trong 2.7.0–2.7.4; còn lệch bảng màu, T2 và T6)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
+- [Dữ liệu model & token — phần 1: thiết kế](superpowers/specs/2026-11-09-model-token-data-design.md) và [kế hoạch](superpowers/plans/2026-11-09-model-token-data.md) — đã triển khai trong 2.7.7, phần 2–5 chưa làm
+- [Feedback lượt chạy 11/11/2026 trên 2.7.11: 10 vấn đề (Qoder model, timeout 30 phút, agy quyền đọc…) + yêu cầu UI Jobs (thời gian, số file realtime) + Changes `+0 -0`/mất file sau merge — chưa sửa](reviews/2026-11-11-feedback-2.7.11-slime-run.md)
 - [Task Fleet không bật MCP của Qoder và OpenCode, giảm RAM 2.7.11](releases/2.7.11.md)
 - [Bảng quản lý model không bóp tên, cột Nguồn thẳng hàng 2.7.10](releases/2.7.10.md)
 - [Trạng thái Chờ duyệt, bảng Jobs gọn, sửa dữ liệu token Qoder/OpenCode 2.7.9](releases/2.7.9.md)

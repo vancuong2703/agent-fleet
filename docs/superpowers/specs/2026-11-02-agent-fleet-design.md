@@ -1,6 +1,6 @@
 # Agent Fleet — Thiết kế
 
-Ngày: 2026-11-02 · Trạng thái: chờ duyệt
+Ngày: 2026-11-02 · Trạng thái: đã triển khai (từ bản 1.1.0; bản hiện tại xem [docs/README.md](../../README.md))
 
 ## 1. Mục tiêu
 

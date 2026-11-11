@@ -10,9 +10,31 @@
 
 **Spec:** Mục 2–8 trong chính tài liệu này là đặc tả thiết kế đề xuất, dựa trên yêu cầu và ba ảnh người dùng cung cấp ngày 06/11/2026.
 
-**Trạng thái:** BẢN ĐỀ XUẤT CHỜ DUYỆT. Chưa triển khai, chưa chạy ứng dụng, chưa nghiệm thu bằng trình duyệt. Đã đọc ảnh/source và tính tương phản của các cặp màu đề xuất.
+**Trạng thái:** đã triển khai **một phần** — mã lên repo trong 2.7.0 (07/11/2026), vá tiếp ở 2.7.1–2.7.4. Đây không còn là bản chờ duyệt. Bảng trạng thái ngay dưới ghi rõ phần nào xong, phần nào còn lệch; nguồn sự thật về kết quả là [ghi chú 2.7.0](../../releases/2.7.0.md) và mã nguồn.
 
 **Rà soát 06/11/2026:** Bổ sung phạm vi `cli-workspace.ts`, quy tắc phân biệt request hoàn tất với CLI sẵn sàng và kiểm thử kết quả Check. Đã xoá thư mục demo untracked `web/public/cinema/` theo yêu cầu người dùng. Lần chỉnh sửa này chỉ cập nhật tài liệu và dọn demo; chưa triển khai UI.
+
+**Trạng thái triển khai — cập nhật 11/11/2026.** Toàn bộ mã của T1–T6 vào repo trong commit `2a9b38d`
+("feat(web): release 2.7.1 …"), được ghi vào [ghi chú 2.7.0](../../releases/2.7.0.md) ngày 07/11/2026 và vá tiếp ở
+2.7.1–2.7.4. Các ô `- [ ]` bên dưới vẫn để trống vì tài liệu này dùng làm đặc tả, không phải bảng theo dõi;
+trạng thái thật đã đối chiếu mã nguồn ngày 11/11/2026 như sau. Khi đọc mục 2–8, coi đó là **đặc tả gốc**, không
+phải mô tả bản đang chạy.
+
+| Task | Trạng thái | Bằng chứng và phần lệch so với đặc tả |
+|---|---|---|
+| T1 Nền thị giác | **Một phần** | Nền trắng, viền card, tiêu đề một màu đã xong (`web/src/styles/reference.css:8,15,18-19`; `web/src/ui/Common.tsx:88-89` render một `<h1 class="title">`, Dashboard truyền `label` nên không còn tách `DASH`/`BOARD` thành hai màu). **Bảng màu §2.2 không được dùng**: mã dùng `--ink:#1E293B`, `--muted:#52637A`, `--accent:#3B5BDB`, `--accent-soft:#EBF0FF`, `--surface-2:#F6F9FC` (`reference.css:16-26`); không hex nào của §2.2 (`#334155`, `#64748B`, `#4B648C`, `#EEF3FA`, `#F8FAFC`) tồn tại trong `web/src` hay trong bản build ở `dist/`. Chữ mono vẫn còn ở `.card-title .ver`, `.statusline`, `.minilegend`. `.fill` vẫn còn trong CSS nhưng Dashboard không dùng nữa. |
+| T2 Diện mạo + lưu qua Desktop | **Một phần** | Có đủ `AppearancePreferences`, `useAppearance`, `AppearanceMenu`, migration `fleet.view-style` → `fleet.appearance`, bridge `fleet:set-appearance`, marker `__FLEET_DESKTOP__.appearance` và lưu native qua temp-file (`web/src/appearance.ts:8-100,149`; `desktop/DesktopPreferences.cs:40,74`; `desktop/DesktopWindow.cs:53,150`). **Thiếu nhánh báo lỗi**: web bỏ qua cờ `ok:false` và timeout 2 giây vẫn `resolve()`, nên không có thông báo "Đã áp dụng tạm thời, chưa lưu được" lẫn nút Thử lại như §5 (`web/src/appearance.ts:117-146`). |
+| T3 Token theo ngày | **Xong** (2 lệch nhỏ) | `buildDailyTokenSeries` chia ngày theo lịch local, đủ 9 trường, `null` ≠ `0` (`web/src/ui/model.ts:52-90,176`); `runsLoadState` (`web/src/store.ts:20,43`); chart có nhãn thứ + ngày, tooltip và bảng dữ liệu (`web/src/ui/DailyTokenChart.tsx:13,84,246`). Lệch: `loaded` vẫn `false` khi lỗi (đặc tả nói true kể cả lỗi) — chart bù bằng `!loaded && error`; nhãn "Dữ liệu lần trước" và banner "Lịch sử chưa đầy đủ" không tồn tại. |
+| T4 Tách card + tập trung thẻ | **Xong** | `.zones` bỏ khung chung, mỗi `.card` có viền/bo góc riêng (`reference.css:673-701`); `focusedCardId` có `aria-pressed`, Esc, click ngoài, chuyển tiêu điểm khi Tab (`web/src/ui/Dashboard.tsx:72-79,115,125-199`); test `test/e2e/dashboard-focus.spec.ts`. Lệch nhỏ: không nâng card 2px như §3.2. |
+| T5 Collapse diff | **Xong** | Nền/viền thuộc `.diff-section`, scroller trong suốt (`web/src/styles/workflow.css:381-382`); thân bị gỡ khỏi DOM khi đóng (`web/src/components/DiffView.tsx:417,475`); Web Animations API 180/220 ms có cancel/cleanup (`DiffView.tsx:102-150,237-261`); test `test/e2e/diff-collapse.spec.ts`. Lệch nhỏ: chỉ animate ≤ 4 file thay vì theo viewport. |
+| T6 Motion và phản hồi nút Check | **Một phần** | `motion.css` có token thời lượng và xử lý reduced/off (`web/src/styles/motion.css:9-12,233-288`); `classifyCheckOutcome` chỉ trả success cho `ready` (`web/src/cli-workspace.ts:37-78`); test `test/web/cli-check-status.test.ts`. **Thiếu**: dấu tích success ~1,2 giây sau `ready`; `lastResults` được ghi nhưng không component nào đọc (`cli-workspace.ts:115,278`); easing thật `cubic-bezier(0.22,1,0.36,1)` khác §6.1. |
+| T0, T7 Nghiệm thu | **Không ghi nhận** | Không có biên bản đo RAM/DOM/listener, ảnh 375/768/1440 hay smoke WebView2 trong repo; release note 2.7.x chỉ ghi số unit test. |
+
+**Đo tương phản trên token thật (11/11/2026):** chữ chính `#1E293B`/trắng **14,63:1**, chữ phụ `#52637A`/trắng
+**6,13:1**, accent `#3B5BDB`/trắng **5,67:1**, warning `#B45309`/trắng **5,02:1** — đều đạt AA 4,5:1. Nhưng
+`--ok:#0D8A6A` chỉ **4,32:1** trên trắng và **3,90:1** trên `--ok-soft:#E6F7F2`, mà `--ok` đang dùng làm màu chữ
+(`.badge.ok`, `.diff-added`, `.status-done`, `.lj-s.ok`, `.donut.ok .pct`); `--faint:#7A8AA0` chỉ **3,52:1** và
+đang dùng cho timestamp log (`.log-ts`). Hai chỗ này **chưa** đạt AA cho chữ thường.
 
 ## Global Constraints
 
