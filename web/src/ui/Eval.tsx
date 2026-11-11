@@ -120,12 +120,21 @@ function useEvalDetail(target: EvalRow | null, filters: { days: number; category
 
 function Overlay({ label, onClose, children, className = '' }: { label: string; onClose: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null; ref.current?.focus();
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); }
+      if (event.key !== 'Tab' || !ref.current) return;
+      const controls = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')].filter(el => el.getClientRects().length);
+      const first = controls[0]; const last = controls.at(-1);
+      if (!first) { event.preventDefault(); return; }
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === ref.current)) { event.preventDefault(); first.focus(); }
+    };
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('keydown', key, true); previous?.focus?.(); };
-  }, [onClose]);
+  }, []);
   return <div className="eval-scrim" onClick={onClose}>
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={`eval-modal ${className}`} onClick={event => event.stopPropagation()}>{children}</div>
   </div>;
@@ -162,15 +171,15 @@ function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, compac
       </th>)}</tr></thead>
       <tbody>
         {rows.map(row => <tr key={row.id} className="eval-row" tabIndex={0} onClick={() => onSelect(row)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(row); } }}>
-          <td className="num">{row.rank === null ? <span className="badge warn" title={row.warnings.join(' · ') || (language === 'vi' ? 'Chưa đủ mẫu để xếp hạng chính thức' : 'Not enough samples for an official rank')}>{language === 'vi' ? 'tạm thời' : 'provisional'}</span> : <b>{row.rank}</b>}</td>
-          <td><AgentCell row={row} language={language} /></td>
-          <td className="num"><span className="eval-score" title={`${row.review.scored} ${language === 'vi' ? 'lượt chấm' : 'scored reviews'}`}>{score(row.review.avgScore)}{row.review.count > 0 ? ` · ${row.review.count}` : ''}</span></td>
-          <td className="num">{row.review.count > 0 ? row.review.defects : DASH}</td>
-          <td className="num">{pct(row.successRate)}</td>
-          <td className="num" title={language === 'vi' ? 'Tốc độ hiệu dụng: gồm thời gian chạy tool, chờ mạng và thử lại' : 'Effective speed: includes tool time, network wait and retries'}>{tps(row.speed.outTps)}{finite(row.speed.outTps) ? <small> · {row.speed.samples}</small> : null}</td>
-          <td className="num">{tok(row.tokens.total)}</td>
-          <td className="num">{usd(row.cost.usd)}{row.cost.basis === 'none' ? null : <small> · {row.cost.basis}</small>}</td>
-          <td className="num">{usd(row.cost.equivalentUsd)}</td>
+          <td className="num" data-label={language === 'vi' ? '#' : '#'}>{row.rank === null ? <span className="badge warn" title={row.warnings.join(' · ') || (language === 'vi' ? 'Chưa đủ mẫu để xếp hạng chính thức' : 'Not enough samples for an official rank')}>{language === 'vi' ? 'tạm thời' : 'provisional'}</span> : <b>{row.rank}</b>}</td>
+          <td data-label={language === 'vi' ? 'Agent / model' : 'Agent / model'}><AgentCell row={row} language={language} /></td>
+          <td className="num" data-label={language === 'vi' ? 'Điểm' : 'Score'}><span className="eval-score" title={`${row.review.scored} ${language === 'vi' ? 'lượt chấm' : 'scored reviews'}`}>{score(row.review.avgScore)}{row.review.count > 0 ? ` · ${row.review.count}` : ''}</span></td>
+          <td className="num" data-label={language === 'vi' ? 'Lỗi' : 'Defects'}>{row.review.count > 0 ? row.review.defects : DASH}</td>
+          <td className="num" data-label={language === 'vi' ? 'Thành công' : 'Success'}>{pct(row.successRate)}</td>
+          <td className="num" title={language === 'vi' ? 'Tốc độ hiệu dụng: gồm thời gian chạy tool, chờ mạng và thử lại' : 'Effective speed: includes tool time, network wait and retries'} data-label={language === 'vi' ? 'tok/s' : 'tok/s'}>{tps(row.speed.outTps)}{finite(row.speed.outTps) ? <small> · {row.speed.samples}</small> : null}</td>
+          <td className="num" data-label={language === 'vi' ? 'Token' : 'Tokens'}>{tok(row.tokens.total)}</td>
+          <td className="num" data-label={language === 'vi' ? 'Chi phí' : 'Cost'}>{usd(row.cost.usd)}{row.cost.basis === 'none' ? null : <small> · {row.cost.basis}</small>}</td>
+          <td className="num" data-label={language === 'vi' ? 'Tương đương API' : 'API equivalent'}>{usd(row.cost.equivalentUsd)}</td>
         </tr>)}
       </tbody>
     </table>
@@ -219,7 +228,7 @@ function BenchLine({ bench, now, onSelectTask }: { bench: BenchScore; now: numbe
 }
 
 function SpeedPanel({ rows, language }: { rows: EvalRow[]; language: string }) {
-  const measured = rows.filter(row => finite(row.speed.outTps) && row.speed.outTps > 0).sort((a, b) => b.speed.outTps! - a.speed.outTps!);
+  const measured = rows.filter(row => finite(row.speed.outTps)).sort((a, b) => b.speed.outTps! - a.speed.outTps!);
   const max = measured.length ? measured[0]!.speed.outTps! : 0;
   return <section className="panel eval-panel eval-speed" aria-label={language === 'vi' ? 'Tốc độ' : 'Speed'}>
     <h4>{language === 'vi' ? 'Tốc độ (tok/s)' : 'Speed (tok/s)'}</h4>
@@ -227,7 +236,7 @@ function SpeedPanel({ rows, language }: { rows: EvalRow[]; language: string }) {
       ? <p className="tablenote">{language === 'vi' ? 'Chưa có mẫu tối thiểu 5 giây.' : 'No run of at least 5 seconds yet.'}</p>
       : <div className="eval-bars">{measured.map(row => <div className="eval-bar-row" key={row.id} title={row.model}>
         <span className="eval-bar-label">{row.model}</span>
-        <span className="eval-bar-track"><i style={{ width: `${Math.max(2, row.speed.outTps! / max * 100)}%` }} /></span>
+        <span className="eval-bar-track"><i style={{ width: `${max > 0 ? row.speed.outTps! / max * 100 : 0}%` }} /></span>
         <b className="eval-bar-value">{tps(row.speed.outTps)}</b>
       </div>)}</div>}
     <p className="tablenote">{language === 'vi'
@@ -277,16 +286,18 @@ function BenchForm({ rows, onClose, onSaved, language }: { rows: EvalRow[]; onCl
   const [url, setUrl] = useState('');
   const [evaluator, setEvaluator] = useState('');
   const [taskId, setTaskId] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const now = Date.now();
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(null);
     const parsed = Number(value.replace(',', '.'));
     if (!model.trim() || !benchmark.trim()) { setError(language === 'vi' ? 'Cần model và tên benchmark.' : 'Model and benchmark are required.'); return; }
-    if (!Number.isFinite(parsed)) { setError(language === 'vi' ? 'Điểm phải là số.' : 'Score must be a number.'); return; }
-    if (source === 'web' && url && !/^https?:\/\//i.test(url)) { setError(language === 'vi' ? 'URL phải bắt đầu bằng http(s).' : 'URL must start with http(s).'); return; }
-    const body: BenchInput = { model: model.trim(), benchmark: benchmark.trim(), score: parsed, source, scale: scale.trim() || null, url: url.trim() || null, evaluator: evaluator.trim() || null, taskId: taskId.trim() || null, measuredAt: now };
+    if (!value.trim() || !Number.isFinite(parsed)) { setError(language === 'vi' ? 'Điểm phải là số.' : 'Score must be a number.'); return; }
+    if (source === 'web' && !/^https?:\/\//i.test(url.trim())) { setError(language === 'vi' ? 'Cần URL nguồn http(s).' : 'An http(s) source URL is required.'); return; }
+    const measuredAt = Date.parse(date);
+    if (!Number.isFinite(measuredAt) || new Date(measuredAt).toISOString().slice(0, 10) !== date) { setError(language === 'vi' ? 'Ngày đo không hợp lệ.' : 'Invalid measurement date.'); return; }
+    const body: BenchInput = { model: model.trim(), benchmark: benchmark.trim(), score: parsed, source, scale: scale.trim() || null, url: url.trim() || null, evaluator: evaluator.trim() || null, taskId: taskId.trim() || null, measuredAt };
     setBusy(true);
     try { await api.addBenchScore(body); onSaved(); onClose(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -306,6 +317,7 @@ function BenchForm({ rows, onClose, onSaved, language }: { rows: EvalRow[]; onCl
         <label>{language === 'vi' ? 'Người chấm' : 'Evaluator'}<input value={evaluator} onChange={event => setEvaluator(event.target.value)} placeholder="leader" /></label>
       </div>
       <label>URL<input type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…" /></label>
+      <label>{language === 'vi' ? 'Ngày đo' : 'Measurement date'}<input type="date" value={date} onChange={event => setDate(event.target.value)} required /></label>
       <label>{language === 'vi' ? 'Task (tuỳ chọn)' : 'Task (optional)'}<input value={taskId} onChange={event => setTaskId(event.target.value)} placeholder="t-…" /></label>
       {error && <p className="eval-error" role="alert">{error}</p>}
       <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{language === 'vi' ? 'Huỷ' : 'Cancel'}</button><button type="submit" className="btn" disabled={busy}>{busy ? '…' : language === 'vi' ? 'Lưu điểm' : 'Save score'}</button></div>
@@ -334,7 +346,7 @@ export function validatePrices(value: unknown): ModelPrices {
   return prices as ModelPrices;
 }
 
-function PricesDialog({ onClose, language }: { onClose: () => void; language: string }) {
+function PricesDialog({ onClose, onSaved, language }: { onClose: () => void; onSaved: () => void; language: string }) {
   const [text, setText] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -350,7 +362,7 @@ function PricesDialog({ onClose, language }: { onClose: () => void; language: st
     try {
       const parsed = validatePrices(JSON.parse(text ?? ''));
       const result = await api.saveModelPrices(parsed);
-      setText(JSON.stringify(result, null, 2)); setSaved(true);
+      setText(JSON.stringify(result, null, 2)); setSaved(true); onSaved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally { setBusy(false); }
@@ -390,6 +402,10 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
   const shown = expanded ? rows : rows.slice(0, 8);
   const onSort = (key: EvalSortKey) => setSort(current => current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: DEFAULT_SORT[key] });
   const empty = result.loaded && !result.error && rows.length === 0;
+  const weights = result.data?.rankWeights;
+  const formula = weights ? (language === 'vi'
+    ? `Điểm/10 × ${weights.review}; thành công × ${weights.success}; tốc độ/max × ${weights.speed}; (1 − chi phí mỗi 1M token/max) × ${weights.cost}. Thành phần thiếu được chia lại trọng số.`
+    : `Score/10 × ${weights.review}; success × ${weights.success}; speed/max × ${weights.speed}; (1 − cost per 1M tokens/max) × ${weights.cost}. Missing components redistribute weights.`) : '';
 
   return <div className="wrap compare-page eval-page" data-page="compare">
     <PageHead title="EVA" accent="LUATE" label={language === 'vi' ? 'Đánh giá' : 'Evaluate'} eyebrow={language === 'vi' ? 'Xếp hạng theo dữ liệu thật' : 'Ranked on real run data'} actions={<>
@@ -403,11 +419,12 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
       <p>{language === 'vi' ? 'Chạy một job, review rồi chấm điểm bằng leader. Điểm bench có thể thêm tay hoặc nhập hàng loạt.' : 'Run a job, review it, then score it as the leader. Bench scores can be added by hand or imported.'}</p>
       <pre><code>{'fleet review <taskId> --score 8 --defects 1 --verdict partial --category ui --note "…"'}</code></pre>
       <pre><code>{'fleet bench add --model <model> --benchmark "SWE-bench Verified" --score 62.4 --scale % --source web --url https://…'}</code></pre>
+      <div className="eval-form-actions"><button type="button" className="chip" aria-pressed={all} onClick={() => setAll(value => !value)}>{language === 'vi' ? 'Hiện cả model chưa dùng' : 'Show unused models'}</button><button type="button" className="btn ghost" onClick={() => setBenchForm(true)}>{language === 'vi' ? 'Thêm điểm' : 'Add score'}</button><button type="button" className="btn ghost" onClick={() => setPrices(true)}>{language === 'vi' ? 'Sửa giá' : 'Edit prices'}</button></div>
     </section>}
     {result.loaded && !result.error && rows.length > 0 && <>
       <div className="eval-grid">
         <section className="panel eval-panel eval-rank" aria-label={language === 'vi' ? 'Bảng xếp hạng' : 'Ranking'}>
-          <h4>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
+          <h4 title={formula}>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
           <RankRows rows={shown} sort={sort} onSort={onSort} onSelect={setSelected} language={language} onSelectTask={onSelectTask} />
           <p className="tablenote">{language === 'vi'
             ? 'Xếp hạng chính thức cần ≥3 run, có điểm review và model đã xác minh; dưới ngưỡng đó là “tạm thời”. Thiếu thành phần nào thì chia lại trọng số.'
@@ -425,6 +442,6 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
     </Overlay>}
     <DetailPanel state={detail} language={language} onSelectTask={onSelectTask} onClose={() => setSelected(null)} onRetry={() => setDetailNonce(value => value + 1)} />
     {benchForm && <BenchForm rows={rows} language={language} onClose={() => setBenchForm(false)} onSaved={() => { setBenchVersion(value => value + 1); result.retry(); }} />}
-    {prices && <PricesDialog language={language} onClose={() => setPrices(false)} />}
+    {prices && <PricesDialog language={language} onClose={() => setPrices(false)} onSaved={() => { result.retry(); setDetailNonce(value => value + 1); }} />}
   </div>;
 }

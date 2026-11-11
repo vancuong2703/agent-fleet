@@ -92,10 +92,9 @@ function entryCost(entry: Entry, prices: ModelPrices): { usd: number | null; equ
     usd = estimateCost(entry.tokens, price);
     if (usd !== null) basis = price.billing === 'free' ? 'free' : price.billing === 'included' ? 'included' : 'price';
   }
-  const equivalentPrice = price?.equivalentOf !== undefined ? prices.models[price.equivalentOf] : undefined;
-  const equivalent = equivalentPrice
-    ? estimateCost(entry.tokens, equivalentPrice)
-    : basis === 'price' || basis === 'reported' ? usd : null;
+  const equivalentPrice = price?.equivalentOf !== undefined ? prices.models[price.equivalentOf]
+    : price?.billing === 'free' || price?.billing === 'included' ? undefined : price;
+  const equivalent = equivalentPrice ? estimateCost(entry.tokens, equivalentPrice) : null;
   return { usd, equivalent, basis };
 }
 

@@ -195,6 +195,19 @@ test('a Qoder selected model with no reported identity remains provisional', asy
   expect((await getEval()).rows[0].identityVerified).toBe(true);
 });
 
+test('prices reject ambiguous aliases, equivalent cycles and disabled ranking weights', async () => {
+  const ambiguous = { ...prices, models: {
+    'm-a': { ...prices.models['m-a'], aliases: ['shared-alias'] },
+    'm-b': { ...prices.models['m-b'], aliases: ['shared-alias'] },
+  } };
+  expect((await putPrices(ambiguous)).statusCode).toBe(400);
+  expect((await putPrices({ ...prices, models: {
+    'm-a': { ...prices.models['m-a'], equivalentOf: 'm-b' },
+    'm-b': { ...prices.models['m-b'], equivalentOf: 'm-a' },
+  } })).statusCode).toBe(400);
+  expect((await putPrices({ ...prices, rankWeights: { review: 0, success: 0, speed: 0, cost: 0 } })).statusCode).toBe(400);
+});
+
 test('multi-model runs split tokens per model without double counting and give no speed samples', async () => {
   const { run } = makeRun({ inputTokens: 99_000, outputTokens: 99_000, costUsd: 9 });
   usage(run, 'm-a', { input: 1000, output: 500 });
@@ -292,6 +305,7 @@ test('cost bases: reported, credit, free with equivalent, and partial coverage s
   const response = await getEval();
   const byAgent = (agent: string, model: string) => response.rows.find(r => r.agent === agent && r.model === model)!;
   expect(byAgent('codex', 'm-a').cost).toMatchObject({ usd: 2, basis: 'reported', coverage: 1, totalRuns: 1 });
+  expect(byAgent('codex', 'm-a').cost.equivalentUsd).toBeCloseTo(0.002);
   expect(byAgent('qodercli', 'm-b').cost).toMatchObject({ usd: 0.1, basis: 'credit' });
   const freeCost = byAgent('opencode', 'free-m').cost;
   expect(freeCost.usd).toBe(0);

@@ -81,13 +81,15 @@ test('adds a bench score through a validated form', async ({ page }) => {
   await form.getByLabel('Benchmark').fill('SWE-bench Verified');
   await form.getByLabel('Nguồn').selectOption('web');
   await form.getByLabel('URL').fill('https://example.com/bench');
+  await form.getByLabel('Ngày đo').fill('2026-11-01');
   await form.getByRole('button', { name: 'Lưu điểm', exact: true }).click();
   await expect.poll(() => stub.benchPosts?.length).toBe(1);
-  expect(stub.benchPosts?.[0]).toMatchObject({ benchmark: 'SWE-bench Verified', score: 62.4, source: 'web' });
+  expect(stub.benchPosts?.[0]).toMatchObject({ benchmark: 'SWE-bench Verified', score: 62.4, source: 'web', measuredAt: Date.parse('2026-11-01') });
 });
 
 test('edits model prices as JSON and reports a validation error before saving', async ({ page }) => {
-  await stubEval(page);
+  const stub: EvalStub = {};
+  await stubEval(page, stub);
   await openEvaluate(page);
   await page.getByRole('button', { name: 'Sửa giá', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Sửa giá model' });
@@ -97,8 +99,10 @@ test('edits model prices as JSON and reports a validation error before saving', 
   await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('currency');
   await area.fill(JSON.stringify(PRICES, null, 2));
+  const readsBeforeSave = stub.calls!.length;
   await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('Đã lưu giá');
+  await expect.poll(() => stub.calls!.length).toBeGreaterThan(readsBeforeSave);
 });
 
 test('shows a skeleton while the ranking loads', async ({ page }) => {
@@ -130,4 +134,26 @@ test('fits one window on desktop and never scrolls sideways on mobile', async ({
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll at ${width}`).toBe(true);
     await page.screenshot({ path: `.tmp/eval-qa/eval-${width}-${theme}.png`, animations: 'disabled' });
   }
+});
+
+test('mobile ranking metrics and benchmark actions stay inside the visible viewport', async ({ page }) => {
+  await stubEval(page); await openEvaluate(page);
+  await page.setViewportSize({ width: 375, height: 900 });
+  const right = await page.locator('.eval-table tbody tr').first().locator('td').last().evaluate(el => el.getBoundingClientRect().right);
+  expect(right).toBeLessThanOrEqual(375);
+  const action = await page.getByRole('button', { name: 'Thêm điểm', exact: true }).boundingBox();
+  expect(action!.x + action!.width).toBeLessThanOrEqual(375);
+});
+
+test('short desktop windows retain the effective speed caveat', async ({ page }) => {
+  await stubEval(page); await openEvaluate(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.locator('.eval-speed .tablenote')).toBeVisible();
+});
+
+test('empty evaluation still offers benchmark and price actions', async ({ page }) => {
+  await stubEval(page, { list: [] }); await openEvaluate(page);
+  await expect(page.getByRole('button', { name: 'Hiện cả model chưa dùng', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Hiện cả model chưa dùng', exact: true }).click();
+  await expect(page.locator('.eval-table tbody tr')).toHaveCount(1);
 });

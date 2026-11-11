@@ -13,13 +13,9 @@ export function emptyPrices(): ModelPrices {
 
 /** Leader-supplied defaults shipped with the app; missing file falls back to empty prices. */
 export function defaultPrices(): ModelPrices {
-  try {
-    const file = new URL('../shared/model-prices.json', import.meta.url);
-    if (!existsSync(file)) return emptyPrices();
-    return validateModelPrices(JSON.parse(readFileSync(file, 'utf8')));
-  } catch {
-    return emptyPrices();
-  }
+  const file = new URL('../shared/model-prices.json', import.meta.url);
+  if (!existsSync(file)) return emptyPrices();
+  return validateModelPrices(JSON.parse(readFileSync(file, 'utf8')));
 }
 
 export function pricesPath(): string {
@@ -75,6 +71,7 @@ function validateWeights(value: unknown): RankWeights {
     const w = value[key];
     if (typeof w !== 'number' || !Number.isFinite(w) || w < 0) throw new Error(`rankWeights.${key} must be a non-negative number`);
   }
+  if (['review', 'success', 'speed', 'cost'].every(key => value[key] === 0)) throw new Error('rankWeights must include a positive weight');
   return { review: value.review as number, success: value.success as number, speed: value.speed as number, cost: value.cost as number };
 }
 
@@ -82,8 +79,22 @@ export function validateModelPrices(value: unknown): ModelPrices {
   if (!isRecord(value)) throw new Error('model prices must be an object');
   if (value.currency !== 'USD') throw new Error('model prices: currency must be USD');
   if (!isRecord(value.models)) throw new Error('model prices: models must be an object');
-  const models: Record<string, ModelPrice> = {};
+  const models: Record<string, ModelPrice> = Object.create(null);
   for (const [name, price] of Object.entries(value.models)) models[name] = validatePrice(price, name);
+  const owners = new Map(Object.keys(models).map(name => [name, name]));
+  for (const [name, price] of Object.entries(models)) {
+    for (const alias of price.aliases ?? []) {
+      if (!alias.trim() || (owners.has(alias) && owners.get(alias) !== name)) throw new Error(`Ambiguous model alias: ${alias}`);
+      owners.set(alias, name);
+    }
+    const seen = new Set([name]);
+    let equivalent = price.equivalentOf;
+    while (equivalent !== undefined) {
+      if (!Object.hasOwn(models, equivalent)) throw new Error(`Unknown equivalent model: ${equivalent}`);
+      if (seen.has(equivalent)) throw new Error(`Cyclic equivalent model: ${name}`);
+      seen.add(equivalent); equivalent = models[equivalent].equivalentOf;
+    }
+  }
   if (!isRecord(value.credits)) throw new Error('model prices: credits must be an object');
   const credits: ModelPrices['credits'] = {};
   for (const [agent, credit] of Object.entries(value.credits)) {

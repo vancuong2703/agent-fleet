@@ -25,6 +25,7 @@ import helper from 'runtime-helper';
 import { answer } from '../shared/value.js';
 console.log(JSON.stringify({ platform, answer, helper: helper() }));`);
   put('shared/value.ts', 'export const answer = 42;');
+  put('shared/model-prices.json', readFileSync('shared/model-prices.json', 'utf8'));
   put('cli/fleet.ts', 'import helper from "cli-helper"; console.log(helper());');
   pkg('cli-helper');
   put('node_modules/cli-helper/index.js', 'module.exports = () => "portable-cli";');
@@ -66,7 +67,8 @@ describe.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('desktop
     execFileSync(process.execPath, [path.join(root, 'scripts/package-desktop.mjs'), path.join(root, '.tmp/publish'), output], { windowsHide: true });
     const app = path.join(output, 'app');
     expect(readdirSync(path.join(app, 'server'))).toEqual(['main.js']);
-    expect(existsSync(path.join(app, 'shared'))).toBe(false);
+    expect(readdirSync(path.join(app, 'shared'))).toEqual(['model-prices.json']);
+    expect(JSON.parse(readFileSync(path.join(app, 'shared/model-prices.json'), 'utf8')).currency).toBe('USD');
     expect(execFileSync(process.execPath, [path.join(app, 'cli/fleet.js')], { encoding: 'utf8', windowsHide: true }).trim()).toBe('portable-cli');
     expect(readFileSync(path.join(app, 'docs/leader-guide.md'), 'utf8')).toContain('Leader guide fixture');
     expect(readFileSync(path.join(root, 'dist/AgentFleet/licenses/cli-helper-1.0.0/LICENSE'), 'utf8')).toBe('CLI helper license');

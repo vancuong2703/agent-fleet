@@ -3,9 +3,9 @@
 - Đọc `docs/codex-debug-playbook.md` trước khi làm task; tuân theo checklist ở mục 7.
 - Cách gọi/cấu hình các CLI agent (Codex, Qoder, AGY, OpenCode + DeepSeek 1017): `docs/agent-cli-guide.md`.
 - Kế hoạch/đặc tả UI hiện tại: `docs/superpowers/plans/2026-11-06-calm-ui-ux-motion.md` — **đã triển khai một phần** trong 2.7.0–2.7.4 (bảng màu §2.2 không được dùng, T2 thiếu báo lỗi khi lưu, T6 thiếu dấu tích success; xem bảng trạng thái trong plan và `docs/releases/2.7.0.md`). Phần 1 dữ liệu model & token: `docs/superpowers/plans/2026-11-09-model-token-data.md` — **đã triển khai** trong 2.7.7; phần 2–5 chưa làm. Kế hoạch Dashboard v3 cũ: `docs/dashboard-v3-plan.md`; mockup lịch sử: `docs/mockups/dashboard-v3.html`.
-- **Việc tiếp theo (chờ triển khai):** `docs/superpowers/plans/2026-11-11-eval-speed-cost.md`, bản 2.7.15.
+- **Đã triển khai phần cốt lõi:** `docs/superpowers/plans/2026-11-11-eval-speed-cost.md`, bản 2.7.15.
   - Nội dung: timeout 60 phút; trang Đánh giá thay Compare; token/s; điểm và lỗi do leader chấm (`fleet review`); điểm bench; ước tính chi phí.
-  - Có câu hỏi mở Q1–Q4 ở mục 5 của plan, cần hỏi người dùng trước.
+  - Q1–Q4 đã chốt ở mục 5; bench tốc độ chuẩn và tab review trong Jobs còn là tùy chọn chưa triển khai.
   - Backlog còn lại nằm ở `docs/reviews/2026-11-11-feedback-2.7.11-slime-run.md`.
 - Khi giao việc qua Fleet:
   - Worktree không có `node_modules`. Agent tự tạo junction tới `node_modules` của repo.

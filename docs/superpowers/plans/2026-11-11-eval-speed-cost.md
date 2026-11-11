@@ -1,6 +1,6 @@
 # Kế hoạch 2.7.15 — Timeout 60 phút, trang Đánh giá (thay Compare), token/s, chấm điểm của leader, ước tính chi phí
 
-Ngày: 2026-11-11 · **Trạng thái: ĐANG TRIỂN KHAI** (2.7.15).
+Ngày: 2026-11-11 · **Trạng thái: ĐÃ TRIỂN KHAI PHẦN CỐT LÕI trong 2.7.15**. Bench tốc độ chuẩn và tab review trong Jobs là phần tùy chọn để sau.
 
 ### Quyết định triển khai sau review (ưu tiên hơn bản thiết kế bên dưới)
 - Người dùng đã yêu cầu triển khai qua Fleet: OpenCode model free, Qoder `Qwen4-Max-Preview`. Astra là `gpt-6-astra`; dùng adapter Codex hiện có nếu model list cho phép, không thêm CLI giả. Giá lấy từ nguồn chính hãng, kèm URL/ngày. Giữ thang 0–10 và view id `compare` theo mặc định của plan.
@@ -12,6 +12,13 @@ Ngày: 2026-11-11 · **Trạng thái: ĐANG TRIỂN KHAI** (2.7.15).
 - `GET /api/reviews?model=` phục vụ CLI; `GET /api/eval/model?agent=&provider=&model=&days=&category=` trả `EvalDetail` (review, daily). Ngày daily là ngày ghi nhận usage của run, không quảng cáo là phân bổ billing chính xác qua nửa đêm.
 - Rank: review/10; successRate; outTps/maxOutTps; chi phí hiệu dụng/1M token (chi phí/totalTokens*1e6), chuẩn hóa `1-cost/maxCost` (mọi cost=0 thì 1). Loại cost thiếu coverage. Chia lại trọng số thiếu. Dưới 3 run hoặc chưa có score hoặc model chưa xác minh: provisional, `rank: null`; tie dùng identity để ổn định. Không trộn thang điểm bench khác nhau vào rank.
 - Bench tốc độ chuẩn và tab review trong Jobs là tùy chọn, theo sau bản lõi; không chặn 2.7.15. Không tự gọi Astra/tạo ảnh chỉ để thử, tránh tiêu quota ngoài task.
+
+### Kết quả triển khai
+- Fleet `p-gylgpk`: Qoder Qwen4-Max-Preview làm backend, OpenCode free làm UI; leader làm timeout/CLI/giá, review và sửa các lỗi tích hợp.
+- Unit/integration: 1061/1061 pass; sau chỉnh API equivalent, 23 test liên quan pass. Typecheck pass.
+- E2E: 246 pass, 2 lỗi Dashboard đã có từ 2.7.11; 12/12 test trang Đánh giá pass, có ảnh 3 độ rộng × 2 theme.
+- Đóng gói `dist/AgentFleet-2.7.15/AgentFleet.exe` và ZIP thành công; chi tiết/giới hạn ở `docs/releases/2.7.15.md`.
+- Chưa thử chấm ảnh thật bằng Astra; chưa smoke native EXE.
 
 Nền: nhánh `codex/remove-claude-credit` @ `1c32122` (release 2.7.14). Đọc trước:
 - `AGENTS.md`;
@@ -107,12 +114,12 @@ CREATE TABLE IF NOT EXISTS bench_scores (
 - Mỗi run tính:
   - `outTps = outputTokens / (durationMs / 1000)`;
   - `totalTps = (inputTokens + outputTokens) / (durationMs / 1000)`.
-- Theo model: lấy **trung vị** của các run `done`/`review` có token và `durationMs ≥ 5000`.
+- Theo model: lấy **trung vị** của các run `done`, không lỗi, check không fail, có token và `durationMs ≥ 5000`; chỉ run có một identity model/provider.
 - **Lưu ý cần ghi ngay trên UI:** `durationMs` gồm cả thời gian chạy tool, thời gian chờ mạng và lần thử lại, nên đây là **tốc độ hiệu dụng**, không phải tốc độ sinh token thuần. Để so sánh các việc ngắn kiểu search hay đọc file, nên lọc theo `category` của review (B1) hoặc theo task có tiêu đề hoặc nhãn tương ứng. Cho phép lọc theo category.
 - **Bench tốc độ tuỳ chọn** (nên có): `fleet bench speed --agent X [--model Y]` giao một task chuẩn ngắn (đọc 3 file và tóm tắt; tìm một hàm trong repo mẫu), rồi lưu kết quả tok/s vào `bench_scores` với `benchmark: 'fleet-speed-read'`. Nhờ vậy các model được so trên cùng một việc.
 
 #### B4. Endpoint tổng hợp `GET /api/eval?days=30&category=`
-Trả **một dòng cho mỗi model đã dùng** (có ít nhất 1 run trong khoảng). Model chưa dùng không có trong `rows`; client gọi thêm `?all=1` thì nhận cả model chỉ có bench web.
+Trả **một dòng cho mỗi agent/provider/model đã dùng** (có ít nhất 1 run trong khoảng). Model chưa dùng không có trong `rows`; client gọi thêm `?all=1` thì nhận cả model chỉ có bench web.
 ```ts
 interface EvalRow {
   model: string; agent: AgentId; provider: string | null;
@@ -126,8 +133,8 @@ interface EvalRow {
 }
 ```
 - Chuẩn hoá tên model, vì cùng một model có nhiều tên. Ví dụ:
-  - `harbor-pool/deepseek-v4.1-flash:free`, `tokenharbor/deepseek-v4.1-flash:free` và `dsh` → `tokenharbor/…`;
-  - `Qwen4-Max-Preview` và `qmodel_latest`.
+  - `harbor-pool/deepseek-v4.1-flash:free` → `tokenharbor/deepseek-v4.1-flash:free`;
+  - Giữ `dsh`, `auto`, `qmodel_latest` là placeholder chưa xác minh, không tự gán sang model cụ thể.
   
   Dùng bảng alias trong `model-prices.json` (B5), trường `aliases`. Run có `run.model` rỗng (OpenCode không truyền `--model`) thì lấy model từ `run_model_usage`.
 - Dữ liệu nguồn: `runs` + `run_model_usage` + `task_reviews` + `bench_scores` + bảng giá.
@@ -144,7 +151,7 @@ interface EvalRow {
 }
 ```
 - Đơn vị là **USD trên 1M token**. Leader điền giá thật và nguồn vào file này. KHÔNG hard-code giá trong mã, vì giá thay đổi. Ô nào `null` thì UI hiện "—" kèm gợi ý "chưa có giá".
-- Công thức: `cost = in·input + cached·cachedInput + out·output` (chia 1e6).
+- Công thức: `cost = (in-cached)·input + cached·cachedInput + out·output` (chia 1e6).
   - Qoder: `credits × usdPerCredit`.
   - Model free hoặc trong gói: hiện **0** kèm "≈ $X nếu trả theo API" khi có `equivalentOf`. Người dùng muốn biết "suy ra số tiền", nên giá tương đương quan trọng.
 - **API:** `GET/PUT /api/model-prices`, kiểm tra schema khi lưu. **UI:** sửa giá ngay trong trang Đánh giá (dialog nhỏ), hoặc trong `ModelManager` nếu hợp hơn.
@@ -208,11 +215,11 @@ Nên giao song song, có hợp đồng chung commit **trước** như đã làm 
 - **Lệnh:** `npx tsc --noEmit`, `npx vitest run`, `npm run test:e2e`. 2 test `dashboard rings and cards fit` fail sẵn từ 2.7.11 (không phải lỗi mới).
 - **Sau merge:** bump 2.7.15 và đóng gói theo `AGENTS.md`; viết `docs/releases/2.7.15.md`; cập nhật trạng thái **ngay trong file plan này** và `docs/README.md`.
 
-## 5. Câu hỏi mở (hỏi người dùng trước khi làm phần liên quan)
-- **Q1.** "astra" là gì: một CLI/agent đã cài trên máy, một dịch vụ chấm điểm, hay một benchmark? Gọi bằng lệnh hoặc API nào? Nếu là CLI có chế độ headless thì có thể thêm adapter như `dsh`. Nếu chỉ dùng để chấm thì chỉ cần `evaluator: 'astra'` trong `bench_scores`.
-- **Q2.** Bảng giá: người dùng có giá cụ thể muốn dùng không (DeepSeek official, giá gói Token Harbor, giá một credit Qoder)? Nếu không có thì để `null`, rồi leader tra và điền kèm link nguồn.
-- **Q3.** Thang điểm review là 0–10 hay 1–5? Kế hoạch này chọn 0–10.
-- **Q4.** Giữ view id `compare` (an toàn) hay đổi thành `eval`?
+## 5. Các quyết định đã chốt
+- **Q1:** Người dùng xác nhận GPT-6 Astra. Danh sách OpenCode hiện có `opencode/gpt-6-astra`; dùng đường gọi hiện có để giao task chấm riêng khi tài khoản cho phép. Chưa thử một lượt chấm thật bằng Astra.
+- **Q2:** Người dùng yêu cầu giá chính hãng. Đã tra và lưu URL/ngày trong `shared/model-prices.json`: OpenAI Standard short context; DeepSeek peak; Claude Standard; Qoder quy đổi theo pack mua thêm. Giá token Qwen4 preview chưa xác minh được nên giữ null, vẫn quy đổi được credit Qoder.
+- **Q3:** Giữ mặc định 0–10 của plan.
+- **Q4:** Giữ view id `compare`; nhãn hiển thị Evaluate / Đánh giá.
 
 ## 6. Rủi ro
 - `durationMs` gồm cả thời gian chạy tool, nên tok/s dễ bị hiểu sai. Phải ghi rõ trên UI, và nên có bench tốc độ chuẩn (B3).
