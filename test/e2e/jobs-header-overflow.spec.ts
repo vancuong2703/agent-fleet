@@ -203,7 +203,7 @@ for (const width of [375, 768, 1024, 1440]) {
       await screenshot(page, `jobs-frame-${width}-${theme}`);
       for (const [name, selector] of [
         ['Terminal', '.terminal-page'],
-        ['Compare', '.compare-page'],
+        ['Evaluate', '.compare-page'],
         ['Resources & usage', '.resources-page'],
       ] as const) {
         if (width <= 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();

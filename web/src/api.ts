@@ -13,6 +13,15 @@ import type { RepositoryValidation } from '../../shared/repository.js';
 import type { LeaderGuide } from '../../shared/leader-guide.js';
 import type { AgentModel, AgentModelList, ModelRates, RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
 import type { TaskFileCountsResponse } from '../../shared/file-counts.js';
+import type {
+  BenchInput,
+  BenchScore,
+  EvalDetail,
+  EvalFilters,
+  EvalResponse,
+  ModelPrices,
+  TaskReview,
+} from '../../shared/eval.js';
 export type { RepositoryValidation } from '../../shared/repository.js';
 import type { ConnectedClient } from '../../shared/connections.js';
 export type { ConnectedClient, ConnectedToolId } from '../../shared/connections.js';
@@ -169,6 +178,23 @@ export const api = {
     repo?: string;
     sinceDays?: number;
   }): Promise<AgentStats[]> => request(`/api/stats${query(filter)}`),
+
+  /** Ranked evaluation table. `all=1` adds models that only have web bench scores. */
+  eval: (filter?: EvalFilters): Promise<EvalResponse> =>
+    request(`/api/eval${query(filter ? { days: filter.days, category: filter.category, all: filter.all } : undefined)}`),
+  /** One model's reviews and daily usage/cost. */
+  evalModel: (params: { agent?: string; provider?: string; model: string; days?: number; category?: string }): Promise<EvalDetail> =>
+    request(`/api/eval/model${query(params)}`),
+  /** Bench scores, optionally for one canonical model. */
+  benchScores: (model?: string): Promise<BenchScore[]> => request(`/api/bench-scores${query({ model })}`),
+  addBenchScore: (body: BenchInput): Promise<BenchScore> => request('/api/bench-scores', jsonInit('POST', body)),
+  reviews: (model?: string): Promise<TaskReview[]> => request(`/api/reviews${query({ model })}`),
+  taskReview: (taskId: string, body: { score?: number | null; defects?: number; verdict: 'pass' | 'partial' | 'fail'; category?: string | null; note?: string | null; runId?: string }): Promise<TaskReview> =>
+    request(`/api/tasks/${taskId}/review`, jsonInit('POST', body)),
+
+  /** Full pricing/alias/rank-weight file kept by the leader. */
+  modelPrices: (): Promise<ModelPrices> => request('/api/model-prices'),
+  saveModelPrices: (prices: ModelPrices): Promise<ModelPrices> => request('/api/model-prices', jsonInit('PUT', prices)),
 };
 
 export type Api = typeof api;

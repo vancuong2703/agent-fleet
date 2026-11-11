@@ -37,7 +37,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [375, 768, 1
       const toggle = page.getByRole('button', { name: 'Mở điều hướng', exact: true });
       await expect(toggle).toBeVisible();
       await toggle.click();
-      await expect(page.getByRole('button', { name: 'So sánh agent', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Đánh giá', exact: true })).toBeVisible();
       await expect(page.locator('.workspace-sidebar')).toBeInViewport();
       await page.keyboard.press('Escape');
       await expect(toggle).toBeFocused();
