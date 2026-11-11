@@ -19,15 +19,22 @@ const MISSING_REASON = 'chưa cài';
  * A missing or non-existent bin is reported as `chưa cài`; a bin that fails to
  * run (bad permissions, crash, timeout) reports the CLI error text instead.
  */
-export function detectCli(bin: string | null | undefined): Promise<DetectResult> {
+export function detectCli(
+  bin: string | null | undefined,
+  args?: string[],
+  env?: Record<string, string>,
+): Promise<DetectResult> {
   if (!bin || !existsSync(bin)) {
     return Promise.resolve({ ok: false, reason: MISSING_REASON });
   }
   return new Promise((resolve) => {
     execFile(
       bin,
-      ['--version'],
-      { timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8' },
+      args ?? ['--version'],
+      {
+        timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8',
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      },
       (error, stdout, stderr) => {
         if (error) {
           const text = firstLine(stderr) || firstLine(error.message) || 'lỗi không rõ';

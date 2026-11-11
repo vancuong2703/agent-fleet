@@ -10,7 +10,7 @@ import type { Plan, Run, Task } from '../../shared/types.js';
 export const savedChecks = JSON.parse(readFileSync(path.join('test/e2e/fixtures/dashboard-checks.json'), 'utf8')) as { version: number; checks: Record<DashboardTool['agent'], DashboardCheck> };
 export function dashboardFixture(): DashboardSnapshot {
   const titles = { codex: 'Codex', qodercli: 'Qoder CLI', agy: 'Antigravity (AGY)', opencode: 'OpenCode' };
-  return { generatedAt: Date.now(), terminalSessions: [], tools: (Object.keys(titles) as DashboardTool['agent'][]).map(agent => ({ agent, title: titles[agent], installed: false, configuredBin: null, suggestions: [], lastCheck: structuredClone(savedChecks.checks[agent]) })) };
+  return { generatedAt: Date.now(), terminalSessions: [], tools: (Object.keys(titles) as (keyof typeof titles)[]).map(agent => ({ agent, title: titles[agent], installed: false, configuredBin: null, suggestions: [], lastCheck: structuredClone(savedChecks.checks[agent]) })) };
 }
 export async function login(page: Page) {
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();

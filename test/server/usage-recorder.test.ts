@@ -238,7 +238,7 @@ async function execute(agent: AgentId, status: 'done' | 'failed' | 'interrupted'
   const messages: BusMsg[] = [];
   const bus = new Bus(); bus.on(message => messages.push(message));
   const cfg = { bin: 'stub-cli', maxParallel: 4, extraArgs: [] };
-  const config: FleetConfig = { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg }, maxParallelTotal: 4, timeouts: { totalMin: 1, idleMin: 1 } };
+  const config: FleetConfig = { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg, dsh: cfg }, maxParallelTotal: 4, timeouts: { totalMin: 1, idleMin: 1 } };
   vi.mocked(runAttempt).mockImplementation(async options => {
     options.onSpawn(123);
     options.onEvent({ kind: 'session', id: 'session-fixture' });
@@ -264,7 +264,7 @@ test('recovered and taken_over runs retain recorded usage without quota samples'
   store.updateRun(r.run.id, { status: 'running', startedAt: at });
   store.updateTask(r.run.taskId, { status: 'running' });
   const cfg = { bin: 'stub-cli', maxParallel: 1, extraArgs: [] };
-  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg }, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 } } });
+  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg, dsh: cfg }, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 } } });
   await service.takeOver(r.run.taskId);
   expect(store.getRun(r.run.id)?.status).toBe('taken_over');
   service.recover();
@@ -341,7 +341,7 @@ test('recovery preserves orphan usage rows and never creates quota samples', asy
   await service!.close();
   // A new server has no in-memory active attempts, as after a restart.
   const cfg = { bin: 'stub-cli', maxParallel: 1, extraArgs: [] };
-  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg }, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 } } });
+  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg, dsh: cfg }, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 } } });
   store.updateRun(run.id, { pid: null });
   service.recover();
   expect(store.getRun(run.id)?.status).toBe('interrupted');

@@ -2,6 +2,7 @@ import type { AgentId, FleetEvent } from '../../shared/types.js';
 import type { AgentConfig, FleetConfig } from '../config.js';
 import { agyAdapter } from './agy.js';
 import { codexAdapter } from './codex.js';
+import { dshAdapter } from './dsh.js';
 import { fakeAdapter } from './fake.js';
 import { opencodeAdapter } from './opencode.js';
 import { qodercliAdapter } from './qodercli.js';
@@ -14,6 +15,7 @@ const registry: Partial<Record<AgentId, AgentAdapter>> = {
   qodercli: qodercliAdapter,
   agy: agyAdapter,
   opencode: opencodeAdapter,
+  dsh: dshAdapter,
 };
 
 /** Register (or replace) an adapter, e.g. from a real adapter module. */

@@ -17,6 +17,8 @@ const STATUS_COMMANDS: Record<DashboardAgent, string[]> = {
   qodercli: ['/usage', '/model'],
   agy: ['/help', '/usage', '/credits'],
   opencode: ['/help'],
+  // The dsh desktop app has no PTY status commands; its probe is version-only.
+  dsh: [],
 };
 
 export function statusProbeCommands(agent: DashboardAgent): string[] {

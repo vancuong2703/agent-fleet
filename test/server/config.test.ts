@@ -116,7 +116,7 @@ describe('loadConfig', () => {
     expect(raw.port).toBe(4500);
     expect(raw.maxParallelTotal).toBe(4);
     expect(raw.timeouts).toEqual({ totalMin: 30, idleMin: 10, networkMin: 5 });
-    expect(Object.keys(raw.agents).sort()).toEqual(['agy', 'codex', 'opencode', 'qodercli']);
+    expect(Object.keys(raw.agents).sort()).toEqual(['agy', 'codex', 'dsh', 'opencode', 'qodercli']);
     for (const id of Object.keys(raw.agents)) {
       const agent = raw.agents[id]!;
       expect(agent.maxParallel).toBe(2);

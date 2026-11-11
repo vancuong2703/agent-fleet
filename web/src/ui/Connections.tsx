@@ -4,7 +4,7 @@ import type { LeaderGuide } from '../../../shared/leader-guide.js';
 import { api } from '../api.js';
 import { copyText } from '../desktop.js';
 import { Icon } from '../components/Icon.js';
-import { Logo, Notice, PageHead } from './Common.js';
+import { ClientLogo, Notice, PageHead } from './Common.js';
 import { useLanguage } from './language.js';
 import { clock } from './model.js';
 
@@ -64,9 +64,6 @@ export function Connections() {
       setError(t('Clipboard unavailable. Select the content manually.', 'Chưa sao chép được. Vui lòng chọn và sao chép thủ công.'));
     }
   };
-
-  const isKnownAgent = (id: string): id is 'agy' | 'codex' | 'qodercli' | 'opencode' =>
-    id === 'agy' || id === 'codex' || id === 'qodercli' || id === 'opencode';
 
   return (
     <div className="wrap connections-page" data-page="connections">
@@ -131,13 +128,10 @@ export function Connections() {
               <section key={client.id} className="conn-card panel">
                 <div className="conn-header">
                   <div className="conn-title-group">
-                    {isKnownAgent(client.toolId) ? (
-                      <Logo agent={client.toolId} />
-                    ) : (
-                      <span className="tool-logo">
-                        <Icon name="terminal" size={20} />
-                      </span>
-                    )}
+                    <ClientLogo
+                      toolId={client.toolId}
+                      fallback={<span className="tool-logo"><Icon name="terminal" size={20} /></span>}
+                    />
                     <h3>{client.toolName}</h3>
                   </div>
                   {isActive ? (

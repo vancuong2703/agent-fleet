@@ -22,7 +22,7 @@ import { runOutcomeChip, statusTone } from '../store.js';
 const EMPTY_RUNS: Run[] = [];
 const EMPTY_USAGE: RunModelUsage[] = [];
 /** Short tool names for the narrow first column. */
-const shortAgentNames: Record<Task['agent'], string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', fake: 'Test' };
+const shortAgentNames: Record<Task['agent'], string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', dsh: 'DSH', fake: 'Test' };
 export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
   { id: 'all', en: 'All', vi: 'Tất cả', match: () => true },
   { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'review' },

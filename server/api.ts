@@ -30,7 +30,7 @@ import { readModelPrefs, updateModelPref } from './model-catalog.js';
 import { calibratedRates } from './calibration.js';
 import { usageDay } from './usage-recorder.js';
 
-const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'fake'];
+const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'dsh', 'fake'];
 const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
 const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };

@@ -140,6 +140,12 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Thống kê nằm ở `key-pool-history*.json`: mỗi chu kỳ một bản ghi, gồm output và request theo từng giờ (giờ máy).
   - Lệnh `th-key stats` / `harbor-key stats` tính giới hạn thật trung bình và tỷ lệ dùng theo 4 khung giờ.
   - Khi có từ 4 chu kỳ hết quota trở lên, lệnh ước lượng hệ số "tốn quota" của từng khung giờ (bình phương tối thiểu).
+- Agent `dsh` trong Fleet (từ 2.7.12):
+  - Fleet có agent `dsh` (tên hiển thị "DeepSeek Harness"). Bin mặc định: `%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe`.
+  - Không spawn `dsh.cmd`. Fleet chạy thẳng exe như Node: `"<bin>" --expose-internals "<dir>\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" …` với env `ELECTRON_RUN_AS_NODE=1`; headless thêm `--profile headless --json --permission-mode workspace-write --approval-policy never`, brief đưa qua stdin (`-`).
+  - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.1`). Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
+  - **Không hỗ trợ `--model`**: model chọn trong profile `~/.dsh/profiles/headless`; `fleet run --agent dsh --model X` trả `bad_request`.
+  - Không chạy headless thật khi test (tốn quota) — chỉ dùng fixture `server/adapters/__fixtures__/dsh/basic.jsonl`.
 
 ## 8. Quy tắc chung khi gọi CLI
 1. Gọi lệnh đọc trước (`--version`, `--help`, list). Chỉ giao việc thật khi các lệnh này chạy bình thường.

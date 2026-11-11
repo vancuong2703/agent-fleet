@@ -33,7 +33,7 @@ const config = (): FleetConfig => {
   const agent = { bin: process.execPath, maxParallel: 2, extraArgs: [] as string[] };
   return {
     port: 4500,
-    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent } },
+    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent }, dsh: { ...agent } },
     maxParallelTotal: 4,
     timeouts: { totalMin: 1, idleMin: 1 },
   };

@@ -488,6 +488,9 @@ export class TaskService {
   }
 
   private async verifyModel(agent: AgentId, model: string | null, inherited = false): Promise<boolean> {
+    if (agent === 'dsh' && model !== null) {
+      throw new FleetError('bad_request', 'DeepSeek Harness chọn model trong profile ~/.dsh/profiles/headless; không hỗ trợ --model');
+    }
     if (model === null || agent === 'fake') return false;
     const list = await listAgentModels(agent, getAdapterConfig(agent, this.config).bin ?? '');
     const verified = list.verified && list.ids.some(row => row.id === model);

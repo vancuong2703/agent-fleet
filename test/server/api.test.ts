@@ -51,7 +51,7 @@ beforeEach(async () => {
   const agent = { bin: null, maxParallel: 2, extraArgs: [] };
   const config: FleetConfig = {
     port: 4500,
-    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent } },
+    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent }, dsh: { ...agent } },
     maxParallelTotal: 4,
     timeouts: { totalMin: 1, idleMin: 1 },
   };
@@ -535,7 +535,7 @@ describe('HTTP and WebSocket API', () => {
     const response = await app.inject({ url: '/api/agents', headers });
     expect(response.statusCode).toBe(200);
     const rows = response.json();
-    expect(rows.map((row: { id: string }) => row.id).sort()).toEqual(['agy', 'codex', 'opencode', 'qodercli']);
+    expect(rows.map((row: { id: string }) => row.id).sort()).toEqual(['agy', 'codex', 'dsh', 'opencode', 'qodercli']);
     expect(rows).toContainEqual({ id: 'codex', ok: true, version: 'test-version', maxParallel: 2 });
     expect(rows).toContainEqual({ id: 'opencode', ok: false, reason: expect.any(String), maxParallel: 2 });
   });
