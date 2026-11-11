@@ -5,6 +5,7 @@
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
 - [Đặc tả Calm UI — 06/11/2026 (đã triển khai một phần trong 2.7.0–2.7.4; còn lệch bảng màu, T2 và T6)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
 - [Dữ liệu model & token — phần 1: thiết kế](superpowers/specs/2026-11-09-model-token-data-design.md) và [kế hoạch](superpowers/plans/2026-11-09-model-token-data.md) — đã triển khai trong 2.7.7, phần 2–5 chưa làm
+- [Dashboard nhiều thông tin (Hôm nay, Đang chạy, Hiệu suất 7 ngày, Việc gần đây, Cần chú ý), thời gian dạng phút, cột Tệp không cắt, header chi tiết agent 2.7.14](releases/2.7.14.md)
 - [Trang Agent CLI, Dashboard tổng quan hạn mức, Jobs có thời gian và số file, logo OpenCode, token của dsh 2.7.13](releases/2.7.13.md)
 - [Agent DeepSeek Harness, logo Claude, Changes hiện file binary và giữ danh sách file sau merge 2.7.12](releases/2.7.12.md)
 - [Feedback lượt chạy 11/11/2026 trên 2.7.11: 10 vấn đề (Qoder model, timeout 30 phút, agy quyền đọc…) + yêu cầu UI Jobs (thời gian, số file realtime) + Changes `+0 -0`/mất file sau merge — mục 9 và 12 đã làm trong 2.7.12, mục 11 trong 2.7.13, còn lại chưa sửa](reviews/2026-11-11-feedback-2.7.11-slime-run.md)
