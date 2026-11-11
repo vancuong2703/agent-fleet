@@ -8,9 +8,12 @@ test('nav opens Agent CLI with 5 cards while Dashboard keeps only the overview p
   await stubDashboard(page, snapshot);
   await login(page);
   await expect(page.locator('.dashboard-page .zones > .card')).toHaveCount(0);
-  await expect(page.locator('.dashboard-page .row3 > .panel')).toHaveCount(3);
+  await expect(page.locator('.dashboard-page .row3 > .panel')).toHaveCount(6);
   await expect(page.locator('.dashboard-page')).toContainText('Token theo ngày');
-  await expect(page.locator('.dashboard-page')).toContainText('Công việc hôm nay');
+  await expect(page.locator('.dashboard-page')).toContainText('Hôm nay');
+  await expect(page.locator('.dashboard-page')).toContainText('Đang chạy');
+  await expect(page.locator('.dashboard-page')).toContainText('Hiệu suất 7 ngày');
+  await expect(page.locator('.dashboard-page')).toContainText('Việc gần đây');
   await expect(page.locator('.dashboard-page')).toContainText('Cần chú ý');
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
   await expect(nav.getByRole('button', { name: 'Agent CLI', exact: true })).toBeVisible();

@@ -37,12 +37,12 @@ test.describe('Agent CLI Card Separation and Spotlight Focus', () => {
     expect(gap).toBeGreaterThanOrEqual(12);
   });
 
-  test('.row3 layout order is tokens -> jobs -> attention', async ({ page }) => {
+  test('.row3 layout order is today -> running -> tokens, then perf -> recent -> attention', async ({ page }) => {
     const panels = page.locator('.dashboard-page .row3 > [data-card-id]');
-    await expect(panels).toHaveCount(3);
+    await expect(panels).toHaveCount(6);
 
     const ids = await panels.evaluateAll(els => els.map(el => el.getAttribute('data-card-id')));
-    expect(ids).toEqual(['tokens', 'jobs', 'attention']);
+    expect(ids).toEqual(['today', 'running', 'tokens', 'perf', 'recent', 'attention']);
   });
 
   test('clicking focus button spotlights card, dims siblings, and Escape clears spotlight', async ({ page }) => {
