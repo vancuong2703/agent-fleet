@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dashboardFixture, login, stubDashboard } from './dashboard-fixture.js';
+import { openAgents, openDashboard } from './nav-helpers.js';
 
 /**
  * Regression for the dashboard tool cards collapsing/overlapping and clipping
@@ -52,6 +53,7 @@ const overlaps = (a: Box, b: Box) =>
 
 /** The shared geometric contract: no collapse, no overlap, no clipped footer. */
 async function expectCardsHealthy(page: Page, label: string) {
+  await openAgents(page);
   const viewport = page.viewportSize()!;
   expect(await page.evaluate(() => document.documentElement.scrollWidth), `${label}: horizontal overflow`).toBeLessThanOrEqual(viewport.width);
 
@@ -99,19 +101,16 @@ async function expectCardsHealthy(page: Page, label: string) {
     }
   }
 
-  // The lower info row must not collide with the tool cards or with itself.
+  // The overview panels now live on the Dashboard page, separate from the cards.
+  await openDashboard(page);
   const panels = await boxes(page, '.row3 > [data-card-id]');
   expect(panels, `${label}: three info panels`).toHaveLength(3);
-  for (const panel of panels) {
-    for (const card of cards) {
-      expect(overlaps(panel, card), `${label}: panel ${panel.id} overlaps card ${card.id}`).toBe(false);
-    }
-  }
   for (let i = 0; i < panels.length; i++) {
     for (let j = i + 1; j < panels.length; j++) {
       expect(overlaps(panels[i]!, panels[j]!), `${label}: panel ${panels[i]!.id} overlaps ${panels[j]!.id}`).toBe(false);
     }
   }
+  await openAgents(page);
 }
 
 async function applyTheme(page: Page, theme: 'light' | 'dark') {
@@ -149,7 +148,7 @@ test.describe('Dashboard card overflow and overlap', () => {
 
       const label = `1024x625/${theme}`;
       await expectCardsHealthy(page, label);
-      await page.locator('.wrap.dashboard-page').evaluate((el) => el.scrollTo(0, 0));
+      await page.locator('.wrap.agents-page').evaluate((el) => el.scrollTo(0, 0));
       await page.screenshot({ path: `${SCREENSHOTS}/cards-1024x625-${theme}.png`, fullPage: true });
 
       // A medium window must resolve to two balanced card rows.
@@ -157,7 +156,7 @@ test.describe('Dashboard card overflow and overlap', () => {
       expect(containers, `${label}: expected two columns`).toBe(2);
 
       // The page is allowed to scroll, but it must never clip silently.
-      const scroller = await page.locator('.wrap.dashboard-page').evaluate((el) => ({
+      const scroller = await page.locator('.wrap.agents-page').evaluate((el) => ({
         overflowY: getComputedStyle(el).overflowY,
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
@@ -166,6 +165,7 @@ test.describe('Dashboard card overflow and overlap', () => {
 
       await page.locator('[data-card-id="cli:opencode"] .foot').scrollIntoViewIfNeeded();
       await expect(page.locator('[data-card-id="cli:opencode"] .foot'), `${label}: opencode footer reachable`).toBeInViewport();
+      await openDashboard(page);
       await page.locator('.row3 > [data-card-id="attention"]').scrollIntoViewIfNeeded();
       await expect(page.locator('.row3 > [data-card-id="attention"]'), `${label}: attention panel reachable`).toBeInViewport();
     });
@@ -177,13 +177,13 @@ test.describe('Dashboard card overflow and overlap', () => {
 
       const label = `1440x625/${theme}`;
       await expectCardsHealthy(page, label);
-      await page.locator('.wrap.dashboard-page').evaluate((el) => el.scrollTo(0, 0));
+      await page.locator('.wrap.agents-page').evaluate((el) => el.scrollTo(0, 0));
       await page.screenshot({ path: `${SCREENSHOTS}/cards-1440x625-${theme}.png`, fullPage: true });
 
       const columns = await page.locator('.zones').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
       expect(columns, `${label}: four columns at 1440`).toBe(4);
 
-      const scroller = await page.locator('.wrap.dashboard-page').evaluate((el) => getComputedStyle(el).overflowY);
+      const scroller = await page.locator('.wrap.agents-page').evaluate((el) => getComputedStyle(el).overflowY);
       expect(scroller, `${label}: dashboard page must be scrollable, not hidden`).not.toBe('hidden');
 
       for (const id of ['cli:codex', 'cli:agy', 'cli:opencode']) {
@@ -197,6 +197,7 @@ test.describe('Dashboard card overflow and overlap', () => {
   test('full AGY quota matrix and both OpenCode pools render without clipping', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 625 });
     await page.evaluate(() => document.fonts.ready);
+    await openAgents(page);
 
     const agy = page.locator('[data-card-id="cli:agy"]');
     await expect(agy.locator('.mtx tbody tr')).toHaveCount(3);
@@ -218,6 +219,7 @@ test.describe('Dashboard card overflow and overlap', () => {
       ['vi', 'Bảng điều khiển'],
     ] as const) {
       await page.getByRole('button', { name: lang.toUpperCase(), exact: true }).click();
+      await openDashboard(page);
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await expectCardsHealthy(page, `1024x625/${lang}`);
     }

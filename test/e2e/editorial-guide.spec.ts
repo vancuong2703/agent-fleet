@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { setTheme } from './nav-helpers.js';
+import { openAgents, setTheme } from './nav-helpers.js';
 
 async function navigate(page: Page, label: string) {
   await page.keyboard.press('Control+k');
@@ -16,7 +16,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('reference shell keeps warm/plain preferences and does not replace the app when cycling styles', async ({ page }) => {
-  await expect(page.locator('.dashboard-page .zones > .card')).toHaveCount(5);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .zones > .card')).toHaveCount(5);
   const initial = await page.locator('html').getAttribute('data-style');
   const nextStyle = initial === 'plain' ? 'warm' : 'plain';
   await page.getByRole('button', { name: 'Diện mạo', exact: true }).click();
@@ -24,7 +25,8 @@ test('reference shell keeps warm/plain preferences and does not replace the app 
   await expect(page.locator('html')).toHaveAttribute('data-style', nextStyle);
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-style', nextStyle);
-  await expect(page.locator('.dashboard-page .zones > .card')).toHaveCount(5);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .zones > .card')).toHaveCount(5);
 });
 
 test('leader guide previews and copies the current connection, handles clipboard errors', async ({ page, context }) => {
