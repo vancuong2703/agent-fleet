@@ -19,6 +19,6 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return <Glyph size={size} strokeWidth={1.75} aria-hidden="true" />;
 }
 export function FleetMark({ size = 32 }: { size?: number }) { return <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="currentColor" /><path d="M12 28V12h16M12 20h11" stroke="var(--surface)" strokeWidth="3" strokeLinecap="round" /><circle cx="28" cy="28" r="3" fill="var(--surface)" /></svg>; }
-const names: Record<AgentId, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity', opencode: 'OpenCode', fake: 'Test agent' };
-const logos: Partial<Record<AgentId, string>> = { codex: '/agents/codex.svg', qodercli: '/agents/qoder.svg', agy: '/agents/antigravity.svg', opencode: '/agents/opencode.svg' };
+const names: Record<AgentId, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity', opencode: 'OpenCode', dsh: 'DeepSeek Harness', fake: 'Test agent' };
+const logos: Partial<Record<AgentId, string>> = { codex: '/agents/codex.svg', qodercli: '/agents/qoder.svg', agy: '/agents/antigravity.svg', opencode: '/agents/opencode.svg', dsh: '/agents/deepseek.svg' };
 export function AgentMark({ agent, label = false }: { agent: AgentId; label?: boolean }) { return <span className={`agent-identity agent-${agent}`}><span className={`agent-mark${logos[agent] ? ' agent-chip' : ''} vendor-${agent}`} title={names[agent]} aria-hidden="true">{logos[agent] ? <img src={logos[agent]} alt="" draggable={false} /> : 'F'}</span>{label && <span>{names[agent]}</span>}</span>; }

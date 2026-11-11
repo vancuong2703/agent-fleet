@@ -42,7 +42,7 @@ function config(): FleetConfig {
   const agent = { bin: process.execPath, maxParallel: 2, extraArgs: [] as string[] };
   return {
     port: 4500,
-    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent } },
+    agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent }, dsh: { ...agent } },
     maxParallelTotal: 4,
     timeouts: { totalMin: 1, idleMin: 1 },
   };
@@ -145,7 +145,7 @@ describe('GET /api/dashboard', () => {
     const response = await app.inject({ method: 'GET', url: '/api/dashboard' });
     expect(response.statusCode).toBe(200);
     const snapshot = response.json();
-    expect(snapshot.tools.map((tool: { agent: string }) => tool.agent)).toEqual(['codex', 'qodercli', 'agy', 'opencode']);
+    expect(snapshot.tools.map((tool: { agent: string }) => tool.agent)).toEqual(['codex', 'qodercli', 'agy', 'opencode', 'dsh']);
     expect(snapshot.tools[0]).toMatchObject({ installed: true, lastCheck: null });
     expect(snapshot.tools[0].suggestions.length).toBeGreaterThan(0);
     expect(snapshot.terminalSessions).toEqual([]);

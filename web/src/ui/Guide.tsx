@@ -4,7 +4,7 @@ import type { ConnectedClient } from '../api.js';
 import { api } from '../api.js';
 import { copyText } from '../desktop.js';
 import { Icon } from '../components/Icon.js';
-import { Logo, Notice, PageHead } from './Common.js';
+import { ClientLogo, Notice, PageHead } from './Common.js';
 import { useLanguage } from './language.js';
 
 export function Guide() {
@@ -67,9 +67,6 @@ export function Guide() {
       preview.current?.select();
     }
   };
-
-  const isKnownAgent = (id: string): id is 'agy' | 'codex' | 'qodercli' | 'opencode' =>
-    id === 'agy' || id === 'codex' || id === 'qodercli' || id === 'opencode';
 
   return (
     <div className="wrap guide-page" data-page="guide">
@@ -142,11 +139,7 @@ export function Guide() {
                   return (
                     <div key={client.id} className="guide-connected-item">
                       <span className="row">
-                        {isKnownAgent(client.toolId) ? (
-                          <Logo agent={client.toolId} small />
-                        ) : (
-                          <Icon name="terminal" size={14} />
-                        )}
+                        <ClientLogo toolId={client.toolId} small fallback={<Icon name="terminal" size={14} />} />
                         <b>{client.toolName}</b>
                       </span>
                       <span className="mono small muted">PID {client.pid ?? '—'}</span>

@@ -80,6 +80,7 @@ function fleetConfig(keyPoolConfig: string, extraArgs: string[] = ['--model', 't
     agents: {
       codex: { ...base }, qodercli: { ...base }, agy: { ...base },
       opencode: { ...base, extraArgs },
+      dsh: { ...base },
     },
     maxParallelTotal: 4,
     timeouts: { totalMin: 1, idleMin: 1 },

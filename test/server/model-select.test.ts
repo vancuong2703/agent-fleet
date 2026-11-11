@@ -112,7 +112,7 @@ test('PATCH pins/hides/unhides and persists across readModelPrefs; unrelated cat
 
 async function harness(agent: DashboardAgent = 'opencode', extraArgs: string[] = []) {
   const cfg = { bin: root, maxParallel: 1, extraArgs };
-  const config: FleetConfig = { port: 4500, agents: { codex: cfg, qodercli: cfg, agy: cfg, opencode: cfg }, maxParallelTotal: 0, timeouts: { totalMin: 1, idleMin: 1 } };
+  const config: FleetConfig = { port: 4500, agents: { codex: cfg, qodercli: cfg, agy: cfg, opencode: cfg, dsh: cfg }, maxParallelTotal: 0, timeouts: { totalMin: 1, idleMin: 1 } };
   await writeFile(path.join(root, 'fleet.config.json'), JSON.stringify(config));
   const store = new Store(path.join(root, 'fleet.db'));
   const bus = new Bus();

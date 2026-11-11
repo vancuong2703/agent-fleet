@@ -11,7 +11,7 @@ const probe = (agent: string, stdout: string): CommandProbeResult => ({ command:
 function context(agent: 'codex' | 'agy', results: CommandProbeResult[] = []): DashboardEnrichmentContext {
   const settings = { bin: 'C:\\CLI\\agent.exe', maxParallel: 1, extraArgs: [] };
   return { agent, bin: settings.bin, directory: 'C:\\Fleet data',
-    config: { port: 4500, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 }, agents: { codex: settings, qodercli: settings, agy: settings, opencode: settings } },
+    config: { port: 4500, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 }, agents: { codex: settings, qodercli: settings, agy: settings, opencode: settings, dsh: settings } },
     results, check: buildDashboardCheck(agent, true, results, 1), redact: redactSensitive,
     runCommand: vi.fn(async (): Promise<CommandProbeResult> => ({ command: 'agy models', kind: 'status', stdout: fixture('agy', 'models.txt'), stderr: '', ok: true, exitCode: 0 })),
   };

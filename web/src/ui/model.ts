@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { DashboardAgent, DashboardCheck, DashboardTool, ModelOffer, QuotaWindow } from '../../../shared/dashboard.js';
 import type { AgentId, Run } from '../../../shared/types.js';
 import { api, type AgentStats } from '../api.js';
-export const AGENTS = ['codex', 'qodercli', 'agy', 'opencode'] as const;
-export const agentNames: Record<AgentId, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity CLI', opencode: 'OpenCode', fake: 'Test agent' };
+export const AGENTS = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] as const;
+export const agentNames: Record<AgentId, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', fake: 'Test agent' };
 export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 export function sortOffers(models: readonly ModelOffer[]): ModelOffer[] {
   return [...models].sort((a, b) => {
@@ -160,7 +160,7 @@ export function buildDailyTokenSeries(
         stats.allReportedComplete = false;
       }
 
-      if (run.agent && (run.agent === 'codex' || run.agent === 'qodercli' || run.agent === 'agy' || run.agent === 'opencode')) {
+      if (run.agent && (run.agent === 'codex' || run.agent === 'qodercli' || run.agent === 'agy' || run.agent === 'opencode' || run.agent === 'dsh')) {
         const currentAgentTotal = bin.byAgent[run.agent] ?? 0;
         bin.byAgent[run.agent] = currentAgentTotal + inTok + outTok;
       }

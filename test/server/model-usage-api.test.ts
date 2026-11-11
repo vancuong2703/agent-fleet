@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.stubEnv('FLEET_DATA_DIR', root);
   store = new Store(path.join(root, 'fleet.db'));
   const cfg = { bin: null, maxParallel: 1, extraArgs: [] };
-  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg }, maxParallelTotal: 0, timeouts: { totalMin: 1, idleMin: 1 } } });
+  service = new TaskService({ store, bus: new Bus(), config: { port: 4500, agents: { codex: cfg, agy: cfg, qodercli: cfg, opencode: cfg, dsh: cfg }, maxParallelTotal: 0, timeouts: { totalMin: 1, idleMin: 1 } } });
   app = buildServer({ store, service, bus: new Bus(), token: 'test-only' });
   vi.mocked(listAgentModels).mockResolvedValue({ ids: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'missing', label: 'Missing' }], verified: true, fetchedAt: Date.now() });
 });

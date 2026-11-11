@@ -87,6 +87,13 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   - `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%USERPROFILE%\.config\opencode\harbor-key.ps1" list`
 - **Không chạy** `check` (gửi request thật lên upstream) hay `add/remove/date/exhaust/reset/set` (ghi file).
 
+## 7b. DeepSeek Harness (`dsh`)
+- Fleet có agent `dsh` (tên hiển thị "DeepSeek Harness"). Bin mặc định: `%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe`.
+- Không spawn `dsh.cmd`. Fleet chạy thẳng exe như Node: `"<bin>" --expose-internals "<dir>\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" …` với env `ELECTRON_RUN_AS_NODE=1`; headless thêm `--profile headless --json --permission-mode workspace-write --approval-policy never`, brief đưa qua stdin (`-`).
+- Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.1`). Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
+- **Không hỗ trợ `--model`**: model chọn trong profile `~/.dsh/profiles/headless`; `fleet run --agent dsh --model X` trả `bad_request`.
+- Không chạy headless thật khi test (tốn quota) — chỉ dùng fixture `server/adapters/__fixtures__/dsh/basic.jsonl`.
+
 ## 8. Quy tắc chung khi gọi CLI
 1. Gọi lệnh đọc trước (`--version`, `--help`, list). Chỉ giao việc thật khi các lệnh này chạy bình thường.
 2. Chạy smoke trong một thư mục trống với prompt ngắn nhất, để đo thời gian và token trước khi giao task lớn.

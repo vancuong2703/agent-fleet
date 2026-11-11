@@ -733,6 +733,10 @@ h1.title em {
 .logo.lg-agy img { padding: 0; }
 .logo.lg-opencode { background: #141416; border-color: transparent; }
 .logo.lg-opencode img { padding: 15%; }
+.logo.lg-dsh { background: #FFFFFF; }
+.logo.lg-dsh img { padding: 12%; }
+.logo.lg-claude { background: #FFFFFF; }
+.logo.lg-claude img { padding: 15%; }
 .logo.lg-none { background: var(--surface-2); border: 1px dashed var(--border-strong); color: var(--muted); }
 
 .card-title { flex: 1; min-width: 0; }

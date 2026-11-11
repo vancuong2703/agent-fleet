@@ -221,6 +221,9 @@ export function detectClientTool(env: Record<string, string | undefined> = proce
     if (override === 'opencode') {
       return { toolId: 'opencode', toolName: 'OpenCode' };
     }
+    if (override === 'dsh' || override === 'deepseek') {
+      return { toolId: 'dsh', toolName: 'DeepSeek Harness' };
+    }
     if (override === 'claude') {
       return { toolId: 'claude', toolName: 'Claude Code' };
     }

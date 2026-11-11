@@ -53,6 +53,7 @@ beforeEach(async () => {
       qodercli: { bin: process.execPath, maxParallel: 1, extraArgs: [] },
       agy: { bin: process.execPath, maxParallel: 1, extraArgs: [] },
       opencode: { bin: process.execPath, maxParallel: 1, extraArgs: [] },
+      dsh: { bin: process.execPath, maxParallel: 1, extraArgs: [] },
     },
     maxParallelTotal: 4,
     timeouts: { totalMin: 0.15, idleMin: 0.1 },

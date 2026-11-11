@@ -69,12 +69,14 @@ describe('native smoke helpers stay compatible with the shipped UI', () => {
     const block = read('server/dashboard.ts').match(/const AGENT_TITLES[^{]*\{([^}]*)\}/s)?.[1];
     expect(block).toBeTruthy();
     const titles = Object.fromEntries([...block!.matchAll(/(\w+):\s*'([^']+)'/g)].map((match) => [match[1], match[2]]));
-    expect(titles).toEqual({ codex: 'Codex', qodercli: 'Qoder CLI', agy: 'Antigravity (AGY)', opencode: 'OpenCode' });
+    expect(titles).toEqual({ codex: 'Codex', qodercli: 'Qoder CLI', agy: 'Antigravity (AGY)', opencode: 'OpenCode', dsh: 'DeepSeek Harness' });
 
     const pairs = [...desktop.matchAll(/\(\s*"([^"]+)",\s*"([^"]+)"\s*\)/g)]
       .filter((match) => match[1] in titles)
       .map((match) => [match[1], match[2]]);
-    expect(pairs).toEqual(Object.entries(titles));
+    // dsh has a version-only dashboard check (no quota/credits) and no native smoke selector yet.
+    const smokeAgents = ['codex', 'qodercli', 'agy', 'opencode'];
+    expect(pairs).toEqual(Object.entries(titles).filter(([agent]) => smokeAgents.includes(agent)));
     // The rebuilt terminal picker retains the exact API title in its launch label.
     expect(read('web/src/ui/Terminal.tsx')).toContain("t('Open', 'Mở')");
     expect(read('web/src/ui/Terminal.tsx')).toContain('${tool.title}');

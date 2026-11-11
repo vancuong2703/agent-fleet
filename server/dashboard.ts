@@ -13,6 +13,7 @@ import type {
   TerminalSessionInfo,
 } from '../shared/dashboard.js';
 import { getAdapter } from './adapters/index.js';
+import { dshCliArgs } from './adapters/dsh.js';
 import { loadConfig, type FleetConfig } from './config.js';
 import { dataDir } from './paths.js';
 import type { PtySession, PtyTarget } from './pty.js';
@@ -21,13 +22,14 @@ import { terminalStatus } from './terminal-status.js';
 import { parseCliStatus, enrichDashboardStatus } from './dashboard-status.js';
 import type { Store } from './store.js';
 
-export const DASHBOARD_AGENTS: readonly DashboardAgent[] = ['codex', 'qodercli', 'agy', 'opencode'];
+export const DASHBOARD_AGENTS: readonly DashboardAgent[] = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'];
 
 const AGENT_TITLES: Record<DashboardAgent, string> = {
   codex: 'Codex',
   qodercli: 'Qoder CLI',
   agy: 'Antigravity (AGY)',
   opencode: 'OpenCode',
+  dsh: 'DeepSeek Harness',
 };
 
 const PROBE_TIMEOUT_MS = 8_000;
@@ -87,6 +89,8 @@ const PROBE_SPECS: Record<DashboardAgent, ProbeSpec[]> = {
   qodercli: [{ args: ['--version'], kind: 'version' }, { args: ['status', '-o', 'json'], kind: 'status' }],
   agy: [{ args: ['--version'], kind: 'version' }],
   opencode: [{ args: ['--version'], kind: 'version' }, { args: ['auth', 'list'], kind: 'status' }, { args: ['stats', '--json', '--days', '0'], kind: 'usage' }],
+  // The dsh CLI entry sits next to the exe, so its probe is built per-bin in defaultDashboardProbe.
+  dsh: [],
 };
 
 // ── command suggestions ─────────────────────────────────────────────────────
@@ -135,6 +139,11 @@ const SUGGESTIONS: Record<DashboardAgent, DashboardCommand[]> = {
     resources('opencode', 'opencode-cli.exe'),
     shell('opencode', 'help', 'Trợ giúp OpenCode', 'opencode --help', 'Liệt kê lệnh OpenCode CLI hỗ trợ.'),
   ],
+  dsh: [
+    shell('dsh', 'version', 'Kiểm tra version', 'dsh -V', 'Đọc version DeepSeek Harness (lệnh đọc, không tốn quota).'),
+    shell('dsh', 'app', 'Mở app DeepSeek Harness', 'start "" "%LOCALAPPDATA%\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe"', 'Mở ứng dụng desktop; model và tài khoản nằm trong profile của app.'),
+    resources('dsh', 'DeepSeek Harness.exe'),
+  ],
 };
 
 // ── output sanitising ───────────────────────────────────────────────────────
@@ -163,13 +172,16 @@ function capOutput(text: string): string {
   return text.length > PROBE_MAX_OUTPUT ? text.slice(0, PROBE_MAX_OUTPUT) : text;
 }
 
-function runCommand(bin: string, spec: ProbeSpec): Promise<CommandProbeResult> {
+function runCommand(bin: string, spec: ProbeSpec, env?: Record<string, string>): Promise<CommandProbeResult> {
   const command = `${path.basename(bin)} ${spec.args.join(' ')}`.trim();
   return new Promise((resolve) => {
     execFile(
       bin,
       spec.args,
-      { timeout: PROBE_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' },
+      {
+        timeout: PROBE_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      },
       (error, stdout, stderr) => {
         const raw = error as { code?: unknown } | null;
         const exitCode = error ? (typeof raw?.code === 'number' ? raw.code : null) : 0;
@@ -180,8 +192,11 @@ function runCommand(bin: string, spec: ProbeSpec): Promise<CommandProbeResult> {
 }
 
 export const defaultDashboardProbe: DashboardProbe = async (agent, bin) => {
-  const results = await Promise.all(PROBE_SPECS[agent].map((spec) => runCommand(bin, spec)));
-  if (agent !== 'opencode') results.push(await terminalStatus(agent, bin, dataDir()));
+  // dsh runs its bundled CLI through the Electron exe as Node; only the version probe is free.
+  const specs: ProbeSpec[] = agent === 'dsh' ? [{ args: [...dshCliArgs(bin), '-V'], kind: 'version' }] : PROBE_SPECS[agent];
+  const env = agent === 'dsh' ? { ELECTRON_RUN_AS_NODE: '1' } : undefined;
+  const results = await Promise.all(specs.map((spec) => runCommand(bin, spec, env)));
+  if (agent !== 'opencode' && agent !== 'dsh') results.push(await terminalStatus(agent, bin, dataDir()));
   return results;
 };
 
