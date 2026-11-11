@@ -619,10 +619,10 @@ h1.title em {
   box-sizing: border-box;
 }
 @media (min-width: 901px) {
-  .wrap:not([data-page="dashboard"]) {
+  .wrap:not([data-page="dashboard"]):not([data-page="agents"]) {
     padding-top: 12px;
   }
-  .wrap:not([data-page="dashboard"]) > .head {
+  .wrap:not([data-page="dashboard"]):not([data-page="agents"]) > .head {
     height: 54px;
     min-height: 54px;
     padding: 0 0 8px 0;
@@ -631,13 +631,13 @@ h1.title em {
     flex-wrap: nowrap;
     box-sizing: border-box;
   }
-  .wrap:not([data-page="dashboard"]) > .head .eyebrow {
+  .wrap:not([data-page="dashboard"]):not([data-page="agents"]) > .head .eyebrow {
     font-size: 0.625rem;
     line-height: 1;
     margin: 0;
   }
-  .wrap:not([data-page="dashboard"]) > .head h1.title,
-  .wrap:not([data-page="dashboard"]) > .head h1.title.sm {
+  .wrap:not([data-page="dashboard"]):not([data-page="agents"]) > .head h1.title,
+  .wrap:not([data-page="dashboard"]):not([data-page="agents"]) > .head h1.title.sm {
     font-size: 1.35rem;
     line-height: 1;
     height: 32px;

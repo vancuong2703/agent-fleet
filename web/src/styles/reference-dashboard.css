@@ -501,16 +501,16 @@
    heights, or two card rows at medium widths — the page scrolls instead of
    clipping the cards, and no row collapses to 0. */
 @media (min-width: 901px) {
-  .wrap.dashboard-page { overflow-y: auto; }
-  .wrap.dashboard-page > .zones { flex: 1 0 auto; min-height: 230px; }
-  .wrap.dashboard-page > .zones > .card { min-height: 0; overflow: hidden; }
-  .wrap.dashboard-page > .zones > .card > * { flex-shrink: 0; }
+  .wrap.dashboard-page, .wrap.agents-page { overflow-y: auto; }
+  .wrap.agents-page > .zones { flex: 1 0 auto; min-height: 230px; }
+  .wrap.agents-page > .zones > .card { min-height: 0; overflow: hidden; }
+  .wrap.agents-page > .zones > .card > * { flex-shrink: 0; }
   .wrap.dashboard-page > .row3 { flex: 0 0 auto; min-height: 120px; }
   .wrap.dashboard-page > .row3 > .panel[data-card-id="tokens"] { overflow: visible; z-index: 20; }
   .wrap.dashboard-page > .row3 > .panel:not([data-card-id="tokens"]) { overflow-y: auto; }
 }
 @media (min-width: 901px) and (max-height: 820px) {
-  .wrap.dashboard-page { padding-top: 12px; padding-bottom: 8px; }
+  .wrap.dashboard-page, .wrap.agents-page { padding-top: 12px; padding-bottom: 8px; }
   .dashboard-page .row3 { gap: 12px; }
   .row3 .panel { padding: 12px 16px; }
   .daily-token-chart { gap: 6px; }
@@ -518,5 +518,5 @@
 }
 @media (min-width: 901px) and (max-height: 680px) {
   .token-chart-visual { min-height: 56px; }
-  .wrap.dashboard-page { padding-top: 8px; }
+  .wrap.dashboard-page, .wrap.agents-page { padding-top: 8px; }
 }

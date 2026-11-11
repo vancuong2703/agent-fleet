@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { card, dashboardFixture, login, navigate, stubDashboard } from './dashboard-fixture.js';
+import { openAgents } from './nav-helpers.js';
 
 /** The approved reference replaces the former recommendation strip with an attention panel. */
 test('attention panel links low quota and exhausted keys to the corresponding real detail view', async ({ page }) => {
@@ -17,7 +18,7 @@ test('attention panel links low quota and exhausted keys to the corresponding re
 });
 
 test('health markers agree on dashboard, compare, resources and tool details', async ({ page }) => {
-  await stubDashboard(page); await login(page);
+  await stubDashboard(page); await login(page); await openAgents(page);
   const headerDot = card(page, 'opencode').locator('.card-top .dot');
   await expect(headerDot).toHaveClass(/warn/);
   await expect(headerDot).toHaveAttribute('aria-label', /key cạn/);
@@ -35,11 +36,13 @@ test('unchecked or healthy tools do not invent attention warnings and never trig
   await stubDashboard(page, snapshot); await login(page);
   await expect(page.locator('.dashboard-page .attn li')).toHaveCount(0);
   await expect(page.locator('.dashboard-page')).toContainText('Chưa có cảnh báo trong lần kiểm tra gần nhất.');
-  await expect(page.locator('.dashboard-page .card-top .dot.plain')).toHaveCount(4);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .card-top .dot.plain')).toHaveCount(4);
   snapshot.tools = dashboardFixture().tools.map(tool => ({ ...tool, lastCheck: { ...tool.lastCheck!, quotaWindows: tool.lastCheck!.quotaWindows?.map(row => ({ ...row, remainingPct: 80 })), keyPools: tool.lastCheck!.keyPools?.map(pool => ({ ...pool, exhausted: 0 })) } }));
   await page.reload();
   await expect(page.locator('.dashboard-page .attn li')).toHaveCount(0);
-  await expect(page.locator('.dashboard-page .card-top .dot')).toHaveCount(4);
-  await expect(page.locator('.dashboard-page .card-top .dot.warn, .dashboard-page .card-top .dot.bad, .dashboard-page .card-top .dot.plain')).toHaveCount(0);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .card-top .dot')).toHaveCount(4);
+  await expect(page.locator('.agents-page .card-top .dot.warn, .agents-page .card-top .dot.bad, .agents-page .card-top .dot.plain')).toHaveCount(0);
   expect(checks).toEqual([]);
 });

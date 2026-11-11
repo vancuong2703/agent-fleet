@@ -271,7 +271,7 @@ internal sealed class DesktopWindow : Form
         var agents = new[] { "codex", "qodercli", "agy", "opencode" };
         await ClickSmokeButtonAsync("VI");
         await Task.Delay(100);
-        await ClickSmokeButtonAsync("Bảng điều khiển");
+        await ClickSmokeButtonAsync("Agent CLI");
         var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await ClickSmokeButtonAsync("Kiểm tra tất cả");
         var pending = new HashSet<string>(agents);
@@ -347,7 +347,7 @@ internal sealed class DesktopWindow : Form
                 using var deleted = await runtime.Client.DeleteAsync($"{runtime.BaseUrl}/api/terminal-sessions/{id}");
                 deleted.EnsureSuccessStatusCode();
             }
-            await ClickSmokeButtonAsync("Bảng điều khiển");
+            await ClickSmokeButtonAsync("Agent CLI");
             // Exercise the real manual-check button and await its new result.
             await ClickSmokeButtonAsync("Kiểm tra " + title);
             JsonElement check = default;

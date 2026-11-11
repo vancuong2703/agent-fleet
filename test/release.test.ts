@@ -80,7 +80,7 @@ describe('native smoke helpers stay compatible with the shipped UI', () => {
     // The rebuilt terminal picker retains the exact API title in its launch label.
     expect(read('web/src/ui/Terminal.tsx')).toContain("t('Open', 'Mở')");
     expect(read('web/src/ui/Terminal.tsx')).toContain('${tool.title}');
-    expect(read('web/src/ui/Dashboard.tsx')).toContain("t('Check', 'Kiểm tra')");
+    expect(read('web/src/ui/AgentsPage.tsx')).toContain("t('Check', 'Kiểm tra')");
   });
 
   test('Check All has its own opt-in smoke path and still verifies readiness', () => {

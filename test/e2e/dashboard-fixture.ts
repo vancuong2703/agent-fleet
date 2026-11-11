@@ -5,6 +5,7 @@ import { expect, type Page } from '@playwright/test';
 import type { DashboardCheck, DashboardSnapshot, DashboardTool } from '../../shared/dashboard.js';
 import type { ObservabilitySnapshot } from '../../shared/observability.js';
 import type { Plan, Run, Task } from '../../shared/types.js';
+import { openAgents } from './nav-helpers.js';
 
 /** Synthetic saved CLI checks only. No E2E fixture starts an installed agent. */
 export const savedChecks = JSON.parse(readFileSync(path.join('test/e2e/fixtures/dashboard-checks.json'), 'utf8')) as { version: number; checks: Record<DashboardTool['agent'], DashboardCheck> };
@@ -23,8 +24,9 @@ export async function navigate(page: Page, label: string, heading = label) {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
 }
-export const card = (page: Page, agent: DashboardTool['agent']) => page.locator(`.dashboard-page article[data-tool="${agent}"]`);
+export const card = (page: Page, agent: DashboardTool['agent']) => page.locator(`.agents-page article[data-tool="${agent}"]`);
 export async function openTool(page: Page, agent: DashboardTool['agent']) {
+  await openAgents(page);
   await card(page, agent).getByRole('button', { name: 'Chi tiết', exact: false }).click();
   await expect(page.locator('.tool-page')).toBeVisible();
 }

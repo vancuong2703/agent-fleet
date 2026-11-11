@@ -3,12 +3,11 @@ import type { DashboardAgent, DashboardTool, KeyPool } from '../../../shared/das
 import type { Plan, Run, Task } from '../../../shared/types.js';
 import type { CliWorkspace } from '../cli-workspace.js';
 import type { RunsLoadState } from '../store.js';
-import { Icon } from '../components/Icon.js';
 import { formatGroupName, sortOffers, formatContext, buildDailyTokenSeries } from './model.js';
 import { DailyTokenChart } from './DailyTokenChart.js';
-import { AgentHeader, CheckTime, Gauge, Legend, Meter, Notice, PageHead, Ring, Stats } from './Common.js';
+import { Gauge, Meter, Notice, PageHead, Ring } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, compact, creditWindow, known, quotaRows, toolHealth, useStats } from './model.js';
+import { compact, creditWindow, known, quotaRows, toolHealth } from './model.js';
 
 export function ToolQuota({ tool, expanded = false }: { tool: DashboardTool; expanded?: boolean }) {
   const { t, language } = useLanguage(); const check = tool.lastCheck; const rows = quotaRows(check);
@@ -70,10 +69,6 @@ export function ModelRows({ tool, limit = 2 }: { tool: DashboardTool; limit?: nu
 }
 
 export type DashboardCardId =
-  | 'cli:codex'
-  | 'cli:qodercli'
-  | 'cli:agy'
-  | 'cli:opencode'
   | 'tokens'
   | 'jobs'
   | 'attention';
@@ -87,7 +82,6 @@ export interface DashboardProps {
   runsLoadState?: RunsLoadState;
   onRetryRuns?: () => void;
   onDetails: (agent: DashboardAgent) => void;
-  onTask: (id: string) => void;
 }
 
 export function Dashboard({
@@ -99,10 +93,8 @@ export function Dashboard({
   runsLoadState,
   onRetryRuns,
   onDetails,
-  onTask,
 }: DashboardProps) {
-  const { t } = useLanguage(); const stats = useStats(7, '', visible); const tools = cli.snapshot?.tools ?? [];
-  const checks = tools.map((tool) => tool.lastCheck?.checkedAt).filter(known);
+  const { t } = useLanguage(); const tools = cli.snapshot?.tools ?? [];
   const today = new Date().setHours(0, 0, 0, 0);
   const todayTasks = tasks.filter(task => task.createdAt >= today);
   const allRuns = useMemo(() => Object.values(runsByTask).flat(), [runsByTask]);
@@ -154,102 +146,8 @@ export function Dashboard({
   };
 
   return <div className="wrap dashboard-page" data-page="dashboard" onClick={handlePageClick}>
-    <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} actions={<><span className="stamp">{checks.length ? clock(Math.max(...checks)) : '—'}</span><button className={`check-all${cli.checkingAll.active ? ' is-checking' : ''}`} aria-busy={cli.checkingAll.active || undefined} disabled={!tools.length || Boolean(cli.checking) || cli.checkingAll.active} onClick={() => void cli.checkAll()}><svg className="check-pill-beam" aria-hidden="true"><rect pathLength={100} /></svg><span className={cli.checkingAll.active ? 'spin' : ''}><Icon name="refresh" size={16} /></span><span>{cli.checkingAll.active ? `${t('Checking', 'Đang kiểm tra')} ${cli.checkingAll.done}/${cli.checkingAll.total}` : t('Check all', 'Kiểm tra tất cả')}</span></button></>} />
-    {cli.message && <Notice message={cli.message} error={cli.messageKind === 'error'} onRetry={cli.messageKind === 'error' ? () => void cli.checkAll() : undefined} />}
-    {stats.error && <Notice message={stats.error} error onRetry={stats.retry} />}
-    <div className="zones">
-      {tools.map((tool) => {
-        const cardId = `cli:${tool.agent}` as DashboardCardId;
-        const cardLabel = tool.title || agentNames[tool.agent] || tool.agent;
-        const isFocused = focusedCardId === cardId;
-        const isDimmed = focusedCardId !== null && !isFocused;
-        const last = [...tasks].reverse().find((task) => task.agent === tool.agent);
-        return (
-          <article
-            className={`card${isFocused ? ' is-focused' : ''}${isDimmed ? ' is-dimmed' : ''}`}
-            data-card-id={cardId}
-            data-tool={tool.agent}
-            key={tool.agent}
-            aria-busy={cli.checking === tool.agent || undefined}
-            onFocusCapture={() => {
-              if (pointerDownOnFocusBtnRef.current) return;
-              if (focusedCardId !== null && focusedCardId !== cardId) setFocusedCardId(cardId);
-            }}
-            onClick={(e) => handleCardClick(cardId, e)}
-          >
-            <div className="card-head-row">
-              <AgentHeader tool={tool} />
-              <button
-                ref={(el) => {
-                  focusBtnRefs.current[cardId] = el;
-                }}
-                type="button"
-                className={`card-focus-btn${isFocused ? ' active' : ''}`}
-                aria-pressed={isFocused}
-                aria-label={isFocused ? `${t('Unfocus', 'Bỏ tập trung')} ${cardLabel}` : `${t('Focus', 'Tập trung')} ${cardLabel}`}
-                onPointerDown={() => {
-                  pointerDownOnFocusBtnRef.current = true;
-                }}
-                onClick={(e) => {
-                  pointerDownOnFocusBtnRef.current = false;
-                  e.stopPropagation();
-                  setFocusedCardId((curr) => (curr === cardId ? null : cardId));
-                }}
-              >
-                {isFocused ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
-              </button>
-            </div>
-            <div className="statusline" title={tool.lastCheck?.currentModel?.id ?? tool.lastCheck?.plan?.name}>
-              {tool.lastCheck?.currentModel?.label
-                ? `${tool.lastCheck.currentModel.label}${tool.lastCheck.currentModel.effort ? ` · effort ${tool.lastCheck.currentModel.effort}` : ''}`
-                : tool.agent === 'qodercli'
-                  ? (tool.lastCheck?.plan?.name ?? t('Credit-based CLI', 'CLI tính theo credit'))
-                  : tool.agent === 'agy'
-                    ? t('Multi-model quota matrix', 'Ma trận hạn mức đa model')
-                    : tool.agent === 'opencode'
-                      ? ((tool.lastCheck?.keyPools?.length ?? 0) > 0
-                          ? `${tool.lastCheck!.keyPools!.length} ${t('key pool configured', 'key pool đã cấu hình')}`
-                          : t('BYOK multi-provider CLI', 'CLI đa nguồn BYOK'))
-                      : t('Model not reported', 'Chưa đọc được model')}
-            </div>
-            <ToolQuota tool={tool} />
-            {(tool.agent === 'qodercli' || tool.agent === 'opencode') && <ModelRows tool={tool} />}
-            <Stats stats={stats.loaded && !stats.error ? stats.rows.find((row) => row.agent === tool.agent) : undefined} dashboard />
-            <button className="lastjob" disabled={!last} onClick={() => last && onTask(last.id)}>
-              <span className="lj-head">
-                <span className="lj-k">{t('Last job', 'Công việc gần nhất')}</span>
-                <span className={`lj-s ${last?.status === 'failed' || last?.status === 'timeout' || last?.status === 'interrupted' ? 'bad' : last?.status === 'review' || last?.status === 'queued' ? 'plain' : 'ok'}`}>{last?.status === 'review' ? t('Review', 'Chờ duyệt') : last?.status ?? '—'}</span>
-              </span>
-              <span className="lj-t" title={last?.title}>
-                {last ? <><b>{last.id}</b> {last.title}</> : t('No jobs yet', 'Chưa có công việc')}
-              </span>
-            </button>
-            <footer className="foot">
-              <CheckTime tool={tool} />
-              <button
-                className={`btn${cli.checking === tool.agent ? ' is-checking' : ''}`}
-                aria-busy={cli.checking === tool.agent || undefined}
-                disabled={Boolean(cli.checking)}
-                onClick={() => void cli.check(tool.agent)}
-                aria-label={`${t('Check', 'Kiểm tra')} ${tool.title}`}
-              >
-                <svg className="check-pill-beam" aria-hidden="true">
-                  <rect pathLength={100} />
-                </svg>
-                <span className={cli.checking === tool.agent ? 'spin' : ''}>
-                  <Icon name="refresh" size={14} />
-                </span>
-                {cli.checking === tool.agent ? t('Checking…', 'Đang kiểm tra…') : t('Check', 'Kiểm tra')}
-              </button>
-              <button className="btn ghost" onClick={() => onDetails(tool.agent)}>
-                {t('Details', 'Chi tiết')} →
-              </button>
-            </footer>
-          </article>
-        );
-      })}
-      {!cli.snapshot && [0, 1, 2, 3].map(index => <article className="card skeleton-card" key={index}><div /><div /><div /></article>)}
-    </div>
+    <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} />
+    {/* quota-overview */}
     <div className="row3">
       <section
         className={`panel${focusedCardId === 'tokens' ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== 'tokens' ? ' is-dimmed' : ''}`}
@@ -411,6 +309,5 @@ export function Dashboard({
           <p className="minilegend">{t('No warnings in the latest checks.', 'Chưa có cảnh báo trong lần kiểm tra gần nhất.')}</p>
         )}
       </section></div>
-    <div className="noterow"><p className="tablenote">{t('Each card is one tool zone. The dot shows the latest quota and key health.', 'Mỗi thẻ là một công cụ. Chấm trạng thái theo lần kiểm tra hạn mức và key gần nhất.')}</p><Legend /></div>
   </div>;
 }
