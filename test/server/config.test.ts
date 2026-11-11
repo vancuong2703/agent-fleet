@@ -85,6 +85,12 @@ describe('paths', () => {
 });
 
 describe('loadConfig', () => {
+  test('preserves an explicit total timeout on upgrade', () => {
+    process.env.FLEET_DATA_DIR = tempDir();
+    writeFileSync(files.config(), JSON.stringify({ timeouts: { totalMin: 30 } }));
+    expect(loadConfig().timeouts).toEqual({ totalMin: 30, idleMin: 10, networkMin: 5 });
+  });
+
   test('defaults the dashboard key-pool config and preserves an explicit override', () => {
     process.env.FLEET_DATA_DIR = tempDir();
     expect(loadConfig().dashboard?.opencode.keyPoolConfig).toBe(
@@ -105,7 +111,7 @@ describe('loadConfig', () => {
 
     expect(cfg.port).toBe(4500);
     expect(cfg.maxParallelTotal).toBe(4);
-    expect(cfg.timeouts).toEqual({ totalMin: 30, idleMin: 10, networkMin: 5 });
+    expect(cfg.timeouts).toEqual({ totalMin: 60, idleMin: 10, networkMin: 5 });
 
     const raw = JSON.parse(readFileSync(files.config(), 'utf8')) as {
       port: number;
@@ -115,7 +121,7 @@ describe('loadConfig', () => {
     };
     expect(raw.port).toBe(4500);
     expect(raw.maxParallelTotal).toBe(4);
-    expect(raw.timeouts).toEqual({ totalMin: 30, idleMin: 10, networkMin: 5 });
+    expect(raw.timeouts).toEqual({ totalMin: 60, idleMin: 10, networkMin: 5 });
     expect(Object.keys(raw.agents).sort()).toEqual(['agy', 'codex', 'dsh', 'opencode', 'qodercli']);
     for (const id of Object.keys(raw.agents)) {
       const agent = raw.agents[id]!;
@@ -134,7 +140,7 @@ describe('loadConfig', () => {
 
     expect(cfg.port).toBe(4600);
     expect(cfg.maxParallelTotal).toBe(4);
-    expect(cfg.timeouts).toEqual({ totalMin: 30, idleMin: 10, networkMin: 5 });
+    expect(cfg.timeouts).toEqual({ totalMin: 60, idleMin: 10, networkMin: 5 });
     expect(cfg.agents.codex.maxParallel).toBe(2);
     expect(cfg.agents.codex.extraArgs).toEqual([]);
     expect(cfg.agents.opencode.maxParallel).toBe(2);
@@ -165,7 +171,7 @@ describe('loadConfig', () => {
 
     expect(cfg.port).toBe(4700);
     expect(cfg.agents.codex).toEqual({ bin: null, maxParallel: 5, extraArgs: ['--fast'] });
-    expect(cfg.timeouts).toEqual({ totalMin: 30, idleMin: 3, networkMin: 5 });
+    expect(cfg.timeouts).toEqual({ totalMin: 60, idleMin: 3, networkMin: 5 });
     expect(cfg.agents.agy.maxParallel).toBe(2);
   });
 });

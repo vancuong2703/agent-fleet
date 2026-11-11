@@ -1,0 +1,81 @@
+{
+  "currency": "USD",
+  "models": {
+    "gpt-6-astra": {
+      "input": 10, "cachedInput": 1, "output": 50,
+      "aliases": ["opencode/gpt-6-astra"],
+      "source": "https://developers.openai.com/api/docs/models/gpt-6-astra", "updatedAt": "2026-11-11",
+      "note": "Standard API, short context. Excludes cache writes, long-context multipliers, Fast mode and tool fees. API estimate does not imply a subscription charge."
+    },
+    "gpt-6.1-sol": {
+      "input": 2, "cachedInput": 0.1, "output": 10,
+      "aliases": ["opencode/gpt-6.1-sol"],
+      "source": "https://developers.openai.com/api/docs/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard API, short context. Excludes cache writes, long-context multipliers, Fast mode and tool fees."
+    },
+    "gpt-6.1-terra": {
+      "input": 1, "cachedInput": 0.05, "output": 5,
+      "source": "https://developers.openai.com/api/docs/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard API, short context; excludes cache writes, long-context and service-tier surcharges."
+    },
+    "gpt-6-luna": {
+      "input": 0.1, "cachedInput": 0.01, "output": 0.5,
+      "aliases": ["opencode/gpt-6-luna"],
+      "source": "https://developers.openai.com/api/docs/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard API, short context; excludes cache writes, long-context and service-tier surcharges."
+    },
+    "deepseek-flash": {
+      "input": 0.3, "cachedInput": 0.006, "output": 1.2,
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/", "updatedAt": "2026-11-11",
+      "note": "Official DeepSeek-V4.1-Flash-1017 PEAK API rate. Off-peak is 50%; Fleet lacks per-request billing time, so this is a peak-rate estimate, excluding search/fetch."
+    },
+    "deepseek-v4-pro": {
+      "input": 1.32, "cachedInput": 0.044, "output": 3.96,
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/", "updatedAt": "2026-11-11",
+      "note": "Official PEAK API rate; off-peak 50%. Provider-specific routing charges are not inferred."
+    },
+    "tokenharbor/deepseek-v4.1-flash:free": {
+      "input": 0, "cachedInput": 0, "output": 0, "billing": "free",
+      "equivalentOf": "deepseek-flash", "aliases": ["harbor-pool/deepseek-v4.1-flash:free"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/", "updatedAt": "2026-11-11",
+      "note": "Free route. Equivalent estimate uses the manufacturer's peak API rate; this is not a Token Harbor invoice."
+    },
+    "tokenharbor/deepseek-v4.1-flash-1017": {
+      "input": null, "cachedInput": null, "output": null,
+      "equivalentOf": "deepseek-flash",
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/", "updatedAt": "2026-11-11",
+      "note": "Paid provider plan price unknown. Only official API equivalent is available; do not treat included usage as free."
+    },
+    "Qwen4-Max-Preview": {
+      "input": null, "cachedInput": null, "output": null,
+      "source": "https://help.aliyun.com/en/model-studio/qwen4-max-preview", "updatedAt": "2026-11-11",
+      "note": "No verified public per-token price for this preview. Qoder usage can instead be valued from reported credits."
+    },
+    "claude-opus-5-5": {
+      "input": 4, "cachedInput": 0.2, "output": 20,
+      "aliases": ["opencode/claude-opus-5-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard Claude API estimate; cache writes, tool charges and provider surcharges excluded."
+    },
+    "claude-sonnet-5-5": {
+      "input": 2, "cachedInput": 0.1, "output": 10,
+      "aliases": ["opencode/claude-sonnet-5-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard Claude API estimate; cache writes, tool charges and provider surcharges excluded."
+    },
+    "claude-fable-5-2": {
+      "input": 8, "cachedInput": 0.2, "output": 40,
+      "aliases": ["opencode/claude-fable-5-2"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing", "updatedAt": "2026-11-11",
+      "note": "Standard Claude API estimate; cache writes, tool charges and provider surcharges excluded."
+    }
+  },
+  "credits": {
+    "qodercli": {
+      "usdPerCredit": 0.013333333333333334,
+      "source": "https://docs.qoder.com/account/pricing", "updatedAt": "2026-11-11",
+      "note": "Replacement value from official add-on pack: USD 20 / 1500 credits. Plan credits have a different effective rate; this is not actual cash paid."
+    }
+  },
+  "rankWeights": { "review": 0.5, "success": 0.25, "speed": 0.15, "cost": 0.1 }
+}

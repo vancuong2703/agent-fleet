@@ -86,6 +86,8 @@ const cliBundle = await build({
   banner: { js: "import { createRequire as __fleetCreateRequire } from 'node:module'; const require = __fleetCreateRequire(import.meta.url);" },
 });
 mkdirSync(path.join(app, 'docs'), { recursive: true });
+mkdirSync(path.join(app, 'shared'), { recursive: true });
+cpSync(path.join(workspace, 'shared/model-prices.json'), path.join(app, 'shared/model-prices.json'));
 for (const guide of ['leader-guide.md', 'agent-cli-guide.md']) {
   cpSync(path.join(workspace, 'docs', guide), path.join(app, 'docs', guide));
 }

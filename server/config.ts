@@ -29,7 +29,7 @@ const AGENT_IDS: readonly ConfigurableAgent[] = ['codex', 'qodercli', 'agy', 'op
 const DEFAULT_PORT = 4500;
 const DEFAULT_MAX_PARALLEL = 2;
 const DEFAULT_MAX_PARALLEL_TOTAL = 4;
-const DEFAULT_TOTAL_MIN = 30;
+const DEFAULT_TOTAL_MIN = 60;
 const DEFAULT_IDLE_MIN = 10;
 export const DEFAULT_NETWORK_MIN = 5;
 

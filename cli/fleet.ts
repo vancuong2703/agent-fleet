@@ -9,6 +9,7 @@ import { runDiagnostic, successfulResult } from '../shared/run-diagnostics.js';
 import type { MergeResult } from '../server/worktree.js';
 import { dataDir, files } from '../server/paths.js';
 import { ApiError, apiRequest, configuredServerUrl, connectionInfo, ensureServer, probeHealth, stopServer, tokenFilePath } from './client.js';
+import { registerEvalCommands } from './eval.js';
 
 const program = new Command().name('fleet').description('Dispatch and manage local coding agents')
   .option('--json', 'Print the API JSON');
@@ -18,6 +19,7 @@ const output = (value: unknown, human: () => void) => {
   else human();
 };
 const taskRoute = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
+registerEvalCommands(program);
 
 function duration(value: string): number {
   const match = /^(\d+(?:\.\d+)?)(s|m|h)$/.exec(value);

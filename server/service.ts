@@ -300,16 +300,18 @@ export class TaskService {
       const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath) : { args, rules: [] };
       if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
       if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
+      const withBudget = (text: string) => run.agent === 'fake' ? text
+        : `Time budget: at most ${this.config.timeouts.totalMin} minutes for this attempt.\n\n${text}`;
       outcome = await runAttempt({
         adapter: this.adapters(run.agent), bin: cfg.bin!, extraArgs: approval.args,
-        brief: run.brief, briefFile: files.brief(run.id), cwd: task.worktreePath, checkCmd: task.checkCmd,
+        brief: withBudget(run.brief), briefFile: files.brief(run.id), cwd: task.worktreePath, checkCmd: task.checkCmd,
         timeouts: {
           totalMs: this.config.timeouts.totalMin * 60_000, idleMs: this.config.timeouts.idleMin * 60_000,
           networkMs: (this.config.timeouts.networkMin ?? DEFAULT_NETWORK_MIN) * 60_000,
         },
         signal,
         sessionId: run.sessionId,
-        prompt: run.sessionId && run.note && run.agent !== 'fake' ? run.note : run.brief,
+        prompt: withBudget(run.sessionId && run.note && run.agent !== 'fake' ? run.note : run.brief),
         onEvent: (event) => {
           // The runner sees the injected flag as configured; selection was already recorded above.
           if (run.model !== null && event.kind === 'model' && event.source === 'configured') return;

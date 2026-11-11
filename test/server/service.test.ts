@@ -36,7 +36,12 @@ let service: TaskService;
 let plan: Plan;
 let messages: BusMsg[];
 
-const fakeBacked = (id: AgentId): AgentAdapter => ({ ...getAdapter('fake'), id });
+const fakeBacked = (id: AgentId): AgentAdapter => {
+  const adapter = getAdapter('fake');
+  return { ...adapter, id, headless: input => adapter.headless({
+    ...input, brief: input.brief.replace(/^Time budget: at most [^\r\n]+\r?\n\r?\n/, ''),
+  }) };
+};
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'fleet service-'));
@@ -102,6 +107,22 @@ describe('TaskService', () => {
     await service.retry(task.id, { note: 'Owner removed' });
     await finished(task);
     expect(guardCalls).toBe(1);
+  });
+
+  test('agents receive the configured time budget on initial and resumed prompts', async () => {
+    const inputs: Parameters<AgentAdapter['headless']>[0][] = [];
+    service = new TaskService({ store, bus, config, adapters: id => {
+      const adapter = fakeBacked(id);
+      return { ...adapter, headless: input => { inputs.push(input); return adapter.headless(input); } };
+    } });
+    const task = await service.run({ planId: plan.id, title: 'Timed brief', agent: 'codex', brief: 'original task' });
+    const first = await finished(task);
+    expect(inputs[0].brief).toBe('Time budget: at most 0.15 minutes for this attempt.\n\noriginal task');
+    expect(first.run?.brief).toBe('original task');
+    store.updateRun(first.run!.id, { sessionId: 'resume-test' });
+    await service.retry(task.id, { note: 'finish the review' });
+    await finished(task);
+    expect(inputs[1].brief).toBe('Time budget: at most 0.15 minutes for this attempt.\n\nfinish the review');
   });
 
   test('AGY approvals are audited and persisted per attempt, with explicit retry override', async () => {

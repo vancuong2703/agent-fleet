@@ -154,6 +154,12 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   - Không chạy headless thật khi test (tốn quota) — chỉ dùng fixture `server/adapters/__fixtures__/dsh/basic.jsonl`.
 
 ## 8. Quy tắc chung khi gọi CLI
+Từ 2.7.15: hạn giờ mặc định của một lượt Fleet là **60 phút** (`idleMin` 10,
+`networkMin` 5); cấu hình tường minh được giữ. Hạn giờ thực tế được chèn vào
+prompt khi giao việc và khi chạy tiếp. `fleet wait --timeout` chỉ đổi thời
+gian chờ của leader. Sau khi review, dùng `fleet review` để ghi điểm/lỗi;
+xem quy trình và benchmark import trong `docs/leader-guide.md`.
+
 1. Gọi lệnh đọc trước (`--version`, `--help`, list). Chỉ giao việc thật khi các lệnh này chạy bình thường.
 2. Chạy smoke trong một thư mục trống với prompt ngắn nhất, để đo thời gian và token trước khi giao task lớn.
 3. Đặt timeout cho mọi lệnh. Chạy với `shell:false`. Không gọi trực tiếp `.cmd` hay `.ps1`.
