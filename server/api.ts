@@ -282,7 +282,7 @@ export function buildServer(o: {
     });
     routes.get<IdParams>('/api/tasks/:id/diff', async (request) => {
       const found = task(request.params.id);
-      if (found.status === 'merged' || found.status === 'discarded') return { files: [], patch: '' };
+      if (found.status === 'merged' || found.status === 'discarded') return { files: found.filesSnapshot ?? [], patch: '' };
       const plan = store.getPlan(found.planId);
       if (!plan) throw new FleetError('not_found', `Plan not found: ${found.planId}`);
       // Each diff stages the worktree (`git add -A`); concurrent polls share one in-flight result.

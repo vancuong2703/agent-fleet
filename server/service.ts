@@ -192,6 +192,8 @@ export class TaskService {
         throw new FleetError('invalid_state', 'Task has a failed check or agent error; review the run, then retry or pass --force to merge anyway');
       }
       const plan = this.plan(task.planId);
+      // Capture the file list before the merge commit makes the branch diff empty.
+      await this.captureFiles(task);
       await commitAll(task.worktreePath, `fleet: ${task.title}`);
       const result = await mergeBranch({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch });
       if (result.ok) {
@@ -209,6 +211,8 @@ export class TaskService {
       const task = this.task(taskId);
       if (task.status === 'merged' || task.status === 'discarded') throw new FleetError('invalid_state', `Task is ${task.status}`);
       if (pending(task)) await this.stopAttempt(task);
+      // The worktree and its changes are about to be deleted: keep the file list for the job view.
+      await this.captureFiles(task);
       await this.remove(task, this.plan(task.planId));
       this.updateTask(taskId, { status: 'discarded', finishedAt: this.task(taskId).finishedAt ?? Date.now() });
     });
@@ -231,7 +235,7 @@ export class TaskService {
     const task = this.task(taskId);
     const run = this.store.latestRun(taskId) ?? null;
     const files = task.status === 'merged' || task.status === 'discarded'
-      ? [] : (await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch)).files;
+      ? (task.filesSnapshot ?? []) : (await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch)).files;
     return { task, run, files };
   }
 
@@ -515,6 +519,20 @@ export class TaskService {
 
   private remove(task: Task, plan: Plan): Promise<void> {
     return removeWorktree({ repoPath: plan.repoPath, path: task.worktreePath, branch: task.branch, deleteBranch: true });
+  }
+
+  /**
+   * Saves the worktree diff on the task before merge/discard removes it, so a
+   * finished job still lists its changed files. A failed capture must never
+   * block the merge or discard: it is logged and the action continues.
+   */
+  private async captureFiles(task: Task): Promise<void> {
+    try {
+      const { files } = await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch);
+      this.updateTask(task.id, { filesSnapshot: files, filesSnapshotAt: Date.now() });
+    } catch (error) {
+      console.error(`Could not capture the file snapshot for ${task.id}`, error);
+    }
   }
 
   private async withTask<T>(id: string, fn: () => Promise<T>): Promise<T> {

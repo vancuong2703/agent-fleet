@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import type {
   AgentId,
+  DiffFile,
   ErrorCategory,
   FleetEvent,
   Plan,
@@ -36,6 +37,8 @@ const TASK_COLUMNS = [
   'checkCmd',
   'createdAt',
   'finishedAt',
+  'filesSnapshot',
+  'filesSnapshotAt',
 ] as const;
 
 const RUN_COLUMNS = [
@@ -113,7 +116,9 @@ export class Store {
         worktreePath TEXT NOT NULL,
         checkCmd     TEXT,
         createdAt    INTEGER NOT NULL,
-        finishedAt   INTEGER
+        finishedAt   INTEGER,
+        filesSnapshot   TEXT,
+        filesSnapshotAt INTEGER
       );
       CREATE TABLE IF NOT EXISTS runs (
         id            TEXT PRIMARY KEY,
@@ -181,6 +186,9 @@ export class Store {
     if (!runColumns.some(column => column.name === 'commandPolicy')) this.db.exec("ALTER TABLE runs ADD COLUMN commandPolicy TEXT NOT NULL DEFAULT 'ask'");
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
     if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
+    const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Row[];
+    if (!taskColumns.some(column => column.name === 'filesSnapshot')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshot TEXT');
+    if (!taskColumns.some(column => column.name === 'filesSnapshotAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshotAt INTEGER');
     // One-time import of pre-existing usage from the JSONL logs; the flag lives in the database.
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
     if (version < 1) {
@@ -252,6 +260,8 @@ export class Store {
       checkCmd: t.checkCmd,
       createdAt: Date.now(),
       finishedAt: null,
+      filesSnapshot: t.filesSnapshot ?? null,
+      filesSnapshotAt: t.filesSnapshotAt ?? null,
     };
     this.db
       .prepare(
@@ -572,7 +582,7 @@ function toDb(value: unknown): DbValue {
   if (value === null || value === undefined) return null;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'number' || typeof value === 'string') return value;
-  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return JSON.stringify(value);
+  if (Array.isArray(value)) return JSON.stringify(value);
   throw new TypeError(`cannot bind value of type ${typeof value} to SQLite`);
 }
 
@@ -599,6 +609,8 @@ function toTask(row: Row): Task {
     checkCmd: nullableString(row.checkCmd),
     createdAt: Number(row.createdAt),
     finishedAt: nullableNumber(row.finishedAt),
+    filesSnapshot: parseDiffFiles(row.filesSnapshot),
+    filesSnapshotAt: nullableNumber(row.filesSnapshotAt),
   };
 }
 
@@ -672,6 +684,13 @@ function toQuotaSample(row: Row): QuotaSample {
 function parseCommands(value: unknown): string[] {
   try { const parsed: unknown = JSON.parse(String(value ?? '[]')); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []; }
   catch { return []; }
+}
+
+/** Diff snapshot captured before a merge/discard deletes the worktree, or null when never taken. */
+function parseDiffFiles(value: unknown): DiffFile[] | null {
+  if (value === null || value === undefined) return null;
+  try { const parsed: unknown = JSON.parse(String(value)); return Array.isArray(parsed) ? parsed as DiffFile[] : null; }
+  catch { return null; }
 }
 
 function nullableString(value: unknown): string | null {

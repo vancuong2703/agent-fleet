@@ -283,7 +283,11 @@ describe('TaskService', () => {
     expect(await readFile(path.join(repo, 'fake.txt'), 'utf8')).toBe('fake agent completed\n');
     expect(existsSync(task.worktreePath)).toBe(false);
     expect((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${task.branch}`])).code).toBe(1);
-    expect(await service.result(task.id)).toMatchObject({ task: { status: 'merged' }, run: { status: 'done' }, files: [] });
+    const result = await service.result(task.id);
+    expect(result).toMatchObject({ task: { status: 'merged' }, run: { status: 'done' } });
+    // The worktree is gone, but the files captured before merge are still listed.
+    expect(result.files).toContainEqual({ path: 'fake.txt', added: 1, removed: 0 });
+    expect(result.task.filesSnapshotAt).toEqual(expect.any(Number));
   });
 
   test('merge refuses a dirty original repo and keeps task in review', async () => {
@@ -346,6 +350,16 @@ describe('TaskService', () => {
     expect(existsSync(task.worktreePath)).toBe(false);
     expect((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${task.branch}`])).code).toBe(1);
     expect(await service.result(task.id)).toMatchObject({ task: { status: 'discarded' }, files: [] });
+  });
+
+  test('discard snapshots the changed files before deleting the worktree', async () => {
+    const task = await run('[[hang]]');
+    await running(task);
+    await writeFile(path.join(task.worktreePath, 'discarded.txt'), 'gone\n');
+    await service.discard(task.id);
+    const result = await service.result(task.id);
+    expect(result).toMatchObject({ task: { status: 'discarded' } });
+    expect(result.files).toEqual([{ path: 'discarded.txt', added: 1, removed: 0 }]);
   });
 
   test.each([999999, null])('recover marks orphaned running pid %s interrupted and preserves logs', async (pid) => {

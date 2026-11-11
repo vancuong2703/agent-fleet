@@ -116,6 +116,7 @@ input,textarea,select { color:var(--ink); background:var(--surface); border:1px 
 .brief-heading { font:700 10px var(--mono); color:var(--muted); text-transform:uppercase; letter-spacing:.1em; }
 .brief-text { margin:0; background:var(--surface-2); border-left:3px solid var(--accent); border-radius:0 10px 10px 0; padding:12px 14px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.7 var(--mono); }
 .diff-added,.diff-add .diff-text { color:var(--ok); }.diff-removed,.diff-del .diff-text { color:var(--bad); }
+.diff-binary,.diff-binary-summary { color:var(--muted); font-style:italic; }
 .diff-line { display:flex; white-space:pre; width:max-content; min-width:100%; }
 .diff-gutter { flex:none; width:30px; padding-right:5px; color:var(--muted); text-align:right; user-select:none; }
 .diff-marker { flex:none; width:16px; }
