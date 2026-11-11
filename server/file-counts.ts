@@ -11,7 +11,8 @@ const MAX_CONCURRENT_DIFFS = 2;
 
 /** Per-task file-count cache behind `GET /api/tasks/file-counts`, shared with `GET /api/tasks/:id/diff`. */
 export class FileCounts {
-  private readonly cache = new Map<string, { key: string; count: TaskFileCount; expiresAt: number }>();
+  /** `count: null` caches a failed diff (e.g. an old task whose worktree is gone) so polls do not re-run git and re-log. */
+  private readonly cache = new Map<string, { key: string; count: TaskFileCount | null; expiresAt: number }>();
   private readonly inFlight = new Map<string, Promise<WorktreeDiff>>();
   private activeDiffs = 0;
   private readonly waiting: Array<() => void> = [];
@@ -58,6 +59,8 @@ export class FileCounts {
       return count;
     } catch (error) {
       this.log(`file-counts: diff failed for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+      const ttl = task.status === 'running' || task.status === 'queued' ? RUNNING_TTL_MS : SETTLED_TTL_MS;
+      this.cache.set(task.id, { key, count: null, expiresAt: Date.now() + ttl });
       return null;
     }
   }
