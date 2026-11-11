@@ -12,6 +12,7 @@ import type {
 import type { RepositoryValidation } from '../../shared/repository.js';
 import type { LeaderGuide } from '../../shared/leader-guide.js';
 import type { AgentModel, AgentModelList, ModelRates, RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
+import type { TaskFileCountsResponse } from '../../shared/file-counts.js';
 export type { RepositoryValidation } from '../../shared/repository.js';
 import type { ConnectedClient } from '../../shared/connections.js';
 export type { ConnectedClient, ConnectedToolId } from '../../shared/connections.js';
@@ -133,6 +134,8 @@ export const api = {
   /** Batched per-task token totals for the Jobs list. */
   usageSummaries: (taskIds: string[]): Promise<TaskUsageSummary[]> =>
     request(`/api/model-usage?taskIds=${encodeURIComponent(taskIds.join(','))}`),
+  /** Batched per-task changed-file summaries for the Jobs list; older servers answer 404. */
+  taskFileCounts: (): Promise<TaskFileCountsResponse> => request('/api/tasks/file-counts'),
   /** Model catalogue of one CLI; `refresh` bypasses the server's 24h cache. */
   agentModels: (agent: AgentId, refresh = false): Promise<AgentModelList> =>
     request(`/api/agents/${agent}/models${refresh ? '?refresh=1' : ''}`),

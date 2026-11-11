@@ -11,6 +11,7 @@ import type {
 } from '../../shared/types.js';
 import { api, ApiError, type DiffResult, type MergeResult } from './api.js';
 import type { RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
+import type { TaskFileCount } from '../../shared/file-counts.js';
 import type { IconName } from './components/Icon.js';
 import { appStrings } from './strings.js';
 import { connectBus } from './ws.js';
@@ -843,5 +844,50 @@ export function useTaskUsageSummaries(taskIds: readonly string[]): Record<string
     return () => { cancelled = true; };
   }, [key]);
   return summaries;
+}
+
+/** Batched changed-file counts for every row of the Jobs list. */
+export interface TaskFileCounts {
+  counts: Record<string, TaskFileCount>;
+  /** False once the server answered 404 (an older build without the route). */
+  available: boolean;
+  /** A read failed after the endpoint worked once; the last numbers are kept. */
+  stale: boolean;
+}
+
+const FILE_COUNT_LIVE_MS = 10_000;
+const FILE_COUNT_IDLE_MS = 60_000;
+
+/**
+ * Read `/api/tasks/file-counts` for the whole list in one request. It polls
+ * every 10s while some task is running/queued and every 60s otherwise, and
+ * re-reads at once whenever `revision` changes (a status or finishedAt moved).
+ * Failures keep the previous numbers; a 404 stays quiet so an older server
+ * simply shows `—`.
+ */
+export function useTaskFileCounts(enabled: boolean, live = false, revision = ''): TaskFileCounts {
+  const [counts, setCounts] = useState<Record<string, TaskFileCount>>({});
+  const [available, setAvailable] = useState(true);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const read = async (): Promise<void> => {
+      try {
+        const result = await api.taskFileCounts();
+        if (!cancelled) { setCounts(result.counts); setAvailable(true); setStale(false); }
+      } catch (cause) {
+        if (cancelled) return;
+        if (cause instanceof ApiError && cause.status === 404) setAvailable(false);
+        else setStale(true);
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => { void read(); }, live ? FILE_COUNT_LIVE_MS : FILE_COUNT_IDLE_MS);
+      }
+    };
+    void read();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [enabled, live, revision]);
+  return { counts, available, stale };
 }
 
