@@ -16,6 +16,7 @@ import type {
   TaskStatus,
 } from '../shared/types.js';
 import type { ModelUsageDelta, QuotaSample, RunModelUsage } from '../shared/model-data.js';
+import type { BenchScore, TaskReview } from '../shared/eval.js';
 import { newId, slugify } from './ids.js';
 import { files } from './paths.js';
 import { backfillModelUsage } from './usage-backfill.js';
@@ -176,10 +177,43 @@ export class Store {
         excluded      INTEGER NOT NULL,
         reason        TEXT
       );
+      CREATE TABLE IF NOT EXISTS task_reviews (
+        id        TEXT PRIMARY KEY,
+        taskId    TEXT NOT NULL,
+        runId     TEXT NOT NULL,
+        agent     TEXT NOT NULL,
+        model     TEXT,
+        provider  TEXT,
+        score     REAL,
+        defects   INTEGER NOT NULL DEFAULT 0,
+        verdict   TEXT NOT NULL,
+        category  TEXT,
+        note      TEXT,
+        reviewer  TEXT NOT NULL,
+        createdAt INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bench_scores (
+        id         TEXT PRIMARY KEY,
+        model      TEXT NOT NULL,
+        agent      TEXT,
+        provider   TEXT,
+        benchmark  TEXT NOT NULL,
+        score      REAL NOT NULL,
+        scale      TEXT,
+        source     TEXT NOT NULL,
+        url        TEXT,
+        evaluator  TEXT,
+        taskId     TEXT,
+        note       TEXT,
+        measuredAt INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_tasks_planId ON tasks (planId);
       CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
       CREATE INDEX IF NOT EXISTS idx_runs_taskId ON runs (taskId, attempt);
       CREATE INDEX IF NOT EXISTS idx_runs_status ON runs (status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_task_reviews_run_reviewer ON task_reviews (runId, reviewer);
+      CREATE INDEX IF NOT EXISTS idx_task_reviews_taskId ON task_reviews (taskId);
+      CREATE INDEX IF NOT EXISTS idx_bench_scores_model ON bench_scores (model);
     `);
     // Additive migration preserves existing task/run history on desktop upgrade.
     const runColumns = this.db.prepare('PRAGMA table_info(runs)').all() as Row[];
@@ -470,6 +504,84 @@ export class Store {
     return rows.map(toQuotaSample);
   }
 
+  // ── task reviews and bench scores ────────────────────────────────────────
+
+  /** One review per (runId, reviewer); regrading updates in place and keeps the id. */
+  upsertTaskReview(r: Omit<TaskReview, 'id' | 'createdAt'>): TaskReview {
+    const row = this.db.prepare(`
+      INSERT INTO task_reviews (id, taskId, runId, agent, model, provider, score, defects, verdict, category, note, reviewer, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(runId, reviewer) DO UPDATE SET
+        taskId = excluded.taskId, agent = excluded.agent, model = excluded.model, provider = excluded.provider,
+        score = excluded.score, defects = excluded.defects, verdict = excluded.verdict,
+        category = excluded.category, note = excluded.note, createdAt = excluded.createdAt
+      RETURNING *
+    `).get(
+      `rv-${randomUUID()}`, r.taskId, r.runId, r.agent, r.model, r.provider, r.score, r.defects,
+      r.verdict, r.category, r.note, r.reviewer, Date.now(),
+    ) as Row;
+    return toTaskReview(row);
+  }
+
+  getTaskReview(id: string): TaskReview | undefined {
+    const row = this.db.prepare('SELECT * FROM task_reviews WHERE id = ?').get(id) as Row | undefined;
+    return row ? toTaskReview(row) : undefined;
+  }
+
+  listTaskReviews(f?: { taskId?: string; runId?: string }): TaskReview[] {
+    const where: string[] = [];
+    const params: DbValue[] = [];
+    for (const column of ['taskId', 'runId'] as const) {
+      if (f?.[column] !== undefined) { where.push(`${column} = ?`); params.push(f[column]); }
+    }
+    const sql = 'SELECT * FROM task_reviews' +
+      (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') + ' ORDER BY createdAt ASC, rowid ASC';
+    return (this.db.prepare(sql).all(...params) as Row[]).map(toTaskReview);
+  }
+
+  deleteTaskReview(id: string): boolean {
+    return this.db.prepare('DELETE FROM task_reviews WHERE id = ?').run(id).changes > 0;
+  }
+
+  addBenchScore(b: Omit<BenchScore, 'id'>): BenchScore {
+    return this.addBenchScores([b])[0]!;
+  }
+
+  /** All-or-nothing insert so a bad item never leaves a partial import behind. */
+  addBenchScores(list: readonly Omit<BenchScore, 'id'>[]): BenchScore[] {
+    if (list.length === 0) return [];
+    this.db.exec('BEGIN');
+    try {
+      const insert = this.db.prepare(`
+        INSERT INTO bench_scores (id, model, agent, provider, benchmark, score, scale, source, url, evaluator, taskId, note, measuredAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const created = list.map(b => {
+        const score: BenchScore = { ...b, id: `bs-${randomUUID()}` };
+        insert.run(score.id, score.model, score.agent, score.provider, score.benchmark, score.score,
+          score.scale, score.source, score.url, score.evaluator, score.taskId, score.note, score.measuredAt);
+        return score;
+      });
+      this.db.exec('COMMIT');
+      return created;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  listBenchScores(f?: { model?: string }): BenchScore[] {
+    const sql = f?.model !== undefined
+      ? 'SELECT * FROM bench_scores WHERE model = ? ORDER BY measuredAt ASC, rowid ASC'
+      : 'SELECT * FROM bench_scores ORDER BY measuredAt ASC, rowid ASC';
+    const rows = (f?.model !== undefined ? this.db.prepare(sql).all(f.model) : this.db.prepare(sql).all()) as Row[];
+    return rows.map(toBenchScore);
+  }
+
+  deleteBenchScore(id: string): boolean {
+    return this.db.prepare('DELETE FROM bench_scores WHERE id = ?').run(id).changes > 0;
+  }
+
   // ── events (JSONL log) ───────────────────────────────────────────────────
 
   appendEvent(runId: string, e: FleetEvent): StoredEvent {
@@ -678,6 +790,42 @@ function toQuotaSample(row: Row): QuotaSample {
     resetAt: nullableNumber(row.resetAt),
     excluded: Boolean(row.excluded),
     reason: nullableString(row.reason),
+  };
+}
+
+function toTaskReview(row: Row): TaskReview {
+  return {
+    id: String(row.id),
+    taskId: String(row.taskId),
+    runId: String(row.runId),
+    agent: String(row.agent) as AgentId,
+    model: nullableString(row.model),
+    provider: nullableString(row.provider),
+    score: nullableNumber(row.score),
+    defects: Number(row.defects),
+    verdict: String(row.verdict) as TaskReview['verdict'],
+    category: nullableString(row.category),
+    note: nullableString(row.note),
+    reviewer: String(row.reviewer),
+    createdAt: Number(row.createdAt),
+  };
+}
+
+function toBenchScore(row: Row): BenchScore {
+  return {
+    id: String(row.id),
+    model: String(row.model),
+    agent: nullableString(row.agent) as AgentId | null,
+    provider: nullableString(row.provider),
+    benchmark: String(row.benchmark),
+    score: Number(row.score),
+    scale: nullableString(row.scale),
+    source: String(row.source) as BenchScore['source'],
+    url: nullableString(row.url),
+    evaluator: nullableString(row.evaluator),
+    taskId: nullableString(row.taskId),
+    note: nullableString(row.note),
+    measuredAt: Number(row.measuredAt),
   };
 }
 

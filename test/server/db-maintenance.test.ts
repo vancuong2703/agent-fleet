@@ -111,7 +111,7 @@ describe('repairDatabase', () => {
     expect(checkDatabase(dbPath).ok).toBe(true);
     const db = new DatabaseSync(dbPath);
     expect(db.prepare('SELECT * FROM runs WHERE taskId = ?').all(taskId)).toHaveLength(runs);
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all()).toHaveLength(4);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all()).toHaveLength(7);
     db.close();
   });
 

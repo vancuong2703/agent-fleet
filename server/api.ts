@@ -29,6 +29,7 @@ import { codexDefaultModel, listAgentModels } from './model-list.js';
 import { readModelPrefs, updateModelPref } from './model-catalog.js';
 import { calibratedRates } from './calibration.js';
 import { usageDay } from './usage-recorder.js';
+import { registerEvalRoutes } from './eval-api.js';
 
 const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'dsh', 'fake'];
 const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
@@ -219,6 +220,7 @@ export function buildServer(o: {
     const removeWorktreeGuard = service.addWorktreeGuard(taskId => dashboardTerminals.closeForTask(taskId));
     routes.addHook('onClose', async () => { removeWorktreeGuard(); });
     routes.get('/api/health', async () => ({ ok: true, service: 'agent-fleet', instanceId }));
+    registerEvalRoutes(routes, { store });
     routes.get('/api/connections', async () => connections.list());
     routes.get('/api/leader-guide', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
