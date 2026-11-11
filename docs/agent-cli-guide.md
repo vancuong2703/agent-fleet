@@ -148,6 +148,9 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   - Không spawn `dsh.cmd`. Fleet chạy thẳng exe như Node: `"<bin>" --expose-internals "<dir>\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" …` với env `ELECTRON_RUN_AS_NODE=1`; headless thêm `--profile headless --json --permission-mode workspace-write --approval-policy never`, brief đưa qua stdin (`-`).
   - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.1`). Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
   - **Không hỗ trợ `--model`**: model chọn trong profile `~/.dsh/profiles/headless`; `fleet run --agent dsh --model X` trả `bad_request`.
+  - Usage (`status.step_end.usage`) được cộng vào token của run.
+    - Model ghi theo mục `agent-default-model` trong `cordis.patch.yml` của profile headless, ví dụ `tokenharbor/deepseek-v4.1-flash:free`. Đọc không được thì ghi `dsh-profile`.
+    - Trước khi sửa (2.7.12), usage bị đánh dấu `attributionOnly`, nên run `dsh` không có tổng token.
   - Không chạy headless thật khi test (tốn quota) — chỉ dùng fixture `server/adapters/__fixtures__/dsh/basic.jsonl`.
 
 ## 8. Quy tắc chung khi gọi CLI

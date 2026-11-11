@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { FleetEvent } from '../../shared/types.js';
@@ -8,6 +10,33 @@ import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } f
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
 
 const RUN_AS_NODE: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
+
+/** Label used when the headless profile does not name its default model. */
+export const DSH_UNKNOWN_MODEL = 'dsh-profile';
+
+/**
+ * The CLI never prints the model; it is the `agent-default-model` entry of the
+ * headless profile's patch layer. Reads `provider/model` from that YAML text
+ * (e.g. `tokenharbor/deepseek-v4.1-flash:free`), or null when absent.
+ */
+export function profileModel(yaml: string): string | null {
+  const block = /-\s*id:\s*agent-default-model\b([\s\S]*?)(?=\n-\s|\n\S|$)/.exec(yaml)?.[1];
+  if (!block) return null;
+  const field = (name: string) => new RegExp(`^\\s+${name}:\\s*["']?([^"'\\r\\n#]+?)["']?\\s*(?:#.*)?$`, 'm').exec(block)?.[1]?.trim();
+  const provider = field('provider');
+  const model = field('model');
+  return provider && model ? `${provider}/${model}` : model ?? null;
+}
+
+/** Model of `~/.dsh/profiles/headless`, read once per run (the user may edit the profile between runs). */
+function readHeadlessModel(): string {
+  try {
+    const file = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'profiles', 'headless', 'cordis.patch.yml');
+    return profileModel(readFileSync(file, 'utf8')) ?? DSH_UNKNOWN_MODEL;
+  } catch {
+    return DSH_UNKNOWN_MODEL;
+  }
+}
 
 /**
  * `dsh.cmd` is only a wrapper: it runs the Electron binary as Node against the
@@ -37,8 +66,10 @@ function errorCategory(code: string | undefined, text: string): 'system' | 'agen
  *   status{phase:step_end,usage}                → usage (model lives in the profile)
  *   final{reason.kind:error,text}               → error or final message
  */
-function createDshParser(): LineParser {
+export function createDshParser(model: string = readHeadlessModel()): LineParser {
   const seenSessions = new Set<string>();
+  /** `final.text` repeats the last `text` event; only emit it when it adds something. */
+  let lastText: string | undefined;
 
   return (line, stream): FleetEvent[] => {
     const record = parseJsonRecord(line);
@@ -76,7 +107,7 @@ function createDshParser(): LineParser {
       }
       case 'text': {
         const text = asString(record.text);
-        if (text !== undefined && text.length > 0) events.push({ kind: 'message', text });
+        if (text !== undefined && text.length > 0) { events.push({ kind: 'message', text }); lastText = text; }
         break;
       }
       case 'status': {
@@ -84,9 +115,9 @@ function createDshParser(): LineParser {
         const usage = asRecord(record.usage);
         if (usage) {
           const event = usageFrom(usage, { input: 'inputTokens', output: 'outputTokens', cached: 'cacheReadTokens' });
-          // The CLI never names the model: it is whatever ~/.dsh/profiles/headless selects.
-          event.model = 'dsh-profile';
-          event.attributionOnly = true;
+          // Real token counts: they must add to the run totals, so never `attributionOnly`
+          // (the runner skips those). The model comes from the headless profile.
+          event.model = model;
           event.usageScope = 'delta';
           event.usageId = `step-${asNumber(record.turn) ?? 0}-${asNumber(record.step) ?? 0}`;
           events.push(event);
@@ -102,7 +133,7 @@ function createDshParser(): LineParser {
           events.push({ kind: 'error', text, category: errorCategory(code, text) });
         } else {
           const text = asString(record.text);
-          if (text !== undefined && text.length > 0) events.push({ kind: 'message', text });
+          if (text !== undefined && text.length > 0 && text !== lastText) events.push({ kind: 'message', text });
         }
         break;
       }

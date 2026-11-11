@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { FleetEvent } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
-import { dshCliArgs } from '../../server/adapters/dsh.js';
+import { createDshParser, dshCliArgs, profileModel } from '../../server/adapters/dsh.js';
 
 const ENTRY = 'C:\\bin\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js';
 
@@ -13,8 +13,11 @@ function fixtureLines(): string[] {
   return readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => line.length > 0);
 }
 
+const MODEL = 'tokenharbor/deepseek-v4.1-flash:free';
+
 function parseAll(): FleetEvent[] {
-  const parse = getAdapter('dsh').createParser();
+  // A fixed model: the adapter's own parser reads the real ~/.dsh profile of this machine.
+  const parse = createDshParser(MODEL);
   return fixtureLines().flatMap((line) => parse(line, 'stdout'));
 }
 
@@ -52,27 +55,54 @@ describe('dsh fixture parsing', () => {
     expect(tools[0]).toMatchObject({ name: 'read', detail: 'C:\\work\\repo\\hello.txt' });
   });
 
-  test('sums step_end usage and attributes it to the profile model only', () => {
+  test('sums step_end usage as countable tokens of the profile model', () => {
     const usage = ofKind(parseAll(), 'usage');
     expect(usage).toHaveLength(3);
     expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(3883);
     expect(usage.reduce((sum, event) => sum + (event.outputTokens ?? 0), 0)).toBe(241);
     expect(usage.reduce((sum, event) => sum + (event.cachedInputTokens ?? 0), 0)).toBe(25344);
     for (const event of usage) {
-      expect(event).toMatchObject({ model: 'dsh-profile', attributionOnly: true, usageScope: 'delta', tokenSource: 'reported' });
+      expect(event).toMatchObject({ model: MODEL, usageScope: 'delta', tokenSource: 'reported' });
+      // attributionOnly events never reach the run totals (runner skips them); dsh tokens must.
+      expect(event.attributionOnly).toBeUndefined();
     }
     expect(usage.map((event) => event.usageId)).toEqual(['step-1-1', 'step-1-2', 'step-1-3']);
   });
 
-  test('thinking stays raw, text and final become the DONE message', () => {
+  test('thinking stays raw; the answer is one message (final does not repeat text)', () => {
     const events = parseAll();
     const messages = ofKind(events, 'message').map((event) => event.text);
-    expect(messages.every((text) => text.startsWith('DONE'))).toBe(true);
-    expect(messages.some((text) => text.includes('hello.txt'))).toBe(true);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/^DONE/);
+    expect(messages[0]).toContain('hello.txt');
     expect(getAdapter('dsh').finalMessage(events)).toContain('DONE');
     const parse = getAdapter('dsh').createParser();
     const thinking = '{"type":"thinking","text":"Let me verify."}';
     expect(parse(thinking, 'stdout')).toEqual([{ kind: 'raw', stream: 'stdout', text: thinking }]);
+  });
+
+  test('final text that differs from the last text is still emitted', () => {
+    const parse = createDshParser(MODEL);
+    parse('{"type":"text","text":"step note"}', 'stdout');
+    expect(parse('{"type":"final","reason":{"kind":"completed"},"text":"summary"}', 'stdout')).toEqual([{ kind: 'message', text: 'summary' }]);
+  });
+
+  test('profileModel reads provider/model from the headless patch layer', () => {
+    const yaml = [
+      '- insert:',
+      '    - id: th-key',
+      '      name: ../../th-key/plugin/index.js',
+      '- id: agent-default-model',
+      "  name: '@deepseek-ai/dsh-agent-default-model'",
+      '  config:',
+      '    provider: tokenharbor',
+      '    model: "deepseek-v4.1-flash:free"',
+      '- id: llm-pi-ai',
+      '  config:',
+      '    model: other',
+    ].join('\n');
+    expect(profileModel(yaml)).toBe('tokenharbor/deepseek-v4.1-flash:free');
+    expect(profileModel('- id: llm-pi-ai\n  config: {}\n')).toBeNull();
   });
 
   test('non-JSON stderr stays raw', () => {
