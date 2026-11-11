@@ -410,7 +410,8 @@ describe('HTTP and WebSocket API', () => {
     expect(diff.patch).toContain('+fake agent completed');
     expect((await post(`/api/tasks/${task.id}/merge`)).json()).toEqual({ ok: true });
     expect((await app.inject({ url: `/api/tasks/${task.id}`, headers })).json().task.status).toBe('merged');
-    expect((await app.inject({ url: `/api/tasks/${task.id}/diff`, headers })).json()).toEqual({ files: [], patch: '' });
+    // After the worktree is removed the diff keeps the file list captured at merge time.
+    expect((await app.inject({ url: `/api/tasks/${task.id}/diff`, headers })).json()).toEqual({ files: diff.files, patch: '' });
     await vi.waitFor(() => {
       expect(messages.some((message) => message.type === 'event')).toBe(true);
       expect(messages.some((message) => message.type === 'task' && message.task.status === 'merged')).toBe(true);

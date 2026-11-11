@@ -19,9 +19,9 @@ export type FleetEvent =
   | { kind: 'check'; cmd: string; passed: boolean; output: string };
 export interface StoredEvent { runId: string; seq: number; ts: number; event: FleetEvent }
 export interface Plan { id: string; name: string; slug: string; repoPath: string; baseBranch: string; createdAt: number }
-export interface Task { id: string; planId: string; title: string; agent: AgentId; status: TaskStatus; branch: string; worktreePath: string; checkCmd: string | null; createdAt: number; finishedAt: number | null }
+export interface Task { id: string; planId: string; title: string; agent: AgentId; status: TaskStatus; branch: string; worktreePath: string; checkCmd: string | null; createdAt: number; finishedAt: number | null; filesSnapshot?: DiffFile[] | null; filesSnapshotAt?: number | null }
 export interface Run { id: string; taskId: string; attempt: number; agent: AgentId; model: string | null; brief: string; note: string | null; status: RunStatus; pid: number | null; exitCode: number | null; startedAt: number | null; endedAt: number | null; durationMs: number | null; checkPassed: boolean | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null; finalMessage: string | null; errorCategory: ErrorCategory | null; sessionId: string | null; commandPolicy?: CommandPolicy; allowedCommands?: string[] }
-export interface DiffFile { path: string; added: number; removed: number }
+export interface DiffFile { path: string; added: number; removed: number; binary?: boolean }
 export interface TaskResult { task: Task; run: Run | null; files: DiffFile[] }
 export type MergeResult = { ok: true } | { ok: false; reason: 'dirty' | 'wrong_branch' | 'conflict' | 'error'; files?: string[]; message?: string };
 

@@ -23,7 +23,10 @@ export async function mockLongJobs(page: Page, options: Options = {}) {
   }));
   const events = (runId: string): StoredEvent[] => Array.from({ length: options.events ?? EVENT_COUNT }, (_, index) => ({ runId, seq: index + 1, ts: now + index, event: { kind: 'message', text: `${index} ${LONG_LINE}` } }));
   const fileCount = options.diffFiles ?? 1;
-  const files = Array.from({ length: fileCount }, (_, index) => ({ path: `src/file-${index}.ts`, added: 2, removed: 1 }));
+  const binaryIndex = fileCount > 1 ? fileCount - 1 : -1;
+  const files = Array.from({ length: fileCount }, (_, index) => index === binaryIndex
+    ? { path: 'docs/ai-drawing/slime-bench/slime.png', added: 0, removed: 0, binary: true }
+    : { path: `src/file-${index}.ts`, added: 2, removed: 1 });
   const patch = files.map(file => `diff --git a/${file.path} b/${file.path}\n--- a/${file.path}\n+++ b/${file.path}\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+newer\n`).join('');
   await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: tasks }));
   await page.route(/\/api\/runs(?:\?.*)?$/, route => route.fulfill({ json: runs }));

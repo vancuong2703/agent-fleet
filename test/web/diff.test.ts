@@ -185,6 +185,19 @@ describe('DiffView rendering', () => {
     expect(html).toMatch(/<span class="diff-chevron">\s*<svg/);
   });
 
+  test('renders a binary label instead of +0 -0 and counts binary files in the summary', () => {
+    const files = [
+      { path: 'docs/ai-drawing/slime.png', added: 0, removed: 0, binary: true },
+      { path: 'src/a.ts', added: 2, removed: 1 },
+    ];
+    const html = renderDiff({ files, patch: makePatch(1) });
+
+    expect(html).toContain('class="diff-binary"');
+    expect(html).toContain('1 binary');
+    expect(html).not.toContain('>+0<');
+    expect(html).not.toContain('>-0<');
+  });
+
   test('preserves error banner when error prop is provided', () => {
     const html = renderDiff({ error: 'Git diff failed: disk full' });
 

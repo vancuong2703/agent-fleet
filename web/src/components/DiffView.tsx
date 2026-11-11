@@ -396,12 +396,14 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
   const desktop = isDesktop();
   const totalAdded = files.reduce((sum, file) => sum + file.added, 0);
   const totalRemoved = files.reduce((sum, file) => sum + file.removed, 0);
+  const binaryCount = files.filter((file) => file.binary === true).length;
 
   return (
     <div className="diff-view">
       <div className="diff-toolbar">
         <span className="diff-summary">
           {files.length} {t(files.length === 1 ? 'file' : 'files', 'tệp')}
+          {binaryCount > 0 && <span className="diff-binary-summary">{` · ${binaryCount} ${t('binary', 'binary')}`}</span>}
           <span className="diff-stat"><span className="diff-added">+{totalAdded}</span><span className="diff-removed">-{totalRemoved}</span></span>
         </span>
         {files.length > 1 && (
@@ -439,8 +441,9 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
                   </span>
                   <span className="diff-file-path">{file.path}</span>
                   <span className="diff-stat">
-                    <span className="diff-added">+{file.added}</span>
-                    <span className="diff-removed">-{file.removed}</span>
+                    {file.binary === true
+                      ? <span className="diff-binary">{t('binary', 'binary')}</span>
+                      : <><span className="diff-added">+{file.added}</span><span className="diff-removed">-{file.removed}</span></>}
                   </span>
                 </button>
                 {desktop ? (
