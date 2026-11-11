@@ -8,7 +8,14 @@ import { useLanguage } from './language.js';
 import { agentNames, clock, duration, known, planLabel, rate, tone, toolHealth } from './model.js';
 
 const logoFiles: Record<AgentId, string | null> = { codex: 'codex', qodercli: 'qoder', agy: 'antigravity', opencode: 'opencode', dsh: 'deepseek', fake: null };
-export function Logo({ agent, small = false }: { agent: AgentId; small?: boolean }) { return <span className={`logo lg-${agent === 'qodercli' ? 'qoder' : agent}${small ? ' xs' : ''}`} aria-hidden="true">{logoFiles[agent] ? <img src={`/agents/${logoFiles[agent]}.svg`} alt="" draggable={false} /> : 'F'}</span>; }
+/** Vendors whose mark is not legible on both tile beds ship one file per theme; CSS shows the matching one. */
+const themedLogos: Partial<Record<AgentId, { onDark: string; onLight: string }>> = { opencode: { onDark: '/agents/opencode-dark.svg', onLight: '/agents/opencode-light.svg' } };
+export function Logo({ agent, small = false }: { agent: AgentId; small?: boolean }) {
+  const themed = themedLogos[agent];
+  return <span className={`logo lg-${agent === 'qodercli' ? 'qoder' : agent}${small ? ' xs' : ''}`} aria-hidden="true">{themed
+    ? <><img className="mark-on-dark" src={themed.onDark} alt="" draggable={false} /><img className="mark-on-light" src={themed.onLight} alt="" draggable={false} /></>
+    : logoFiles[agent] ? <img src={`/agents/${logoFiles[agent]}.svg`} alt="" draggable={false} /> : 'F'}</span>;
+}
 /** Logo for a connected client: agent logos plus Claude Code; other tools keep the caller's fallback. */
 export function ClientLogo({ toolId, small = false, fallback }: { toolId: ConnectedToolId; small?: boolean; fallback: ReactNode }) {
   if (toolId === 'agy' || toolId === 'codex' || toolId === 'qodercli' || toolId === 'opencode' || toolId === 'dsh') return <Logo agent={toolId} small={small} />;
