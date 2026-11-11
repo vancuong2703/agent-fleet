@@ -12,11 +12,12 @@ test('authenticated dashboard reads the saved structured cache without starting 
   const raw = await response.text();
   expect(raw).not.toMatch(/eyJ|sk-[A-Za-z0-9]/);
   const snapshot = JSON.parse(raw) as DashboardSnapshot;
-  expect(snapshot.tools.map(tool => tool.agent)).toEqual(['codex', 'qodercli', 'agy', 'opencode']);
+  expect(snapshot.tools.map(tool => tool.agent)).toEqual(['codex', 'qodercli', 'agy', 'opencode', 'dsh']);
   for (const tool of snapshot.tools) {
     expect(tool.installed).toBe(false);
     expect(tool.configuredBin).toBeNull();
-    expect(tool.lastCheck).toEqual(savedChecks.checks[tool.agent]);
+    // dsh has no saved check in the fixture: the API reports null for "never checked".
+    expect(tool.lastCheck).toEqual(savedChecks.checks[tool.agent] ?? null);
   }
   expect(snapshot.tools[0].lastCheck?.quotaWindows?.map(row => row.remainingPct)).toEqual([22, 34]);
   expect(snapshot.tools[1].lastCheck?.models).toHaveLength(8);

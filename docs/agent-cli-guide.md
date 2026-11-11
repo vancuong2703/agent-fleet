@@ -35,6 +35,9 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   `server/adapters/metadata.ts` cũng đọc `--model` từ đó để ghi model vào thống kê.
 - `extraArgs` áp dụng cho mọi task của agent đó. Muốn dùng model khác cho một task riêng: đổi config,
   khởi động lại server khi không còn task nào đang chạy, rồi mới giao task.
+- Ví dụ JSON ở trên chỉ minh hoạ cách truyền model qua `extraArgs`.
+  - Ngày 11/11/2026, config thật của máy này **không** đặt `extraArgs` cho OpenCode, nên task OpenCode chạy model mặc định trong `opencode.json` (`harbor-pool/deepseek-v4.1-flash:free`).
+  - Khi đó `run.model` của Fleet để trống. Muốn Fleet ghi đúng model thì dùng `fleet run --model <provider/model>`, hoặc đặt `extraArgs` như trên.
 
 ## 3. OpenCode + DeepSeek V4.1 Flash 1017
 

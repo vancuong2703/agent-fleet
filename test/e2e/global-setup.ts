@@ -28,7 +28,7 @@ export default async function globalSetup(): Promise<void> {
   if (existsSync(repoFile)) return;
 
   // Explicitly disable real agents: smoke tests must not invoke installed CLIs.
-  const agents = Object.fromEntries(['codex', 'qodercli', 'agy', 'opencode'].map((id) => [
+  const agents = Object.fromEntries(['codex', 'qodercli', 'agy', 'opencode', 'dsh'].map((id) => [
     id, { bin: null, maxParallel: 2, extraArgs: [] },
   ]));
   await writeFile(path.join(dataDir, 'fleet.config.json'), JSON.stringify({

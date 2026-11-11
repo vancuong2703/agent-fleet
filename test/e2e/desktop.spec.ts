@@ -57,7 +57,7 @@ test('dashboard is the default entry and never runs CLI checks on open', async (
   page.on('request', entry => { if (entry.method() === 'POST' && entry.url().includes('/api/dashboard/check')) probes.push(entry.url()); });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Bảng điều khiển', exact: true })).toBeVisible();
-  await expect(page.locator('.zones > .card[data-tool]')).toHaveCount(4);
+  await expect(page.locator('.zones > .card[data-tool]')).toHaveCount(5);
   await page.getByRole('button', { name: 'Công việc', exact: true }).click();
   await expect(page.locator('.jobs-page')).toBeVisible();
   await expect(page.locator('.dashboard-host')).toBeHidden();
