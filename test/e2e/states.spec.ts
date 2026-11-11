@@ -87,7 +87,7 @@ test('comparison keeps errors visible and its retry restores measured stats', as
   fail = false; await alert.getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(alert).toHaveCount(0);
   await expect(compare.getByRole('button', { name: 'Xuất', exact: true })).toBeEnabled();
-  await expect(compare.locator('.card[data-tool="codex"] .stat .v').first()).toHaveText('42 s');
+  await expect(compare.locator('.card[data-tool="codex"] .stat .v').first()).toHaveText('42s');
   expect(calls).toBeGreaterThanOrEqual(2);
 });
 

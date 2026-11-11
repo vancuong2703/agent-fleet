@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { assignedAt, elapsed, fileCountLabel, fileCountTitle, runClock } from '../../web/src/ui/model.js';
+import { assignedAt, duration, elapsed, fileCountLabel, fileCountTitle, runClock } from '../../web/src/ui/model.js';
 import type { TaskFileCount } from '../../shared/file-counts.js';
 
 /**
@@ -32,9 +32,19 @@ describe('elapsed / runClock', () => {
     expect(elapsed(now - (3_600_000 + 4 * 60_000), now)).toBe('1h 04m');
   });
 
-  test('a finished job shows its recorded duration', () => {
-    expect(runClock('done', now - 8000, 4100, now)).toBe('4.1 s');
-    expect(runClock('merged', now - 8000, 4100, now)).toBe('4.1 s');
+  test('a finished job shows its recorded duration in the live-clock shape', () => {
+    expect(runClock('done', now - 8000, 4100, now)).toBe('4s');
+    expect(runClock('merged', now - 8000, 4100, now)).toBe('4s');
+  });
+
+  test('a recorded duration reads in minutes and hours, matching elapsed', () => {
+    expect(duration(0)).toBe('0s');
+    expect(duration(45_000)).toBe('45s');
+    expect(duration(144_300)).toBe('2m 24s');
+    expect(duration(1_800_200)).toBe('30m 00s');
+    expect(duration(3_840_000)).toBe('1h 04m');
+    expect(duration(null)).toBe('—');
+    expect(duration(Number.NaN)).toBe('—');
   });
 
   test('a running job uses the live clock and a queued one has no clock', () => {

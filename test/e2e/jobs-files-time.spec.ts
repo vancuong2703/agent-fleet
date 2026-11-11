@@ -52,7 +52,31 @@ test('a task file count updates from a poll without the row being selected', asy
       return route.fulfill({ json: { counts: { 't-lay-101': { files: 7, binary: 2, added: 9, removed: 1, at: Date.now(), source: 'live' } } } });
     });
   } });
-  await expect(page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-101' }).locator('.job-files')).toContainText('7 · 2 bin');
+  const row = page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-101' });
+  await expect(row.locator('.job-files-total')).toHaveText('7');
+  await expect(row.locator('.job-files-bin')).toHaveText('2 bin');
   const first = calls;
   await expect.poll(() => calls, { timeout: 15_000 }).toBeGreaterThan(first);
+});
+
+test('a binary file count and a minute-long duration both read fully', async ({ page }) => {
+  // Every finished run is 2m 24s, so a non-running row's Time column shows minutes.
+  await openJobs(page, size, { setup: async p => {
+    const finished = Array.from({ length: 18 }, (_, index) => ({
+      id: `r-lay-${100 + index}`, taskId: `t-lay-${100 + index}`, agent: 'codex', model: null, attempt: 1, brief: 'x', note: null,
+      status: 'done', pid: null, exitCode: 0, startedAt: Date.now() - 2_000_000, endedAt: null, durationMs: 144_300, checkPassed: null,
+      inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null,
+    }));
+    await p.route(/\/api\/runs(?:\?.*)?$/, route => route.fulfill({ json: finished }));
+  } });
+
+  // t-lay-101 is a finished (review) row: its second Time line is the recorded duration.
+  await expect(page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-101' }).locator('.job-run')).toHaveText('2m 24s');
+
+  // The Files cell of every row with binary files stays inside its column.
+  const binaryCells = page.locator('.jobs-page .rows td.job-files').filter({ has: page.locator('.job-files-bin') });
+  expect(await binaryCells.count()).toBeGreaterThan(0);
+  const metrics = await binaryCells.evaluateAll(cells => cells.map(cell => ({ scroll: cell.scrollWidth, client: cell.clientWidth, text: (cell.textContent ?? '').trim() })));
+  expect(metrics.every(row => row.scroll <= row.client + 1), JSON.stringify(metrics)).toBe(true);
+  expect(metrics.every(row => /^\d+ \d+ bin$/.test(row.text)), JSON.stringify(metrics)).toBe(true);
 });
