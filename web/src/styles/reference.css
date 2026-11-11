@@ -623,7 +623,10 @@ h1.title em {
   .wrap:not([data-page="dashboard"], [data-page="agents"]) {
     padding-top: 12px;
   }
-  .wrap:not([data-page="dashboard"], [data-page="agents"]) > .head {
+  /* The agent detail page (.wrap.tool-page) keeps the shared desktop inset above, but it is
+     excluded from the compact header shape: its title block carries a 50px logo plus title and
+     version stamp, so a fixed 54px `height` pushed the heading above the wrap and clipped it. */
+  .wrap:not([data-page="dashboard"], [data-page="agents"], [data-page="tool"]) > .head {
     height: 54px;
     min-height: 54px;
     padding: 0 0 8px 0;
@@ -637,8 +640,10 @@ h1.title em {
     line-height: 1;
     margin: 0;
   }
-  .wrap:not([data-page="dashboard"], [data-page="agents"]) > .head h1.title,
-  .wrap:not([data-page="dashboard"], [data-page="agents"]) > .head h1.title.sm {
+  /* Same exclusion for the heading: the detail header sizes to its own content (logo 50px,
+     version stamp below) instead of a forced 32px line, so nothing is clipped. */
+  .wrap:not([data-page="dashboard"], [data-page="agents"], [data-page="tool"]) > .head h1.title,
+  .wrap:not([data-page="dashboard"], [data-page="agents"], [data-page="tool"]) > .head h1.title.sm {
     font-size: 1.35rem;
     line-height: 1;
     height: 32px;
