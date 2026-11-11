@@ -5,6 +5,7 @@ import type { CliWorkspace } from '../cli-workspace.js';
 import type { RunsLoadState } from '../store.js';
 import { formatGroupName, sortOffers, formatContext, buildDailyTokenSeries } from './model.js';
 import { DailyTokenChart } from './DailyTokenChart.js';
+import { QuotaOverview } from './QuotaOverview.js';
 import { Gauge, Meter, Notice, PageHead, Ring } from './Common.js';
 import { useLanguage } from './language.js';
 import { compact, creditWindow, known, quotaRows, toolHealth } from './model.js';
@@ -147,7 +148,7 @@ export function Dashboard({
 
   return <div className="wrap dashboard-page" data-page="dashboard" onClick={handlePageClick}>
     <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} />
-    {/* quota-overview */}
+    <QuotaOverview tools={tools} onOpen={onDetails} />
     <div className="row3">
       <section
         className={`panel${focusedCardId === 'tokens' ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== 'tokens' ? ' is-dimmed' : ''}`}
