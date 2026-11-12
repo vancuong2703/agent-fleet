@@ -11,6 +11,10 @@ describe('evaluation contract', () => {
     expect(estimateCost(t, { input: null, cachedInput: null, output: null, billing: 'included' })).toBe(0);
     expect(estimateCost({ input: 0, cached: null, output: 0, total: 0 }, { input: null, cachedInput: null, output: null })).toBe(0);
   });
+  test('a form-entered price reproduces the plan example cost', () => {
+    const price = { input: 0.3, cachedInput: 0.006, output: 1.2 };
+    expect(estimateCost({ input: 1_000_000, cached: 500_000, output: 100_000, total: 1_100_000 }, price)).toBeCloseTo(0.273);
+  });
   test('effective throughput excludes tiny samples and preserves unknown versus zero', () => {
     expect(tokensPerSecond(100, 50, 4999).outTps).toBeNull();
     expect(tokensPerSecond(100, 50, 5000)).toEqual({ outTps: 10, totalTps: 30 });

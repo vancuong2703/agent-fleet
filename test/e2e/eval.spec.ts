@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { evalResponse, PRICES, stubEval, type EvalStub } from './eval-fixture.js';
+import { evalResponse, evalRow, PRICES, rows, stubEval, type EvalStub } from './eval-fixture.js';
 import { setTheme } from './nav-helpers.js';
 
 let token: string;
@@ -93,6 +93,7 @@ test('edits model prices as JSON and reports a validation error before saving', 
   await openEvaluate(page);
   await page.getByRole('button', { name: 'Sửa giá', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Sửa giá model' });
+  await dialog.getByRole('button', { name: 'Sửa JSON nâng cao', exact: true }).click();
   const area = dialog.getByRole('textbox', { name: 'JSON giá model' });
   await expect(area).toHaveValue(/rankWeights/);
   await area.fill('{"currency":"EUR"}');
@@ -103,6 +104,63 @@ test('edits model prices as JSON and reports a validation error before saving', 
   await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('Đã lưu giá');
   await expect.poll(() => stub.calls!.length).toBeGreaterThan(readsBeforeSave);
+});
+
+test('a single measured run reads as weak speed with its sample count', async ({ page }) => {
+  const list = rows();
+  list[0] = evalRow(0, { speed: { outTps: 63.04, totalTps: 100, samples: 1 } });
+  await stubEval(page, { list });
+  await openEvaluate(page);
+  const cell = page.locator('.eval-table tbody tr').first().locator('.eval-speed-cell');
+  await expect(cell).toHaveClass(/is-low/);
+  await expect(cell).toContainText('63 tok/s');
+  await expect(cell).toContainText('n=1');
+});
+
+test('enters a per-model price in the form and turns the blank cost cell into a priced estimate', async ({ page }) => {
+  const key = 'tokenharbor/deepseek-v4.1-flash-1017';
+  const list = rows();
+  list[0] = evalRow(0, {
+    priceKey: key,
+    cost: { usd: null, equivalentUsd: null, basis: 'none', perRunUsd: null, coverage: 0, totalRuns: 5 },
+  });
+  const stub: EvalStub = { list };
+  stub.priceEffect = () => { list[0] = { ...list[0]!, cost: { ...list[0]!.cost, usd: 0.273, basis: 'price' } }; };
+  await stubEval(page, stub);
+  await openEvaluate(page);
+  const costCell = page.locator('.eval-table tbody tr').first().locator('td').nth(7);
+  await expect(costCell).toContainText('Đặt giá');
+  await page.getByRole('button', { name: 'Đặt giá', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sửa giá model' });
+  await expect(dialog.locator(`[data-price-key="${key}"]`)).toBeVisible();
+  await dialog.getByLabel(`${key} · Input USD/1M`).fill('0.3');
+  await dialog.getByLabel(`${key} · Cache đọc USD/1M`).fill('0.006');
+  await dialog.getByLabel(`${key} · Output USD/1M`).fill('1.2');
+  await dialog.getByRole('button', { name: 'Lưu giá', exact: true }).click();
+  await expect.poll(() => stub.pricePuts?.length).toBe(1);
+  const body = stub.pricePuts![0] as { models: Record<string, unknown> };
+  expect(body.models[key]).toMatchObject({ input: 0.3, cachedInput: 0.006, output: 1.2, billing: 'api' });
+  await expect(costCell).toContainText('$0.27');
+  await expect(costCell).toContainText('price');
+  for (const [width, theme] of [[375, 'light'], [1440, 'dark']] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await setTheme(page, theme);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `price form overflow at ${width}`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll at ${width}`).toBe(true);
+    await page.screenshot({ path: `.tmp/eval-qa/prices-${width}-${theme}.png`, animations: 'disabled' });
+  }
+});
+
+test('a blank price field stays unknown and negative rates are rejected inline', async ({ page }) => {
+  await stubEval(page);
+  await openEvaluate(page);
+  await page.getByRole('button', { name: 'Sửa giá', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sửa giá model' });
+  const input = dialog.getByLabel('gpt-6.1-sol · Input USD/1M');
+  await input.fill('-1');
+  await expect(dialog.getByRole('alert')).toContainText('Giá phải ≥ 0');
+  await input.fill('');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
 });
 
 test('shows a skeleton while the ranking loads', async ({ page }) => {

@@ -79,6 +79,13 @@ table.eval-table td { padding: 7px 6px; vertical-align: middle; border-top: 1px 
 .eval-bar-track { height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
 .eval-bar-track i { display: block; height: 100%; background: var(--energy-ok); border-radius: inherit; }
 .eval-bar-value { font-variant-numeric: tabular-nums; font-size: 0.75rem; }
+.eval-bar-row.is-low .eval-bar-track i { opacity: 0.45; background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 3px, transparent 3px 6px); }
+.eval-bar-row.is-low .eval-bar-value { color: var(--muted); }
+/* Unknown speed stays a dash; low-sample values are visibly weaker than settled ones. */
+.eval-speed-cell .eval-tps-value { display: block; white-space: nowrap; }
+.eval-speed-cell .eval-tps-samples { display: block; color: var(--muted); line-height: 1.2; }
+.eval-speed-cell.is-low .eval-tps-value { color: var(--muted); font-weight: 500; }
+.eval-price-action { display: block; margin-left: auto; white-space: nowrap; }
 
 /* ---- empty state ---- */
 .eval-empty { padding: 20px; gap: 10px; }
@@ -107,7 +114,24 @@ table.eval-table td { padding: 7px 6px; vertical-align: middle; border-top: 1px 
 .eval-json { min-height: 320px; font: 500 0.75rem/1.5 var(--mono); padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--ink); resize: vertical; }
 .eval-error { color: var(--bad); font-size: 0.75rem; margin: 0; }
 .eval-success { color: var(--ok); font-size: 0.75rem; margin: 0; }
-.eval-prices-modal { width: min(720px, 100%); }
+.eval-prices-modal { width: min(920px, 100%); }
+.eval-prices-head-actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.eval-price-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.eval-price-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.eval-price-toolbar > input { flex: 1 1 180px; min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; }
+.eval-price-add { display: flex; gap: 6px; flex: 1 1 220px; min-width: 0; }
+.eval-price-add input { flex: 1 1 auto; min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; }
+.eval-price-head, .eval-price-row { display: grid; grid-template-columns: minmax(130px, 1.5fr) repeat(3, minmax(66px, 0.7fr)) minmax(108px, 1fr) minmax(120px, 1.3fr); gap: 8px; align-items: start; }
+.eval-price-head { color: var(--muted); font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.eval-price-rows { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.eval-price-row { padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; }
+.eval-price-row.is-focus { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
+.eval-price-name { display: flex; flex-direction: column; min-width: 0; }
+.eval-price-name b { font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eval-price-name small { color: var(--muted); font-size: 0.625rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eval-price-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eval-price-row input, .eval-price-row select { width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 0.75rem; }
+.eval-price-row .eval-error { font-size: 0.625rem; }
 
 /* ---- desktop: the page itself never scrolls; only overlays do ---- */
 @media (min-width: 901px) {
@@ -135,6 +159,12 @@ table.eval-table td { padding: 7px 6px; vertical-align: middle; border-top: 1px 
   .eval-model-text b, .eval-model-text small { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .eval-scrim { padding: 12px; }
   .eval-modal { max-height: calc(100dvh - 24px); padding: 14px; }
+  .eval-price-head { display: none; }
+  .eval-price-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .eval-price-name { grid-column: 1 / -1; }
+  .eval-price-row > select { grid-column: 1 / 2; }
+  .eval-price-row > input { grid-column: 2 / -1; }
+  .eval-prices-head-actions { flex-direction: column; align-items: flex-end; gap: 4px; }
 }
 
 @media (max-height: 760px) and (min-width: 901px) {

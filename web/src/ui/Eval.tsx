@@ -4,10 +4,11 @@ import type { BenchInput, BenchScore, EvalDetail, EvalFilters, EvalResponse, Eva
 import { api } from '../api.js';
 import { Icon } from '../components/Icon.js';
 import { Logo, Notice, PageHead } from './Common.js';
+import { DASH, formatTps, speedConfidence } from './eval-format.js';
 import { useLanguage } from './language.js';
+import { PriceEditor, upsertModelPrice } from './PriceEditor.js';
 
-/** Every unknown value renders as this dash. A measured zero stays `0`. */
-export const DASH = '—';
+export { DASH, formatTps, speedConfidence };
 const DAY = 86_400_000;
 
 const finite = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -33,7 +34,7 @@ export function usd(value: number | null | undefined): string {
   return `$${value.toFixed(2)}`;
 }
 export function tps(value: number | null | undefined): string {
-  return finite(value) ? value.toFixed(1) : DASH;
+  return formatTps(value);
 }
 export function score(value: number | null | undefined): string {
   return finite(value) ? value.toFixed(1) : DASH;
@@ -160,9 +161,30 @@ const COLUMNS: Array<{ key: EvalSortKey; en: string; vi: string; numeric?: boole
   { key: 'equiv', en: 'API equivalent', vi: 'Tương đương API', numeric: true },
 ];
 
-function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, compact }: {
+function SpeedCell({ row, language }: { row: EvalRow; language: string }) {
+  const vi = language === 'vi';
+  const known = finite(row.speed.outTps);
+  const low = known && speedConfidence(row.speed.samples) === 'low';
+  const effective = vi
+    ? 'Tốc độ hiệu dụng: gồm thời gian chạy tool, chờ mạng và thử lại.'
+    : 'Effective speed: includes tool time, network wait and retries.';
+  const reason = finite(row.avgDurationMs) && row.avgDurationMs < 5_000
+    ? 'job < 5 s'
+    : !finite(row.tokens.output)
+      ? (vi ? 'không có output token' : 'no output tokens')
+      : (vi ? 'không có thời gian chạy/output token' : 'no run duration/output tokens');
+  const title = known
+    ? `${formatTps(row.speed.outTps)} tok/s · ${effective}${low ? ` ${vi ? `Chỉ ${row.speed.samples} lần chạy đo được — chưa đáng tin.` : `Only ${row.speed.samples} measured run${row.speed.samples === 1 ? '' : 's'} — not reliable yet.`}` : ''}`
+    : `${DASH} · ${reason}. ${effective}`;
+  return <td className={`num eval-speed-cell${low ? ' is-low' : ''}`} title={title} data-label={vi ? 'tok/s' : 'tok/s'}>
+    <span className="eval-tps-value">{formatTps(row.speed.outTps)}{known ? <small> tok/s</small> : null}</span>
+    {known ? <small className="eval-tps-samples">n={row.speed.samples}</small> : null}
+  </td>;
+}
+
+function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, onEditPrice, compact }: {
   rows: EvalRow[]; sort: EvalSort; onSort: (key: EvalSortKey) => void; onSelect: (row: EvalRow) => void;
-  language: string; onSelectTask?: (taskId: string) => void; compact?: boolean;
+  language: string; onSelectTask?: (taskId: string) => void; onEditPrice?: (key: string) => void; compact?: boolean;
 }) {
   return <div className="eval-table-wrap">
     <table className={`table eval-table${compact ? ' compact' : ''}`} aria-label={language === 'vi' ? 'Bảng xếp hạng model' : 'Model ranking'}>
@@ -176,9 +198,11 @@ function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, compac
           <td className="num" data-label={language === 'vi' ? 'Điểm' : 'Score'}><span className="eval-score" title={`${row.review.scored} ${language === 'vi' ? 'lượt chấm' : 'scored reviews'}`}>{score(row.review.avgScore)}{row.review.count > 0 ? ` · ${row.review.count}` : ''}</span></td>
           <td className="num" data-label={language === 'vi' ? 'Lỗi' : 'Defects'}>{row.review.count > 0 ? row.review.defects : DASH}</td>
           <td className="num" data-label={language === 'vi' ? 'Thành công' : 'Success'}>{pct(row.successRate)}</td>
-          <td className="num" title={language === 'vi' ? 'Tốc độ hiệu dụng: gồm thời gian chạy tool, chờ mạng và thử lại' : 'Effective speed: includes tool time, network wait and retries'} data-label={language === 'vi' ? 'tok/s' : 'tok/s'}>{tps(row.speed.outTps)}{finite(row.speed.outTps) ? <small> · {row.speed.samples}</small> : null}</td>
+          <SpeedCell row={row} language={language} />
           <td className="num" data-label={language === 'vi' ? 'Token' : 'Tokens'}>{tok(row.tokens.total)}</td>
-          <td className="num" data-label={language === 'vi' ? 'Chi phí' : 'Cost'}>{usd(row.cost.usd)}{row.cost.basis === 'none' ? null : <small> · {row.cost.basis}</small>}</td>
+          <td className="num" data-label={language === 'vi' ? 'Chi phí' : 'Cost'}>{usd(row.cost.usd)}{row.cost.basis === 'none'
+            ? onEditPrice ? <button type="button" className="eval-link eval-price-action" onClick={event => { event.stopPropagation(); onEditPrice(row.priceKey ?? row.model); }}>{language === 'vi' ? 'Đặt giá' : 'Set price'}</button> : null
+            : <small> · {row.cost.basis}</small>}</td>
           <td className="num" data-label={language === 'vi' ? 'Tương đương API' : 'API equivalent'}>{usd(row.cost.equivalentUsd)}</td>
         </tr>)}
       </tbody>
@@ -234,10 +258,10 @@ function SpeedPanel({ rows, language }: { rows: EvalRow[]; language: string }) {
     <h4>{language === 'vi' ? 'Tốc độ (tok/s)' : 'Speed (tok/s)'}</h4>
     {measured.length === 0
       ? <p className="tablenote">{language === 'vi' ? 'Chưa có mẫu tối thiểu 5 giây.' : 'No run of at least 5 seconds yet.'}</p>
-      : <div className="eval-bars">{measured.map(row => <div className="eval-bar-row" key={row.id} title={row.model}>
+      : <div className="eval-bars">{measured.map(row => <div className={`eval-bar-row${speedConfidence(row.speed.samples) === 'low' ? ' is-low' : ''}`} key={row.id} title={`${row.model} · n=${row.speed.samples}`}>
         <span className="eval-bar-label">{row.model}</span>
         <span className="eval-bar-track"><i style={{ width: `${max > 0 ? row.speed.outTps! / max * 100 : 0}%` }} /></span>
-        <b className="eval-bar-value">{tps(row.speed.outTps)}</b>
+        <b className="eval-bar-value">{formatTps(row.speed.outTps)}</b>
       </div>)}</div>}
     <p className="tablenote">{language === 'vi'
       ? 'Tốc độ hiệu dụng (token ra/giây), tính cả thời gian chạy tool, chờ mạng và thử lại — không phải tốc độ sinh token thuần. Token vào+ra mỗi run chỉ tính một lần; cache và reasoning không cộng thêm.'
@@ -346,35 +370,76 @@ export function validatePrices(value: unknown): ModelPrices {
   return prices as ModelPrices;
 }
 
-function PricesDialog({ onClose, onSaved, language }: { onClose: () => void; onSaved: () => void; language: string }) {
-  const [text, setText] = useState<string | null>(null);
+function PricesDialog({ initialKey, onClose, onSaved, language }: { initialKey?: string | null; onClose: () => void; onSaved: () => void; language: string }) {
+  const vi = language === 'vi';
+  const [prices, setPrices] = useState<ModelPrices | null>(null);
+  const [text, setText] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [editorKey, setEditorKey] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [valid, setValid] = useState(true);
   useEffect(() => {
     let cancelled = false;
-    void api.modelPrices().then(prices => { if (!cancelled) { setText(JSON.stringify(prices, null, 2)); setLoaded(true); } }, cause => { if (!cancelled) { setError(cause instanceof Error ? cause.message : String(cause)); setLoaded(true); } });
+    void api.modelPrices().then(
+      result => {
+        if (cancelled) return;
+        // A row without a price opens the form on its own key, pre-created so saving is one step.
+        const next = initialKey && !Object.hasOwn(result.models, initialKey)
+          ? upsertModelPrice(result, initialKey, { input: null, cachedInput: null, output: null })
+          : result;
+        setPrices(next); setText(JSON.stringify(next, null, 2)); setLoaded(true);
+      },
+      cause => { if (!cancelled) { setError(cause instanceof Error ? cause.message : String(cause)); setLoaded(true); } },
+    );
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const save = async () => {
-    setError(null); setSaved(false); setBusy(true);
+  const toggleAdvanced = (): void => {
+    setError(null); setSaved(false); setValid(true);
+    if (!advanced) { setAdvanced(true); return; }
     try {
-      const parsed = validatePrices(JSON.parse(text ?? ''));
-      const result = await api.saveModelPrices(parsed);
-      setText(JSON.stringify(result, null, 2)); setSaved(true); onSaved();
+      const parsed = validatePrices(JSON.parse(text));
+      setPrices(parsed); setEditorKey(value => value + 1); setAdvanced(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+  const save = async (): Promise<void> => {
+    setError(null); setSaved(false);
+    let body: ModelPrices;
+    try {
+      body = advanced ? validatePrices(JSON.parse(text)) : validatePrices(prices);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api.saveModelPrices(body);
+      setPrices(result); setText(JSON.stringify(result, null, 2)); setSaved(true); onSaved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally { setBusy(false); }
   };
-  return <Overlay label={language === 'vi' ? 'Sửa giá model' : 'Edit model prices'} onClose={onClose} className="eval-prices-modal">
-    <header className="eval-modal-head"><div><h3>{language === 'vi' ? 'Giá model' : 'Model prices'}</h3><p className="eval-muted">{language === 'vi' ? 'USD trên 1 triệu token · nguồn và ngày cập nhật nằm trong từng model' : 'USD per million tokens · source and update date live inside each model'}</p></div><button type="button" className="btn ghost" onClick={onClose} aria-label={language === 'vi' ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button></header>
-    {!loaded && <p role="status">{language === 'vi' ? 'Đang tải…' : 'Loading…'}</p>}
-    {error && !text && <Notice message={error} error />}
-    {text !== null && <textarea className="eval-json" aria-label={language === 'vi' ? 'JSON giá model' : 'Model prices JSON'} value={text} onChange={event => setText(event.target.value)} spellCheck={false} />}
-    {error && text !== null && <p className="eval-error" role="alert">{error}</p>}
-    {saved && <p className="eval-success" role="status">{language === 'vi' ? 'Đã lưu giá.' : 'Prices saved.'}</p>}
-    <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{language === 'vi' ? 'Đóng' : 'Close'}</button><button type="button" className="btn" disabled={!text || busy} onClick={save}>{busy ? '…' : language === 'vi' ? 'Lưu giá' : 'Save prices'}</button></div>
+  return <Overlay label={vi ? 'Sửa giá model' : 'Edit model prices'} onClose={onClose} className="eval-prices-modal">
+    <header className="eval-modal-head">
+      <div><h3>{vi ? 'Giá model' : 'Model prices'}</h3><p className="eval-muted">{vi ? 'USD trên 1 triệu token · mỗi khóa provider/model một dòng' : 'USD per million tokens · one row per provider/model key'}</p></div>
+      <div className="eval-prices-head-actions">
+        <button type="button" className="eval-link" aria-pressed={advanced} onClick={toggleAdvanced}>{advanced ? (vi ? 'Quay lại form' : 'Back to form') : (vi ? 'Sửa JSON nâng cao' : 'Advanced JSON')}</button>
+        <button type="button" className="btn ghost" onClick={onClose} aria-label={vi ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button>
+      </div>
+    </header>
+    {!loaded && <p role="status">{vi ? 'Đang tải...' : 'Loading...'}</p>}
+    {error && !prices && <Notice message={error} error />}
+    {prices && (advanced
+      ? <textarea className="eval-json" aria-label={vi ? 'JSON giá model' : 'Model prices JSON'} value={text} onChange={event => setText(event.target.value)} spellCheck={false} />
+      : <PriceEditor key={editorKey} value={prices} onChange={next => { setPrices(next); setText(JSON.stringify(next, null, 2)); }} focusKey={initialKey ?? null} language={language} onValidityChange={setValid} />)}
+    {error && prices && <p className="eval-error" role="alert">{error}</p>}
+    {saved && <p className="eval-success" role="status">{vi ? 'Đã lưu giá.' : 'Prices saved.'}</p>}
+    <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{vi ? 'Đóng' : 'Close'}</button><button type="button" className="btn" disabled={!prices || busy || (!advanced && !valid)} onClick={save}>{busy ? '...' : vi ? 'Lưu giá' : 'Save prices'}</button></div>
   </Overlay>;
 }
 
@@ -393,7 +458,9 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
   const [detailNonce, setDetailNonce] = useState(0);
   const [benchForm, setBenchForm] = useState(false);
   const [prices, setPrices] = useState(false);
+  const [priceKey, setPriceKey] = useState<string | null>(null);
   const [benchVersion, setBenchVersion] = useState(0);
+  const openPrices = (key: string | null = null): void => { setPriceKey(key); setPrices(true); };
   const filters = { days, category: category || undefined, all: all ? 1 : undefined };
   const result = useEval(filters);
   const rows = useMemo(() => sortEvalRows(result.data?.rows ?? [], sort), [result.data, sort]);
@@ -419,29 +486,29 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
       <p>{language === 'vi' ? 'Chạy một job, review rồi chấm điểm bằng leader. Điểm bench có thể thêm tay hoặc nhập hàng loạt.' : 'Run a job, review it, then score it as the leader. Bench scores can be added by hand or imported.'}</p>
       <pre><code>{'fleet review <taskId> --score 8 --defects 1 --verdict partial --category ui --note "…"'}</code></pre>
       <pre><code>{'fleet bench add --model <model> --benchmark "SWE-bench Verified" --score 62.4 --scale % --source web --url https://…'}</code></pre>
-      <div className="eval-form-actions"><button type="button" className="chip" aria-pressed={all} onClick={() => setAll(value => !value)}>{language === 'vi' ? 'Hiện cả model chưa dùng' : 'Show unused models'}</button><button type="button" className="btn ghost" onClick={() => setBenchForm(true)}>{language === 'vi' ? 'Thêm điểm' : 'Add score'}</button><button type="button" className="btn ghost" onClick={() => setPrices(true)}>{language === 'vi' ? 'Sửa giá' : 'Edit prices'}</button></div>
+      <div className="eval-form-actions"><button type="button" className="chip" aria-pressed={all} onClick={() => setAll(value => !value)}>{language === 'vi' ? 'Hiện cả model chưa dùng' : 'Show unused models'}</button><button type="button" className="btn ghost" onClick={() => setBenchForm(true)}>{language === 'vi' ? 'Thêm điểm' : 'Add score'}</button><button type="button" className="btn ghost" onClick={() => openPrices()}>{language === 'vi' ? 'Sửa giá' : 'Edit prices'}</button></div>
     </section>}
     {result.loaded && !result.error && rows.length > 0 && <>
       <div className="eval-grid">
         <section className="panel eval-panel eval-rank" aria-label={language === 'vi' ? 'Bảng xếp hạng' : 'Ranking'}>
           <h4 title={formula}>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
-          <RankRows rows={shown} sort={sort} onSort={onSort} onSelect={setSelected} language={language} onSelectTask={onSelectTask} />
+          <RankRows rows={shown} sort={sort} onSort={onSort} onSelect={setSelected} language={language} onSelectTask={onSelectTask} onEditPrice={openPrices} />
           <p className="tablenote">{language === 'vi'
             ? 'Xếp hạng chính thức cần ≥3 run, có điểm review và model đã xác minh; dưới ngưỡng đó là “tạm thời”. Thiếu thành phần nào thì chia lại trọng số.'
             : 'An official rank needs ≥3 runs, a reviewed score and a verified model; below that a row is “provisional”. Missing components redistribute their weight.'}</p>
         </section>
         <aside className="eval-side">
-          <BenchPanel rows={rows} all={all} onToggleAll={() => setAll(value => !value)} onAdd={() => setBenchForm(true)} language={language} onSelectTask={onSelectTask} onOpenPrices={() => setPrices(true)} key={benchVersion} />
+          <BenchPanel rows={rows} all={all} onToggleAll={() => setAll(value => !value)} onAdd={() => setBenchForm(true)} language={language} onSelectTask={onSelectTask} onOpenPrices={() => openPrices()} key={benchVersion} />
           <SpeedPanel rows={rows} language={language} />
         </aside>
       </div>
     </>}
     {expanded && <Overlay label={language === 'vi' ? 'Bảng xếp hạng đầy đủ' : 'Full ranking'} onClose={() => setExpanded(false)} className="eval-expand-modal">
       <header className="eval-modal-head"><h3>{language === 'vi' ? 'Tất cả model' : 'All models'}</h3><button type="button" className="btn ghost" onClick={() => setExpanded(false)} aria-label={language === 'vi' ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button></header>
-      <RankRows rows={rows} sort={sort} onSort={onSort} onSelect={row => { setSelected(row); setExpanded(false); }} language={language} onSelectTask={onSelectTask} />
+      <RankRows rows={rows} sort={sort} onSort={onSort} onSelect={row => { setSelected(row); setExpanded(false); }} language={language} onSelectTask={onSelectTask} onEditPrice={openPrices} />
     </Overlay>}
     <DetailPanel state={detail} language={language} onSelectTask={onSelectTask} onClose={() => setSelected(null)} onRetry={() => setDetailNonce(value => value + 1)} />
     {benchForm && <BenchForm rows={rows} language={language} onClose={() => setBenchForm(false)} onSaved={() => { setBenchVersion(value => value + 1); result.retry(); }} />}
-    {prices && <PricesDialog language={language} onClose={() => setPrices(false)} onSaved={() => { result.retry(); setDetailNonce(value => value + 1); }} />}
+    {prices && <PricesDialog initialKey={priceKey} language={language} onClose={() => setPrices(false)} onSaved={() => { result.retry(); setDetailNonce(value => value + 1); }} />}
   </div>;
 }
