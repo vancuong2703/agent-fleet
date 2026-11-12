@@ -5,6 +5,7 @@
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
 - [Đặc tả Calm UI — 06/11/2026 (đã triển khai một phần trong 2.7.0–2.7.4; còn lệch bảng màu, T2 và T6)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
 - [Dữ liệu model & token — phần 1: thiết kế](superpowers/specs/2026-11-09-model-token-data-design.md) và [kế hoạch](superpowers/plans/2026-11-09-model-token-data.md) — đã triển khai trong 2.7.7, phần 2–5 chưa làm
+- [Codex: đủ danh sách model từ models_cache.json, run không --model ghi model mặc định, hàng job hiện model trước — 2.7.17](releases/2.7.17.md)
 - [tok/s dễ đọc, form nhập giá theo model/key, Jobs nhóm theo đợt, RAM App/Agent và dọn tiến trình opencode — 2.7.16](releases/2.7.16.md)
 - [Đánh giá model, review của leader, tok/s, bảng giá chính hãng và timeout 60 phút — 2.7.15](releases/2.7.15.md)
 - [Kế hoạch 2.7.15 — đã triển khai phần cốt lõi; còn hai mục tùy chọn](superpowers/plans/2026-11-11-eval-speed-cost.md)
