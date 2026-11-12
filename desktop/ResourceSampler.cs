@@ -41,6 +41,8 @@ internal sealed class ResourceSampler(string dataDir, Func<IReadOnlySet<int>> ow
         included.UnionWith(ownedProcesses());
         long memory = 0;
         long privateMemory = 0;
+        var appProcesses = new HashSet<int> { Environment.ProcessId };
+        var identities = new Dictionary<int, (string Name, long PrivateBytes)>();
         double deltaCpu = 0;
         var processes = new List<object>();
         var currentKeys = new HashSet<(int Pid, long Started)>();
@@ -61,11 +63,28 @@ internal sealed class ResourceSampler(string dataDir, Func<IReadOnlySet<int>> ow
                 var privateBytes = process.PrivateMemorySize64;
                 memory += bytes;
                 privateMemory += privateBytes;
+                identities[pid] = (process.ProcessName.ToLowerInvariant(), privateBytes);
                 double? cpuPercent = elapsedMs > 0 ? Math.Clamp(delta / elapsedMs / Environment.ProcessorCount * 100, 0, 100) : null;
                 processes.Add(new { pid, parentPid = parents.GetValueOrDefault(pid), name = process.ProcessName, startedAt, cpuTimeMs = cpu, cpuPercent, memoryBytes = bytes, privateMemoryBytes = privateBytes });
             }
             catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException) { }
         }
+        // Only the desktop's direct node child is the Fleet server. A node spawned
+        // by that server (or any agent) must stay in the agent bucket.
+        added = true;
+        while (added)
+        {
+            added = false;
+            foreach (var (pid, identity) in identities)
+            {
+                var parent = parents.GetValueOrDefault(pid);
+                if (!appProcesses.Contains(parent)) continue;
+                var appChild = identity.Name is "msedgewebview2" or "conhost"
+                    || (identity.Name == "node" && parent == Environment.ProcessId);
+                if (appChild && appProcesses.Add(pid)) added = true;
+            }
+        }
+        var appMemory = identities.Where(entry => appProcesses.Contains(entry.Key)).Sum(entry => entry.Value.PrivateBytes);
         foreach (var oldKey in previous.Keys.Where(key => !currentKeys.Contains(key)).ToArray()) previous.Remove(oldKey);
         totalCpu += deltaCpu;
         peakMemory = Math.Max(peakMemory, memory);
@@ -74,6 +93,7 @@ internal sealed class ResourceSampler(string dataDir, Func<IReadOnlySet<int>> ow
             sampledAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), scope = "desktop-process-tree",
             cpuPercent = elapsedMs > 0 ? (double?)Math.Clamp(deltaCpu / elapsedMs / Environment.ProcessorCount * 100, 0, 100) : null,
             memoryBytes = memory, privateMemoryBytes = privateMemory, peakMemoryBytes = peakMemory, cpuTimeMs = totalCpu, processCount = processes.Count,
+            appMemoryBytes = appMemory, agentMemoryBytes = privateMemory - appMemory,
             gpu = gpu.Sample(included), processes
         };
         previousStamp = stamp;

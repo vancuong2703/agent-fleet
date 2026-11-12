@@ -61,6 +61,22 @@ function setup(runs = [run()], events: StoredEvent[] = [], directory = temporary
 }
 
 describe('native resource validation', () => {
+  test('preserves private RAM and app/agent split without replacing legacy working set', () => {
+    const sample = { ...native(10_000), privateMemoryBytes: 3_000, appMemoryBytes: 2_000, agentMemoryBytes: 1_000,
+      processes: [{ ...processSample(11, 1), privateMemoryBytes: 300 }] };
+    expect(parseNativeSample(sample, 10_001)).toMatchObject({ memoryBytes: 5_000,
+      privateMemoryBytes: 3_000, appMemoryBytes: 2_000, agentMemoryBytes: 1_000,
+      processes: [{ privateMemoryBytes: 300 }] });
+  });
+  test.each(['privateMemoryBytes', 'appMemoryBytes', 'agentMemoryBytes'])('rejects malformed optional RAM field %s', field => {
+    for (const value of [-1, null, '123', Number.NaN]) {
+      expect(parseNativeSample({ ...native(10_000), [field]: value }, 10_001)).toBeNull();
+    }
+  });
+  test('legacy samples keep the split unknown and reject malformed process private RAM', () => {
+    expect(parseNativeSample(native(10_000), 10_001)?.appMemoryBytes).toBeUndefined();
+    expect(parseNativeSample({ ...native(10_000), processes: [{ ...processSample(11, 1), privateMemoryBytes: -1 }] }, 10_001)).toBeNull();
+  });
   test('accepts a fresh native sample and preserves optional process birth time', () => {
     expect(parseNativeSample(native(10_000), 10_001)?.processes[0]?.startedAt).toBe(1_000);
   });
@@ -81,6 +97,16 @@ describe('native resource validation', () => {
   ])('rejects stale, invalid or duplicated telemetry: %j', (patch) => {
     expect(parseNativeSample({ ...native(20_000), ...patch }, 20_001)).toBeNull();
   });
+});
+
+test('exposes the three largest processes by private RAM in the current resource sample', () => {
+  const { observer, directory } = setup();
+  const processes = [100, 400, 200, 300].map((bytes, index) => ({ ...processSample(index + 10, 1), privateMemoryBytes: bytes }));
+  writeFileSync(path.join(directory, 'resources.json'), JSON.stringify({ ...native(Date.now(), processes),
+    privateMemoryBytes: 1_000, appMemoryBytes: 700, agentMemoryBytes: 300 }));
+  const sample = observer.snapshot().resource;
+  expect(sample).toMatchObject({ memoryBytes: 5_000, privateMemoryBytes: 1_000, appMemoryBytes: 700, agentMemoryBytes: 300 });
+  expect(sample.topProcesses?.map(process => process.pid)).toEqual([11, 13, 12]);
 });
 
 test('attributes descendants to the nearest run and tolerates parent cycles', () => {

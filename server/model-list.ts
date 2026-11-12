@@ -6,7 +6,9 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import { isValidModelId } from './adapters/metadata.js';
+import { opencodeNoMcpEnv } from './adapters/opencode.js';
 import { dataDir, files } from './paths.js';
+import { cleanupProcessTree } from './process.js';
 import { Store } from './store.js';
 
 interface ModelList { ids: { id: string; label: string }[]; verified: boolean; fetchedAt: number | null }
@@ -54,11 +56,19 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
         }
       } else {
         const args = agent === 'qodercli' ? ['--list-models'] : ['models'];
+        const env = agent === 'opencode' ? opencodeNoMcpEnv() : undefined;
+        const startedAt = Date.now();
+        let pid: number | undefined;
         const stdout = await new Promise<string>((resolve, reject) => {
           if (!bin) { reject(new Error('Missing executable')); return; }
-          execFile(bin, args, { timeout: 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' }, (error, stdout) => {
+          const child = execFile(bin, args, { timeout: 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
+            ...(env ? { env: { ...process.env, ...env } } : {}),
+          }, (error, stdout) => {
             if (error) reject(error); else resolve(String(stdout));
           });
+          pid = child.pid;
+        }).finally(async () => {
+          if (agent === 'opencode' && pid !== undefined) await cleanupProcessTree(pid, startedAt);
         });
         for (const raw of stripVTControlCharacters(stdout).split(/\r?\n/)) {
           const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim();
