@@ -155,12 +155,13 @@ function finalizeCost(agg: Agg): EvalCost {
   return { usd, equivalentUsd: equivalent, basis, perRunUsd: usd !== null ? usd / agg.runs : null, coverage: agg.usdKnown, totalRuns: agg.runs };
 }
 
-function toRow(agg: Agg, bench: BenchScore[]): EvalRow {
+function toRow(agg: Agg, bench: BenchScore[], prices: ModelPrices): EvalRow {
   const warnings: string[] = [];
   if (!agg.verified) warnings.push('Model identity not verified');
   if (agg.usdKnown < agg.runs) warnings.push('Cost coverage is partial');
   return {
     id: evalIdentity(agg.agent, agg.provider, agg.model), model: agg.model, agent: agg.agent, provider: agg.provider,
+    priceKey: canonicalModel(agg.model, prices),
     identityVerified: agg.verified, runs: agg.runs,
     successRate: agg.successDenom > 0 ? agg.successNum / agg.successDenom : null,
     avgDurationMs: agg.durations.length > 0 ? agg.durations.reduce((a, b) => a + b, 0) / agg.durations.length : null,
@@ -215,7 +216,7 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
   for (const [id, agg] of aggs) {
     const matching = benches.filter(b => b.model === agg.model
       && (b.agent === null || b.agent === agg.agent) && (b.provider === null || b.provider === agg.provider));
-    const row = toRow(agg, matching);
+    const row = toRow(agg, matching, prices);
     rows.push(row);
     finishedById.set(id, agg.finished);
     details.set(id, {
@@ -240,6 +241,7 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
       const id = evalIdentity(null, null, model);
       rows.push({
         id, model, agent: null, provider: null, identityVerified: false, runs: 0, successRate: null, avgDurationMs: null,
+        priceKey: canonicalModel(model, prices),
         tokens: emptyTokens(), speed: { outTps: null, totalTps: null, samples: 0 },
         review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 },
         bench: list, cost: { usd: null, equivalentUsd: null, basis: 'none', perRunUsd: null, coverage: 0, totalRuns: 0 },

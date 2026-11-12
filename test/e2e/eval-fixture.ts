@@ -73,6 +73,8 @@ export interface EvalStub {
   benchPosts?: unknown[];
   /** Bodies captured from PUT /api/model-prices. */
   pricePuts?: unknown[];
+  /** Optional hook run after a price PUT so a test can update the rows the next read returns. */
+  priceEffect?: (body: ModelPrices) => void;
 }
 
 /** Route mocks for every `/api/eval*`, bench and price route (the backend lands with P2). */
@@ -108,6 +110,7 @@ export async function stubEval(page: Page, stub: EvalStub = {}): Promise<void> {
     if (route.request().method() === 'PUT') {
       const body = JSON.parse(route.request().postData() ?? '{}');
       stub.pricePuts!.push(body);
+      stub.priceEffect?.(body as ModelPrices);
       return route.fulfill({ json: body });
     }
     return route.fulfill({ json: PRICES });
