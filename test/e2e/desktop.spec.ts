@@ -94,7 +94,7 @@ test('jobs show real vendor marks and keep title and status in distinct cells', 
   });
   await page.reload();
   await page.getByRole('button', { name: 'Công việc', exact: true }).click();
-  const row = page.locator('.table.jobs tbody tr').filter({ hasText: 'Vendor identity smoke' });
+  const row = page.locator('.table.jobs tbody tr.job-row').filter({ hasText: 'Vendor identity smoke' });
   await expect(row.locator('.logo img')).toHaveCount(1);
   await expect(row.locator('.logo img')).toHaveJSProperty('complete', true);
   await row.getByRole('button', { name: 'Vendor identity smoke', exact: true }).click();

@@ -12,11 +12,11 @@ test('every row shows a file count and a handover time', async ({ page }) => {
   await openJobs(page, size);
   await expect(page.locator('.jobs-page table.jobs thead th', { hasText: 'Time' })).toBeVisible();
 
-  const rows = page.locator('.jobs-page .rows tr');
+  const rows = page.locator('.jobs-page .rows tr.job-row');
   await expect(rows).toHaveCount(18);
 
   // The Files column is filled for rows other than the selected one (the batched poll).
-  const fileCells = page.locator('.jobs-page .rows tr td.job-files');
+  const fileCells = page.locator('.jobs-page .rows tr.job-row td.job-files');
   await expect(fileCells).toHaveCount(18);
   const texts = await fileCells.allTextContents();
   expect(texts.every(text => /\d/.test(text) && text.trim() !== '—'), JSON.stringify(texts)).toBe(true);
@@ -24,14 +24,14 @@ test('every row shows a file count and a handover time', async ({ page }) => {
   expect(texts.some(text => / bin$/.test(text.trim())), JSON.stringify(texts)).toBe(true);
 
   // The Time column's first line is the local handover clock.
-  const assigned = page.locator('.jobs-page .rows tr td.job-time .job-assigned');
+  const assigned = page.locator('.jobs-page .rows tr.job-row td.job-time .job-assigned');
   await expect(assigned).toHaveCount(18);
   for (const text of await assigned.allTextContents()) expect(text).toMatch(/^(?:\d{2}\/\d{2} )?\d{2}:\d{2}$/);
 });
 
 test('the running row clock counts up while the others stay put', async ({ page }) => {
   await openJobs(page, size);
-  const running = page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-100' });
+  const running = page.locator('.jobs-page .rows tr.job-row').filter({ hasText: 't-lay-100' });
   const clock = running.locator('.job-run');
   const before = (await clock.textContent())?.trim() ?? '';
   expect(before).toMatch(/^\d+s$/);
@@ -41,7 +41,7 @@ test('the running row clock counts up while the others stay put', async ({ page 
   expect(after).toMatch(/^\d+s$/);
 
   // A queued task reads "waiting" instead of a clock.
-  await expect(page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-103' }).locator('.job-run')).toHaveText('waiting');
+  await expect(page.locator('.jobs-page .rows tr.job-row').filter({ hasText: 't-lay-103' }).locator('.job-run')).toHaveText('waiting');
 });
 
 test('a task file count updates from a poll without the row being selected', async ({ page }) => {
@@ -52,7 +52,7 @@ test('a task file count updates from a poll without the row being selected', asy
       return route.fulfill({ json: { counts: { 't-lay-101': { files: 7, binary: 2, added: 9, removed: 1, at: Date.now(), source: 'live' } } } });
     });
   } });
-  const row = page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-101' });
+  const row = page.locator('.jobs-page .rows tr.job-row').filter({ hasText: 't-lay-101' });
   await expect(row.locator('.job-files-total')).toHaveText('7');
   await expect(row.locator('.job-files-bin')).toHaveText('2 bin');
   const first = calls;
@@ -71,7 +71,7 @@ test('a binary file count and a minute-long duration both read fully', async ({ 
   } });
 
   // t-lay-101 is a finished (review) row: its second Time line is the recorded duration.
-  await expect(page.locator('.jobs-page .rows tr').filter({ hasText: 't-lay-101' }).locator('.job-run')).toHaveText('2m 24s');
+  await expect(page.locator('.jobs-page .rows tr.job-row').filter({ hasText: 't-lay-101' }).locator('.job-run')).toHaveText('2m 24s');
 
   // The Files cell of every row with binary files stays inside its column.
   const binaryCells = page.locator('.jobs-page .rows td.job-files').filter({ has: page.locator('.job-files-bin') });

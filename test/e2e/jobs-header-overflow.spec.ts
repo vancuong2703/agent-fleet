@@ -37,7 +37,7 @@ async function openJobsPage(page: Page, size: { width: number; height: number },
   // does not open it, so navigate through the drawer toggle first.
   if (size.width <= 900) await page.getByRole('button', { name: ui[language].navigation, exact: true }).click();
   await page.getByRole('button', { name: ui[language].jobs, exact: true }).click();
-  await expect(page.locator('.jobs-page .rows tr')).toHaveCount(TASK_COUNT);
+  await expect(page.locator('.jobs-page .rows tr.job-row')).toHaveCount(TASK_COUNT);
   await expect(page.locator('.log-line').first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }
@@ -84,7 +84,8 @@ async function measureHeader(page: Page) {
 
 function headerProblems(metrics: Awaited<ReturnType<typeof measureHeader>>, allowChipScrollX: boolean) {
   const problems: string[] = [];
-  if (metrics.chipCount !== 7) problems.push(`expected 7 chips, found ${metrics.chipCount}`);
+  // 7 status chips + the "Group by batch" toggle.
+  if (metrics.chipCount !== 8) problems.push(`expected 8 chips, found ${metrics.chipCount}`);
   if (metrics.chipsInsideY !== metrics.chipCount) problems.push('chips leave the head vertically');
   if (!allowChipScrollX && metrics.chipsInsideX !== metrics.chipCount) problems.push('chips leave the head horizontally');
   if (metrics.chipsAboveList !== metrics.chipCount) problems.push('chips overlap the job list');
@@ -105,7 +106,7 @@ async function expectHeaderIntact(page: Page, label: string) {
 
 /** Clicking through the real controls proves the header stays operable. */
 async function expectControlsUsable(page: Page, language: Language) {
-  const rows = page.locator('.jobs-page .rows tr');
+  const rows = page.locator('.jobs-page .rows tr.job-row');
   const chips = page.locator('.jobs-head .chip');
   await chips.filter({ hasText: ui[language].failed }).click();
   await expect(chips.filter({ hasText: ui[language].failed })).toHaveAttribute('aria-pressed', 'true');

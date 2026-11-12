@@ -180,3 +180,49 @@ html[data-motion="reduced"] .job-files-count.bump { animation: none; }
 }
 @media (max-width: 640px) { .topbar .tbtn span { display: none; } }
 @media (max-width: 520px) { .topbar { padding: 13px 14px; gap: 8px; } .wrap { padding: 20px 14px; } }
+
+/* ---- job batches (one group per plan) ---- */
+:root {
+  --group-1: #3B5BDB;
+  --group-2: #0D8A6A;
+  --group-3: #7C3AED;
+  --group-4: #C2410C;
+  --group-5: #BE185D;
+  --group-6: #0E7490;
+  --group-7: #4D7C0F;
+  --group-8: #7C2D12;
+}
+:root[data-theme="dark"] {
+  --group-1: #60A5FA;
+  --group-2: #34D399;
+  --group-3: #A78BFA;
+  --group-4: #FBBF24;
+  --group-5: #F472B6;
+  --group-6: #22D3EE;
+  --group-7: #A3E635;
+  --group-8: #FB923C;
+}
+
+.rows tr.job-group { cursor: default; }
+.rows tr.job-group td { padding: 15px 6px 5px; }
+.job-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--muted);
+  font: 650 0.6875rem var(--sans);
+  letter-spacing: 0.03em;
+}
+.job-group-head:hover { color: var(--ink); }
+.job-group-toggle { display: inline-flex; flex: none; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.job-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.job-group-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--job-group-color, var(--accent)); }
+.job-group-name { flex: 0 0 auto; max-width: 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 700; }
+.job-group-count, .job-group-summary, .job-group-time { white-space: nowrap; font: 500 0.6875rem var(--mono); color: var(--muted); }
+.job-group-count { flex: none; }
+.job-group-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.job-group-time { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.rows tr.job-row.grouped td:first-child { border-left: 3px solid var(--job-group-color, transparent); }
