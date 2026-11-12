@@ -223,7 +223,9 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
-      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.closest?.('.xterm,.terminal-panel,[role="separator"]'))) return;
+      // Only steer the list from the list itself or an unfocused page; the log and diff panes keep arrow-key scrolling.
+      const fromList = !target || target === document.body || target.closest?.('.jobs-page .panel.list') !== null;
+      if (!fromList) return;
       if (document.querySelector('[role="dialog"],[role="menu"]')) return;
       if (!openTasks.length) return;
       event.preventDefault();
