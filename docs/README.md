@@ -7,6 +7,7 @@
 - [Dữ liệu model & token — phần 1: thiết kế](superpowers/specs/2026-11-09-model-token-data-design.md) và [kế hoạch](superpowers/plans/2026-11-09-model-token-data.md) — đã triển khai trong 2.7.7, phần 2–5 chưa làm
 - [Đánh giá model, review của leader, tok/s, bảng giá chính hãng và timeout 60 phút — 2.7.15](releases/2.7.15.md)
 - [Kế hoạch 2.7.15 — đã triển khai phần cốt lõi; còn hai mục tùy chọn](superpowers/plans/2026-11-11-eval-speed-cost.md)
+- [Kế hoạch 2.7.16 — tok/s, form nhập giá, nhóm Jobs theo đợt, RAM nhàn rỗi — đang triển khai](superpowers/plans/2026-11-12-eval-prices-jobs-groups-ram.md)
 - [Dashboard nhiều thông tin (Hôm nay, Đang chạy, Hiệu suất 7 ngày, Việc gần đây, Cần chú ý), thời gian dạng phút, cột Tệp không cắt, header chi tiết agent 2.7.14](releases/2.7.14.md)
 - [Trang Agent CLI, Dashboard tổng quan hạn mức, Jobs có thời gian và số file, logo OpenCode, token của dsh 2.7.13](releases/2.7.13.md)
 - [Agent DeepSeek Harness, logo Claude, Changes hiện file binary và giữ danh sách file sau merge 2.7.12](releases/2.7.12.md)

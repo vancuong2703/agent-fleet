@@ -45,6 +45,8 @@ export interface EvalRow {
   review: { count: number; scored: number; avgScore: number | null; defects: number; pass: number; partial: number; fail: number };
   bench: BenchScore[]; cost: EvalCost;
   rank: number | null; rankScore: number | null; provisional: boolean; warnings: string[];
+  /** Key in ModelPrices.models to edit for this row (canonical model, or the raw model when unpriced). Filled by server/eval.ts. */
+  priceKey?: string | null;
 }
 export interface EvalFilters { days?: number; category?: string; all?: number }
 export interface EvalResponse {
