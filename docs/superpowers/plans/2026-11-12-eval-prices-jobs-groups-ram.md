@@ -1,6 +1,6 @@
 # Tốc độ, nhập giá, nhóm Jobs và RAM nhàn rỗi — Implementation Plan
 
-> **Trạng thái:** đã duyệt, đang triển khai qua Fleet (2026-11-12): Task 1+2 OpenCode 1017, Task 3 Qoder, Task 4 Codex.
+> **Trạng thái:** **đã triển khai** trong 2.7.16 (12/11/2026), xem `docs/releases/2.7.16.md`. Chưa đo RAM nhàn rỗi trước/sau trên bản desktop thật.
 >
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

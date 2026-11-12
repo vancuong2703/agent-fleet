@@ -7,6 +7,7 @@
   - Nội dung: timeout 60 phút; trang Đánh giá thay Compare; token/s; điểm và lỗi do leader chấm (`fleet review`); điểm bench; ước tính chi phí.
   - Q1–Q4 đã chốt ở mục 5; bench tốc độ chuẩn và tab review trong Jobs còn là tùy chọn chưa triển khai.
   - Backlog còn lại nằm ở `docs/reviews/2026-11-11-feedback-2.7.11-slime-run.md`.
+- **Đã triển khai:** `docs/superpowers/plans/2026-11-12-eval-prices-jobs-groups-ram.md`, bản 2.7.16 (tok/s, form nhập giá, nhóm Jobs theo đợt, RAM App/Agent). Lỗi còn lại ghi ở cuối `docs/releases/2.7.16.md`.
 - Khi giao việc qua Fleet:
   - Worktree không có `node_modules`. Agent tự tạo junction tới `node_modules` của repo.
   - Leader phải `rmdir` junction đó trước khi merge hoặc discard, nếu không có thể xoá mất `node_modules` thật.
