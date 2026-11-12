@@ -7,6 +7,7 @@ export interface ProcessResourceSample {
   cpuTimeMs: number;
   cpuPercent: number | null;
   memoryBytes: number;
+  privateMemoryBytes?: number;
   startedAt?: number;
 }
 
@@ -18,12 +19,17 @@ export interface GpuSample {
   scope?: 'desktop-process-tree' | 'system';
 }
 
-/** CPU is normalized to the whole machine (0–100); memory is working set. */
+/** CPU is normalized to the whole machine (0–100); memoryBytes remains working set. */
 export interface ResourceSample {
   sampledAt: number;
   scope: 'desktop-process-tree' | 'server-only';
   cpuPercent: number | null;
   memoryBytes: number;
+  /** Private committed bytes; optional for older desktops and server-only samples. */
+  privateMemoryBytes?: number;
+  appMemoryBytes?: number;
+  agentMemoryBytes?: number;
+  topProcesses?: ProcessResourceSample[];
   peakMemoryBytes: number;
   cpuTimeMs: number;
   processCount: number;
