@@ -6,6 +6,7 @@ import type { ErrorCategory, FleetEvent } from '../shared/types.js';
 import type { AgentAdapter, HeadlessSpec } from './adapters/types.js';
 import { configuredModel, withMetadata } from './adapters/metadata.js';
 import { killTree } from './process.js';
+import { codexDefaultModel } from './model-list.js';
 import { createQoderMeter } from './token-meter.js';
 import { parseJsonRecord } from './adapters/util.js';
 
@@ -248,7 +249,8 @@ export async function runAttempt(o: {
   const onAbort = () => stop('interrupted');
   try {
     emit({ kind: 'status', status: 'running' });
-    const model = configuredModel(o.extraArgs);
+    // Codex exec never names its model; without -m/--model it runs the config.toml default.
+    const model = configuredModel(o.extraArgs) ?? (o.adapter.id === 'codex' ? await codexDefaultModel() : null);
     if (model) emit({ kind: 'model', model, source: 'configured' });
     const briefFile = path.win32.resolve(o.briefFile);
     await mkdir(path.win32.dirname(briefFile), { recursive: true });

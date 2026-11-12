@@ -139,7 +139,14 @@ export class ModelUsageLedger {
         }
       }
     }
-    if (residualNeeded) rows.set(modelKey(null, null), unknown);
+    // A CLI that never names its model (Codex exec) ran its one configured default:
+    // the residual belongs to that model rather than to "unknown".
+    const identities = [...this.identities.values()];
+    const soleConfigured = identities.length === 1 && identities[0]!.source === 'configured' && this.allocations.size === 0
+      ? rows.get(modelKey(identities[0]!.name, identities[0]!.provider)) : undefined;
+    if (residualNeeded && soleConfigured) {
+      for (const metric of metrics) soleConfigured[metric] = unknown[metric] ?? soleConfigured[metric];
+    } else if (residualNeeded) rows.set(modelKey(null, null), unknown);
     for (const row of rows.values()) row.coverage = coverage([row]);
     return [...rows.values()];
   }

@@ -33,6 +33,24 @@ export async function codexDefaultModel(): Promise<string | null> {
   } catch { return null; }
 }
 
+/** Picker models from Codex's own `models_cache.json` (what the Codex CLI fetched); hidden entries are skipped. */
+export async function codexCachedModels(): Promise<{ id: string; label: string }[]> {
+  const directory = process.env.CODEX_HOME ?? path.join(process.env.USERPROFILE ?? homedir(), '.codex');
+  try {
+    const raw: unknown = JSON.parse((await readFile(path.join(directory, 'models_cache.json'), 'utf8')).replace(/^﻿/, ''));
+    const models = raw && typeof raw === 'object' ? (raw as { models?: unknown }).models : undefined;
+    if (!Array.isArray(models)) return [];
+    const rows: { id: string; label: string }[] = [];
+    for (const entry of models) {
+      if (!entry || typeof entry !== 'object') continue;
+      const { slug, display_name: name, visibility } = entry as { slug?: unknown; display_name?: unknown; visibility?: unknown };
+      if (typeof slug !== 'string' || !isValidModelId(slug) || (visibility !== undefined && visibility !== 'list')) continue;
+      rows.push({ id: slug, label: typeof name === 'string' && name.trim() ? name.trim() : slug });
+    }
+    return rows;
+  } catch { return []; }
+}
+
 export async function listAgentModels(agent: DashboardAgent, bin: string, opts: { refresh?: boolean; now?: number } = {}): Promise<ModelList> {
   const now = opts.now ?? Date.now();
   const key = JSON.stringify([dataDir(), agent, bin, agent === 'codex' ? process.env.CODEX_HOME ?? process.env.USERPROFILE ?? homedir() : '']);
@@ -49,6 +67,7 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
       if (agent === 'codex') {
         const model = await codexDefaultModel();
         if (model) add(model);
+        for (const row of await codexCachedModels()) add(row.id, row.label);
         if (existsSync(files.db())) {
           const store = new Store(files.db());
           try { for (const row of store.listModelUsage({ agent })) if (row.model !== 'unknown') add(row.model); }

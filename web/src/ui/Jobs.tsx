@@ -82,6 +82,8 @@ interface JobRowProps {
   planName: string | undefined;
   /** Batch colour, painted on the row's left edge. */
   groupColor?: string;
+  /** False when a batch header above already names the plan. */
+  showPlan?: boolean;
   latest: Run | undefined;
   usage: TaskUsageSummary | undefined;
   selected: boolean;
@@ -98,7 +100,7 @@ interface JobRowProps {
  * One row of the job list. Memoized: polling and streamed events re-render the
  * page often, and a row only needs to redraw when one of its own props changed.
  */
-const JobRow = memo(function JobRow({ entry, planName, groupColor, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
+const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = true, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
   const totalTokens = usage?.totalTokens ?? null;
@@ -116,7 +118,8 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, latest, usage
     <td className="job-name">
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
       <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · ${tokenText}`}>
-        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span><span className="job-sep">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span><span className="job-sep job-time-inline">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>
+        {/* Model first so a narrow list never clips it; the batch header already names the plan when grouped. */}
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
       </span>
     </td>
     <td className="status-cell">
@@ -301,7 +304,7 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   const renderJob = (entry: Task, groupColor?: string) => {
     const entryLatest = state.runsByTask[entry.id]?.at(-1);
     const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled';
-    return <JobRow key={entry.id} entry={entry} groupColor={groupColor} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />;
+    return <JobRow key={entry.id} entry={entry} groupColor={groupColor} showPlan={groupColor === undefined} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />;
   };
 
   return <div className={`wrap jobs-page${zoom ? ' is-zoom' : ''}`} data-page="tasks">
