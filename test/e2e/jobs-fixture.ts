@@ -47,7 +47,7 @@ export async function openJobs(page: Page, size: { width: number; height: number
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
   await page.goto(`/auth?token=${encodeURIComponent(token)}`);
   await page.getByRole('button', { name: 'Jobs', exact: true }).click();
-  await expect(page.locator('.jobs-page .rows tr')).toHaveCount(options.rows ?? TASK_COUNT);
+  await expect(page.locator('.jobs-page .rows tr.job-row')).toHaveCount(options.rows ?? TASK_COUNT);
   if (!options.noLog) await expect(page.locator('.log-line').first()).toBeVisible();
   return mocks;
 }

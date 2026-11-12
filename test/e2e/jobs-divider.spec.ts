@@ -32,7 +32,7 @@ test('default split keeps its proportion, then the divider drags, clamps, resets
 
   await page.reload();
   await page.getByRole('button', { name: 'Jobs', exact: true }).click();
-  await expect(page.locator('.jobs-page .rows tr').first()).toBeVisible();
+  await expect(page.locator('.jobs-page .rows tr.job-row').first()).toBeVisible();
   expect(await width(page, '.jobs-page .list')).toBe(296);
 
   await page.locator('.jobs-divider').dblclick();

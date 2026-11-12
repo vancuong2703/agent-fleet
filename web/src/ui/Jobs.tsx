@@ -1,5 +1,5 @@
 import { JobCheck } from './JobCheck.js';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { Run, Task, TaskStatus } from '../../../shared/types.js';
 import type { ObservabilitySnapshot, RunObservation } from '../../../shared/observability.js';
 import { BriefView } from '../components/BriefView.js';
@@ -14,7 +14,8 @@ import { progressOf, progressText } from '../stuck.js';
 import { mergeUsageRows, useTaskDiff, useTaskFileCounts, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, assignedAt, compact, fileCountLabel, fileCountTitle, runClock } from './model.js';
+import { agentNames, assignedAt, compact, duration, fileCountLabel, fileCountTitle, runClock } from './model.js';
+import { UNKNOWN_GROUP_ID, groupJobs, type JobGroup } from './job-groups.js';
 import { TokenTab } from './TokenTab.js';
 import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
 import { summarizeFiles, type TaskFileCount } from '../../../shared/file-counts.js';
@@ -35,6 +36,33 @@ export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match
   { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'interrupted'].includes(status) },
 ];
 
+const GROUPING_KEY = 'fleet.jobs.groupByPlan';
+const COLLAPSED_GROUPS_KEY = 'fleet.jobs.collapsedGroups';
+const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'interrupted', 'discarded'];
+const GROUP_STATUS_LABELS: Record<TaskStatus, [en: string, vi: string]> = {
+  running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
+  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
+};
+
+function readGrouping(): boolean {
+  try { return localStorage.getItem(GROUPING_KEY) !== '0'; } catch { return true; }
+}
+function readCollapsedGroups(): Set<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
+  } catch { return new Set(); }
+}
+function writePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Optional preference. */ }
+}
+function groupSummary(counts: JobGroup['counts'], t: (en: string, vi: string) => string): string {
+  return GROUP_STATUS_ORDER.flatMap(status => {
+    const count = counts[status] ?? 0;
+    return count > 0 ? [`${count} ${t(...GROUP_STATUS_LABELS[status])}`] : [];
+  }).join(' · ');
+}
+
 export function Status({ task }: { task: Task }) {
   const { t } = useLanguage();
   const label = task.status === 'review' ? t('Review', 'Chờ duyệt') : task.status === 'done' ? t('Done', 'Hoàn tất') : task.status === 'merged' ? t('Merged', 'Đã merge') : task.status === 'running' ? t('Running', 'Đang chạy') : task.status === 'queued' ? t('Queued', 'Đang chờ') : task.status === 'taken_over' ? t('Waiting', 'Tiếp quản') : task.status === 'failed' ? t('Failed', 'Lỗi') : task.status;
@@ -52,6 +80,8 @@ export function RunResultChip({ task, run }: { task: Task; run: Run | null | und
 interface JobRowProps {
   entry: Task;
   planName: string | undefined;
+  /** Batch colour, painted on the row's left edge. */
+  groupColor?: string;
   latest: Run | undefined;
   usage: TaskUsageSummary | undefined;
   selected: boolean;
@@ -68,7 +98,7 @@ interface JobRowProps {
  * One row of the job list. Memoized: polling and streamed events re-render the
  * page often, and a row only needs to redraw when one of its own props changed.
  */
-const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
+const JobRow = memo(function JobRow({ entry, planName, groupColor, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
   const totalTokens = usage?.totalTokens ?? null;
@@ -79,7 +109,7 @@ const JobRow = memo(function JobRow({ entry, planName, latest, usage, selected, 
   // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
   const assigned = assignedAt(entry.createdAt, now ?? Date.now());
   const runText = runClock(entry.status, latest?.startedAt, latest?.durationMs, now) ?? t('waiting', 'chờ');
-  return <tr className={selected ? 'sel' : ''} onClick={select}>
+  return <tr className={`job-row${selected ? ' sel' : ''}${groupColor ? ' grouped' : ''}`} data-task-id={entry.id} style={groupColor ? { '--job-group-color': groupColor } as CSSProperties : undefined} onClick={select}>
     <td className="job-tool">
       <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}</span>
     </td>
@@ -140,6 +170,8 @@ const JOBS_DIVIDER = 14;
 
 export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, reload, loadEvents, logState, snapshot, errorCode = null, runErrors = NO_ERRORS, retryRuns }: JobsProps) {
   const { t } = useLanguage(); const [filter, setFilter] = useState('all'); const [query, setQuery] = useState('');
+  const [grouped, setGrouped] = useState(readGrouping);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(readCollapsedGroups);
   const [tab, setTab] = useState<'log' | 'diff' | 'brief' | 'token'>('log'); const [selectedRuns, setSelectedRuns] = useState<Record<string, string>>({});
   // Expanded ("zoom"): the list narrows to a title + status strip, and the page
   // head, filters and job meta/actions hide so the log pane gets the full height.
@@ -161,6 +193,16 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
     const needle = query.trim().toLowerCase();
     return tasks.filter(task => match(task.status) && (needle === '' || `${task.title} ${task.id} ${planById.get(task.planId)?.name ?? ''}`.toLowerCase().includes(needle)));
   }, [tasks, planById, filter, query]);
+  // Filter/search first, then group: a batch with no matching job is not rendered.
+  const groups = useMemo(() => groupJobs(visible, planById), [visible, planById]);
+  const openTasks = useMemo(() => grouped ? groups.filter(group => !collapsedGroups.has(group.planId)).flatMap(group => group.tasks) : visible, [grouped, groups, collapsedGroups, visible]);
+  const toggleGroup = useCallback((planId: string) => setCollapsedGroups(current => {
+    const next = new Set(current);
+    if (next.has(planId)) next.delete(planId); else next.add(planId);
+    return next;
+  }), []);
+  useEffect(() => { writePreference(GROUPING_KEY, grouped ? '1' : '0'); }, [grouped]);
+  useEffect(() => { writePreference(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); }, [collapsedGroups]);
   const observationByRun = useMemo(() => new Map((snapshot?.runs ?? []).map(row => [row.runId, row])), [snapshot]);
 
   const task = tasks.find(task => task.id === selectedId) ?? tasks[0] ?? null;
@@ -175,6 +217,29 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   const liveUsage = task ? state.modelUsageByTask[task.id] ?? EMPTY_USAGE : EMPTY_USAGE;
   const usageRows = useMemo(() => mergeUsageRows(taskUsage.rows, liveUsage), [taskUsage.rows, liveUsage]);
   const selectedTaskId = task?.id ?? null;
+  // ↑/↓ walk the flat order of the batches that are currently open.
+  useEffect(() => {
+    const handler = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.closest?.('.xterm,.terminal-panel,[role="separator"]'))) return;
+      if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+      if (!openTasks.length) return;
+      event.preventDefault();
+      const current = openTasks.findIndex(entry => entry.id === selectedTaskId);
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = current < 0 ? (step > 0 ? 0 : openTasks.length - 1) : Math.min(openTasks.length - 1, Math.max(0, current + step));
+      onSelect(openTasks[next].id);
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [openTasks, selectedTaskId, onSelect]);
+  useEffect(() => {
+    if (!selectedId || !listRef.current) return;
+    const rows = [...listRef.current.querySelectorAll<HTMLElement>('tr[data-task-id]')];
+    rows.find(row => row.dataset.taskId === selectedId)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
   // The selected task's patch is newer than the batched poll, so it wins there.
   const selectedFiles = useMemo<TaskFileCount | null>(() => diff.loaded && diff.diff ? summarizeFiles(diff.diff.files.map(file => ({ added: file.added, removed: file.removed, binary: file.binary === true })), 'live', Date.now()) : null, [diff.loaded, diff.diff]);
   // A status or finishedAt change re-reads the counts at once instead of waiting for the poll.
@@ -231,6 +296,11 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   const taskObservation = latest ? observationByRun.get(latest.id) : undefined;
   const pageError = error && errorCode === 'db_corrupt' ? `${error} ${t('Run `fleet db check` to inspect the database.', 'Chạy `fleet db check` để kiểm tra cơ sở dữ liệu.')}` : error;
   const countText = loaded ? `${visible.length} / ${tasks.length}` : '— / —';
+  const renderJob = (entry: Task, groupColor?: string) => {
+    const entryLatest = state.runsByTask[entry.id]?.at(-1);
+    const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled';
+    return <JobRow key={entry.id} entry={entry} groupColor={groupColor} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />;
+  };
 
   return <div className={`wrap jobs-page${zoom ? ' is-zoom' : ''}`} data-page="tasks">
     <header className="head jobs-head">
@@ -239,12 +309,32 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <h1 className="title sm">{t('Jobs', 'Công việc')}</h1>
       </div>
       <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{jobStatusFilters.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
+      <button type="button" className="chip group-toggle" aria-pressed={grouped} title={t('Group jobs by batch', 'Nhóm công việc theo đợt')} onClick={() => setGrouped(value => !value)}><Icon name={grouped ? 'chevron-down' : 'chevron-right'} size={13} />{t('Group by batch', 'Nhóm theo đợt')}</button>
       <label className="job-search"><Icon name="search" size={14} /><input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('Find a job', 'Tìm công việc hoặc dự án')} placeholder={t('Search jobs…', 'Tìm công việc…')} /></label>
       <button className="btn primary" onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
     </header>
     {pageError && <Notice message={pageError} error onRetry={reload} />}
     <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="job-time-th">{t('Time', 'Thời gian')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
-      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
+      {grouped ? groups.map(group => {
+        const collapsed = collapsedGroups.has(group.planId);
+        const totalMs = group.tasks.reduce((sum, entry) => sum + (state.runsByTask[entry.id]?.at(-1)?.durationMs ?? 0), 0);
+        const name = group.planId === UNKNOWN_GROUP_ID ? t('Unknown batch', 'Không rõ đợt') : group.name;
+        return <Fragment key={group.planId}>
+          <tr className="job-group" data-plan={group.planId}>
+            <td colSpan={5}>
+              <div className="job-group-head" onClick={() => toggleGroup(group.planId)} style={{ '--job-group-color': group.color } as CSSProperties}>
+                <button type="button" className="job-group-toggle" aria-expanded={!collapsed} aria-label={collapsed ? t('Expand batch', 'Mở rộng đợt') : t('Collapse batch', 'Thu gọn đợt')}><Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} /></button>
+                <span className="job-group-dot" aria-hidden="true" />
+                <span className="job-group-name">{name}</span>
+                <span className="job-group-count">{group.tasks.length} {t('jobs', 'công việc')}</span>
+                <span className="job-group-summary">{groupSummary(group.counts, t)}</span>
+                {totalMs > 0 && <span className="job-group-time">{duration(totalMs)}</span>}
+              </div>
+            </td>
+          </tr>
+          {!collapsed && group.tasks.map(entry => renderJob(entry, group.color))}
+        </Fragment>;
+      }) : visible.map(entry => renderJob(entry))}
     </tbody></table>{!loaded && !error && <p className="empty" role="status">{t('Loading jobs…', 'Đang tải công việc…')}</p>}{loaded && !visible.length && <div className="empty"><h3>{tasks.length ? t('No matching jobs', 'Không có công việc phù hợp') : t('Start a new job', 'Bắt đầu công việc mới')}</h3><p>{t('Choose a repo → Write a request → Review the changes', 'Chọn repo → Viết yêu cầu → Duyệt thay đổi')}</p><button className="btn" onClick={tasks.length ? () => { setFilter('all'); setQuery(''); } : onCreate}>{tasks.length ? t('Clear filters', 'Xoá bộ lọc') : t('Create first job', 'Tạo công việc đầu tiên')}</button></div>}</div></section>
     {!zoom && <ResizeHandle className="jobs-divider" orientation="vertical" label={t('Resize the job list', 'Điều chỉnh độ rộng danh sách công việc')} value={listPane.size} min={listPane.min} max={listPane.max} onChange={listPane.setSize} onReset={listPane.reset} />}
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
