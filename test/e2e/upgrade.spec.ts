@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { openComposer } from './nav-helpers.js';
+import { openAgents, openComposer } from './nav-helpers.js';
 
 async function login(page: Page) {
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
@@ -25,15 +25,15 @@ test('dashboard reads never probe and a manual check updates only the requested 
   const checks: unknown[] = [];
   await page.route('**/api/dashboard', route => route.fulfill({ json: { generatedAt: Date.now(), tools: [dashboardTool('codex', 'Codex'), dashboardTool('agy', 'Antigravity', readyCheck)], terminalSessions: [] } }));
   await page.route('**/api/dashboard/check', route => { checks.push(route.request().postDataJSON()); return route.fulfill({ json: dashboardTool('codex', 'Codex', readyCheck) }); });
-  await login(page);
-  const codex = page.locator('.dashboard-page .card[data-tool="codex"]');
+  await login(page); await openAgents(page);
+  const codex = page.locator('.agents-page .card[data-tool="codex"]');
   await expect(codex).toContainText('Chưa kiểm tra');
-  await expect(page.locator('.dashboard-page .card[data-tool="agy"]')).toContainText('1.2.3');
+  await expect(page.locator('.agents-page .card[data-tool="agy"]')).toContainText('1.2.3');
   expect(checks).toHaveLength(0);
   await codex.getByRole('button', { name: 'Kiểm tra Codex', exact: true }).click();
   await expect.poll(() => checks).toEqual([{ agent: 'codex' }]);
   await expect(codex).toContainText('1.2.3');
-  await expect(page.locator('.dashboard-page .card[data-tool="agy"]')).toContainText('CLI không expose quota');
+  await expect(page.locator('.agents-page .card[data-tool="agy"]')).toContainText('CLI không expose quota');
 });
 
 test('navigation preserves mounted dashboard and terminal sessions without recreating sockets', async ({ page }) => {
@@ -86,7 +86,12 @@ test('opening CLI uses the selected agent and stable geometry never loops resize
   const before = messages.filter(message => message.t === 'resize').length;
   await page.waitForTimeout(1000);
   expect(messages.filter(message => message.t === 'resize')).toHaveLength(before);
-  await page.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await page.locator('.appearance-trigger').click();
+  const modal = page.locator('.appearance-popover');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.waitForTimeout(300);
   expect(messages.filter(message => message.t === 'resize')).toHaveLength(before);

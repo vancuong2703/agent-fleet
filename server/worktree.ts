@@ -61,7 +61,9 @@ export async function diffWorktree(wt: string, baseBranch: string): Promise<{ fi
       }
       const added = record.slice(0, firstTab);
       const removed = record.slice(firstTab + 1, secondTab);
-      files.push({ path: filePath, added: added === '-' ? 0 : Number(added), removed: removed === '-' ? 0 : Number(removed) });
+      // `git diff --numstat` prints `-` for both counters of a binary (or mode-only) change.
+      const binary = added === '-' || removed === '-';
+      files.push({ path: filePath, added: binary ? 0 : Number(added), removed: binary ? 0 : Number(removed), ...(binary ? { binary: true } : {}) });
     }
     const patch = await checkedGit(wt, ['diff', '--cached', '--no-ext-diff', base, '--'], env);
     return { files, patch };

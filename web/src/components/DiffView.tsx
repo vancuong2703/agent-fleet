@@ -68,11 +68,17 @@ function DiffLines({ lines }: { lines: DiffLine[] }) {
  */
 export function DiffView({ files, patch, error, taskId, worktreePath, loading = false, onRetry }: DiffViewProps) {
   const { t } = useLanguage();
+  const hasPatch = patch.trim().length > 0;
   const sections = useMemo(() => new Map(splitPatch(patch).map((section) => [section.path, section])), [patch]);
   // Default is decided once, from the first non-empty file list: all open for a
-  // small change, otherwise only the first file. A later poll never flips it.
+  // small change with a patch, otherwise only the first file (or all collapsed for snapshots without patch).
   const defaults = useRef<{ all: boolean; first: string } | null>(null);
-  if (defaults.current === null && files.length > 0) defaults.current = { all: files.length <= DIFF_OPEN_ALL_LIMIT, first: files[0]!.path };
+  if (defaults.current === null && files.length > 0) {
+    defaults.current = {
+      all: hasPatch && files.length <= DIFF_OPEN_ALL_LIMIT,
+      first: hasPatch ? files[0]!.path : '',
+    };
+  }
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [closing, setClosing] = useState<Record<string, boolean>>({});
@@ -80,11 +86,27 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
   const [copied, setCopied] = useState<string | null>(null);
 
   const activeAnims = useRef<Map<string, Animation>>(new Map());
+  const closingTimers = useRef<Map<string, number>>(new Map());
   const bodyWrapRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const toggleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const allToggleRef = useRef<HTMLButtonElement | null>(null);
   const pendingOpenings = useRef<Set<string>>(new Set());
   const prevTaskIdRef = useRef<string | undefined>(taskId);
+
+  const clearClosingTimer = (path: string): void => {
+    const timer = closingTimers.current.get(path);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      closingTimers.current.delete(path);
+    }
+  };
+
+  const cancelAllClosingTimers = (): void => {
+    for (const timer of closingTimers.current.values()) {
+      window.clearTimeout(timer);
+    }
+    closingTimers.current.clear();
+  };
 
   const isCollapsed = (path: string): boolean => {
     if (path in collapsed) return collapsed[path] === true;
@@ -103,6 +125,7 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
         try { anim.cancel(); } catch { /* ignore */ }
       }
       activeAnims.current.clear();
+      cancelAllClosingTimers();
       pendingOpenings.current.clear();
       defaults.current = null;
       setCollapsed({});
@@ -116,6 +139,7 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
         try { anim.cancel(); } catch { /* ignore */ }
       }
       activeAnims.current.clear();
+      cancelAllClosingTimers();
       pendingOpenings.current.clear();
     };
   }, []);
@@ -192,6 +216,48 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
 
   const allOpen = files.every((file) => isOpen(file.path));
 
+  const finishClose = (path: string, wrapEl: HTMLDivElement): void => {
+    clearClosingTimer(path);
+    wrapEl.style.height = '';
+    wrapEl.style.opacity = '';
+    setClosing((current) => (current[path] ? { ...current, [path]: false } : current));
+  };
+
+  const startCollapseAnimation = (path: string, wrapEl: HTMLDivElement): boolean => {
+    const startHeight = wrapEl.getBoundingClientRect().height;
+    if (startHeight <= 0) return false;
+    clearClosingTimer(path);
+    try {
+      const anim = wrapEl.animate(
+        [
+          { height: `${startHeight}px`, opacity: 1 },
+          { height: '0px', opacity: 0 },
+        ],
+        { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+      activeAnims.current.set(path, anim);
+      closingTimers.current.set(path, window.setTimeout(() => {
+        if (activeAnims.current.get(path) === anim) {
+          activeAnims.current.delete(path);
+        }
+        finishClose(path, wrapEl);
+      }, 220));
+
+      const settle = () => {
+        if (activeAnims.current.get(path) === anim) {
+          activeAnims.current.delete(path);
+          finishClose(path, wrapEl);
+        }
+      };
+      anim.onfinish = settle;
+      anim.oncancel = settle;
+      return true;
+    } catch {
+      clearClosingTimer(path);
+      return false;
+    }
+  };
+
   const toggleFile = (path: string): void => {
     const currentlyOpen = isOpen(path);
 
@@ -202,12 +268,14 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
         toggleRefs.current.get(path)?.focus();
       }
 
+      const running = activeAnims.current.get(path);
+      if (running) {
+        try { running.cancel(); } catch { /* ignore */ }
+        activeAnims.current.delete(path);
+      }
+      clearClosingTimer(path);
+
       if (shouldSkipMotion() || !wrapEl || typeof wrapEl.animate !== 'function') {
-        const running = activeAnims.current.get(path);
-        if (running) {
-          try { running.cancel(); } catch { /* ignore */ }
-          activeAnims.current.delete(path);
-        }
         setCollapsed((current) => ({ ...current, [path]: true }));
         setClosing((current) => ({ ...current, [path]: false }));
         if (wrapEl) {
@@ -217,14 +285,7 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
         return;
       }
 
-      const running = activeAnims.current.get(path);
-      if (running) {
-        try { running.cancel(); } catch { /* ignore */ }
-        activeAnims.current.delete(path);
-      }
-
-      const startHeight = wrapEl.getBoundingClientRect().height;
-      if (startHeight <= 0) {
+      if (!startCollapseAnimation(path, wrapEl)) {
         setCollapsed((current) => ({ ...current, [path]: true }));
         setClosing((current) => ({ ...current, [path]: false }));
         return;
@@ -232,45 +293,23 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
 
       setCollapsed((current) => ({ ...current, [path]: true }));
       setClosing((current) => ({ ...current, [path]: true }));
-
-      try {
-        const anim = wrapEl.animate(
-          [
-            { height: `${startHeight}px`, opacity: 1 },
-            { height: '0px', opacity: 0 },
-          ],
-          { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-        );
-        activeAnims.current.set(path, anim);
-
-        anim.onfinish = () => {
-          if (activeAnims.current.get(path) === anim) {
-            activeAnims.current.delete(path);
-            wrapEl.style.height = '';
-            wrapEl.style.opacity = '';
-            setClosing((current) => ({ ...current, [path]: false }));
-          }
-        };
-
-        anim.oncancel = () => {
-          if (activeAnims.current.get(path) === anim) {
-            activeAnims.current.delete(path);
-            wrapEl.style.height = '';
-            wrapEl.style.opacity = '';
-          }
-        };
-      } catch {
-        setClosing((current) => ({ ...current, [path]: false }));
-      }
     } else {
-      const running = activeAnims.current.get(path);
-      if (running) {
-        try { running.cancel(); } catch { /* ignore */ }
-        activeAnims.current.delete(path);
+      for (const [animPath, anim] of activeAnims.current.entries()) {
+        if (animPath === path || isOpen(animPath)) {
+          try { anim.cancel(); } catch { /* ignore */ }
+          activeAnims.current.delete(animPath);
+        }
       }
+      cancelAllClosingTimers();
+      pendingOpenings.current.clear();
 
-      setClosing((current) => ({ ...current, [path]: false }));
-      setCollapsed((current) => ({ ...current, [path]: false }));
+      // Auto-close all other file cards when opening one individually.
+      const nextCollapsed: Record<string, boolean> = {};
+      for (const file of files) {
+        nextCollapsed[file.path] = file.path !== path;
+      }
+      setClosing({});
+      setCollapsed(nextCollapsed);
 
       if (!shouldSkipMotion()) {
         pendingOpenings.current.add(path);
@@ -283,6 +322,7 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
       try { anim.cancel(); } catch { /* ignore */ }
     }
     activeAnims.current.clear();
+    cancelAllClosingTimers();
     pendingOpenings.current.clear();
 
     if (!nextOpen && typeof document !== 'undefined' && document.activeElement) {
@@ -317,38 +357,8 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
         const currentlyOpen = isOpen(file.path);
         const wrapEl = bodyWrapRefs.current.get(file.path);
         if (currentlyOpen && wrapEl && typeof wrapEl.animate === 'function') {
-          const startHeight = wrapEl.getBoundingClientRect().height;
-          if (startHeight > 0) {
+          if (startCollapseAnimation(file.path, wrapEl)) {
             newClosing[file.path] = true;
-            try {
-              const anim = wrapEl.animate(
-                [
-                  { height: `${startHeight}px`, opacity: 1 },
-                  { height: '0px', opacity: 0 },
-                ],
-                { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-              );
-              activeAnims.current.set(file.path, anim);
-
-              anim.onfinish = () => {
-                if (activeAnims.current.get(file.path) === anim) {
-                  activeAnims.current.delete(file.path);
-                  wrapEl.style.height = '';
-                  wrapEl.style.opacity = '';
-                  setClosing((cur) => ({ ...cur, [file.path]: false }));
-                }
-              };
-
-              anim.oncancel = () => {
-                if (activeAnims.current.get(file.path) === anim) {
-                  activeAnims.current.delete(file.path);
-                  wrapEl.style.height = '';
-                  wrapEl.style.opacity = '';
-                }
-              };
-            } catch {
-              newClosing[file.path] = false;
-            }
           }
         }
       }
@@ -396,12 +406,14 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
   const desktop = isDesktop();
   const totalAdded = files.reduce((sum, file) => sum + file.added, 0);
   const totalRemoved = files.reduce((sum, file) => sum + file.removed, 0);
+  const binaryCount = files.filter((file) => file.binary === true).length;
 
   return (
     <div className="diff-view">
       <div className="diff-toolbar">
         <span className="diff-summary">
           {files.length} {t(files.length === 1 ? 'file' : 'files', 'tệp')}
+          {binaryCount > 0 && <span className="diff-binary-summary">{` · ${binaryCount} ${t('binary', 'binary')}`}</span>}
           <span className="diff-stat"><span className="diff-added">+{totalAdded}</span><span className="diff-removed">-{totalRemoved}</span></span>
         </span>
         {files.length > 1 && (
@@ -421,7 +433,13 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
 
           return (
             <section key={file.path} className={`diff-section${open ? ' open' : ''}`}>
-              <div className="diff-section-head">
+              <div
+                className="diff-section-head"
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest('button')) return;
+                  toggleFile(file.path);
+                }}
+              >
                 <button
                   ref={(el) => {
                     if (el) toggleRefs.current.set(file.path, el);
@@ -439,8 +457,9 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
                   </span>
                   <span className="diff-file-path">{file.path}</span>
                   <span className="diff-stat">
-                    <span className="diff-added">+{file.added}</span>
-                    <span className="diff-removed">-{file.removed}</span>
+                    {file.binary === true
+                      ? <span className="diff-binary">{t('binary', 'binary')}</span>
+                      : <><span className="diff-added">+{file.added}</span><span className="diff-removed">-{file.removed}</span></>}
                   </span>
                 </button>
                 {desktop ? (
@@ -481,7 +500,13 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
                   className="diff-body-wrap"
                 >
                   <div className="diff-body" id={bodyId}>
-                    {section === null ? <div className="placeholder">{t('No changes for this file.', 'Không có thay đổi cho tệp này.')}</div> : <DiffLines lines={section.lines} />}
+                    {section === null ? (
+                      <div className="placeholder" onClick={() => toggleFile(file.path)} style={{ cursor: 'pointer' }}>
+                        {!hasPatch && (file.added > 0 || file.removed > 0 || file.binary)
+                          ? t('Diff lines are no longer stored after merging or discarding.', 'Nội dung dòng thay đổi không còn lưu sau khi đã gộp hoặc hủy.')
+                          : t('No changes for this file.', 'Không có thay đổi cho tệp này.')}
+                      </div>
+                    ) : <DiffLines lines={section.lines} />}
                   </div>
                 </div>
               )}

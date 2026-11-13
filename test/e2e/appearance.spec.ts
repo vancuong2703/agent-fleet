@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { referenceFixture } from './reference-fixture.js';
 
-test.describe('Appearance preferences and defaults', () => {
+test.describe('Appearance preferences, settings modal, and defaults', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await referenceFixture(page);
@@ -29,7 +29,7 @@ test.describe('Appearance preferences and defaults', () => {
     expect(bodyBg).toBe('rgb(255, 255, 255)');
   });
 
-  test('opening appearance popover allows switching preferences and persists across reload', async ({ page }) => {
+  test('rotating settings trigger opens a centered modal with Language, Theme, Hardware, and Appearance controls', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('fleet.language', 'en');
       localStorage.setItem('fleet.theme', 'light');
@@ -37,54 +37,100 @@ test.describe('Appearance preferences and defaults', () => {
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
     await page.goto(`/auth?token=${encodeURIComponent(token)}`);
 
-    const trigger = page.locator('.appearance-trigger');
+    // Topbar should consolidate language, hardware, and theme into the single Settings trigger
+    await expect(page.locator('.topbar #resToggle')).toHaveCount(0);
+    const trigger = page.locator('.appearance-trigger.settings-trigger');
     await expect(trigger).toBeVisible();
-    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-    const popover = page.locator('.appearance-popover');
-    await expect(popover).toBeVisible();
+    const gear = trigger.locator('.settings-gear');
+    await expect(gear).toBeVisible();
+    const closedTransform = await gear.evaluate((el) => getComputedStyle(el).transform);
+    expect(closedTransform).toBe('none');
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    // Wait for the 180deg gear rotation transition to settle
+    await expect
+      .poll(async () => gear.evaluate((el) => getComputedStyle(el).transform))
+      .toMatch(/matrix\(-1,\s*0|matrix\(-1,/);
+
+    const backdrop = page.locator('.settings-backdrop');
+    const modal = page.locator('.appearance-popover.settings-modal');
+    await expect(backdrop).toBeVisible();
+    await expect(modal).toBeVisible();
+    await expect(modal).toHaveAttribute('role', 'dialog');
+    await expect(modal).toHaveAttribute('aria-modal', 'true');
+
+    // Verify centered coordinates inside the 1440x900 viewport
+    const box = await modal.boundingBox();
+    expect(box).not.toBeNull();
+    const centerX = box!.x + box!.width / 2;
+    const centerY = box!.y + box!.height / 2;
+    expect(Math.abs(centerX - 1440 / 2)).toBeLessThanOrEqual(4);
+    expect(Math.abs(centerY - 900 / 2)).toBeLessThanOrEqual(4);
+
+    // Language toggle inside modal
+    const langGroup = modal.getByRole('group', { name: /Language|Ngôn ngữ/i });
+    await langGroup.getByRole('button', { name: 'VI', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'vi');
+    await langGroup.getByRole('button', { name: 'EN', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+
+    // Hardware toggle inside modal controls sidebar #resStrip
+    const resToggle = modal.locator('#resToggle');
+    await expect(resToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#resStrip')).toBeVisible();
+    await resToggle.click();
+    await expect(resToggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#resStrip')).toBeHidden();
+    await resToggle.click();
+    await expect(resToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#resStrip')).toBeVisible();
 
     const html = page.locator('html');
 
     // Test style switching
-    await popover.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
+    await modal.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
     await expect(html).toHaveAttribute('data-style', 'warm');
 
-    await popover.getByRole('button', { name: /White \(default\)|Trắng \(mặc định\)/i }).click();
+    await modal.getByRole('button', { name: /White \(default\)|Trắng \(mặc định\)/i }).click();
     await expect(html).toHaveAttribute('data-style', 'plain');
 
     // Test font switching
-    await popover.getByRole('button', { name: 'Inter' }).click();
+    await modal.getByRole('button', { name: 'Inter' }).click();
     await expect(html).toHaveAttribute('data-font', 'inter');
 
-    await popover.getByRole('button', { name: 'Bricolage' }).click();
+    await modal.getByRole('button', { name: 'Bricolage' }).click();
     await expect(html).toHaveAttribute('data-font', 'bricolage');
 
-    await popover.getByRole('button', { name: 'Segoe UI' }).click();
+    await modal.getByRole('button', { name: 'Segoe UI' }).click();
     await expect(html).toHaveAttribute('data-font', 'system');
 
     // Test size switching
-    await popover.getByRole('button', { name: /Comfortable|Rộng rãi/i }).click();
+    await modal.getByRole('button', { name: /Comfortable|Rộng rãi/i }).click();
     await expect(html).toHaveAttribute('data-size', 'large');
 
-    await popover.getByRole('button', { name: /Standard|Tiêu chuẩn/i }).click();
+    await modal.getByRole('button', { name: /Standard|Tiêu chuẩn/i }).click();
     await expect(html).toHaveAttribute('data-size', 'standard');
 
-    // Test motion switching
-    await popover.getByRole('button', { name: /Reduced|Giảm chuyển động/i }).click();
+    // Test motion switching (scoped to Motion group)
+    const motionGroup = modal.getByRole('group', { name: /Motion|Chuyển động/i });
+    await motionGroup.getByRole('button', { name: /Reduced|Giảm chuyển động/i }).click();
     await expect(html).toHaveAttribute('data-motion', 'reduced');
 
-    await popover.getByRole('button', { name: /^Off$|^Tắt$/i }).click();
+    await motionGroup.getByRole('button', { name: /^Off$|^Tắt$/i }).click();
     await expect(html).toHaveAttribute('data-motion', 'off');
 
-    await popover.getByRole('button', { name: /System|Theo hệ thống/i }).click();
+    await motionGroup.getByRole('button', { name: /System|Theo hệ thống/i }).click();
     await expect(html).toHaveAttribute('data-motion', 'system');
 
     // Set non-defaults and reload to test persistence
-    await popover.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
-    await popover.getByRole('button', { name: 'Bricolage' }).click();
-    await popover.getByRole('button', { name: /Comfortable|Rộng rãi/i }).click();
-    await popover.getByRole('button', { name: /Reduced|Giảm chuyển động/i }).click();
+    await modal.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
+    await modal.getByRole('button', { name: 'Bricolage' }).click();
+    await modal.getByRole('button', { name: /Comfortable|Rộng rãi/i }).click();
+    await motionGroup.getByRole('button', { name: /Reduced|Giảm chuyển động/i }).click();
 
     await page.reload();
 
@@ -102,52 +148,35 @@ test.describe('Appearance preferences and defaults', () => {
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
     await page.goto(`/auth?token=${encodeURIComponent(token)}`);
 
-    const trigger = page.locator('.appearance-trigger');
+    const trigger = page.locator('.appearance-trigger.settings-trigger');
     await trigger.click();
-    const popover = page.locator('.appearance-popover');
-    await expect(popover).toBeVisible();
+    const modal = page.locator('.appearance-popover.settings-modal');
+    await expect(modal).toBeVisible();
 
     // Select warm paper first
-    await popover.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
+    await modal.getByRole('button', { name: /Warm paper|Giấy ấm/i }).click();
     await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
 
-    // Close popover
-    await page.keyboard.press('Escape');
-    await expect(popover).toBeHidden();
-
-    // Switch to Dark mode via topbar theme button
-    const themeBtn = page.getByRole('button', { name: /Theme|Giao diện/i }).first();
+    // Switch to Dark mode via the Theme button inside the Settings modal
+    const themeBtn = modal.getByRole('button', { name: /^Theme$|^Giao diện$/i });
     await themeBtn.click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-    // Open Appearance popover again
-    await trigger.click();
-    await expect(popover).toBeVisible();
-
-    const whiteBtn = popover.getByRole('button', { name: /White \(default\)|Trắng \(mặc định\)/i });
-    const warmBtn = popover.getByRole('button', { name: /Warm paper|Giấy ấm/i });
+    const whiteBtn = modal.getByRole('button', { name: /White \(default\)|Trắng \(mặc định\)/i });
+    const warmBtn = modal.getByRole('button', { name: /Warm paper|Giấy ấm/i });
     await expect(whiteBtn).toBeDisabled();
     await expect(warmBtn).toBeDisabled();
 
-    const note = popover.locator('.appearance-note');
+    const note = modal.locator('.appearance-note');
     await expect(note).toBeVisible();
 
-    // Close popover and switch back to Light mode
-    await page.keyboard.press('Escape');
-    // In Workspace.tsx, theme cycle is: light -> dark -> system -> light
-    // So click twice to return to light mode
-    await themeBtn.click(); // to system
-    if (await page.locator('html').getAttribute('data-theme') !== 'light') {
-      await themeBtn.click(); // to light
-    }
+    // Switch back to Light mode via segmented Theme mode group
+    const themeGroup = modal.getByRole('group', { name: /Theme mode|Chế độ giao diện/i });
+    await themeGroup.getByRole('button', { name: /^Light$|^Sáng$/i }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    // Verify warm style preference was preserved
+    // Verify warm style preference was preserved and buttons are enabled again
     await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
-
-    // Open popover and verify buttons are enabled again
-    await trigger.click();
-    await expect(popover).toBeVisible();
     await expect(whiteBtn).toBeEnabled();
     await expect(warmBtn).toBeEnabled();
   });
@@ -160,16 +189,19 @@ test.describe('Appearance preferences and defaults', () => {
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
     await page.goto(`/auth?token=${encodeURIComponent(token)}`);
 
-    const trigger = page.locator('.appearance-trigger');
+    const trigger = page.locator('.appearance-trigger.settings-trigger');
     await trigger.click();
-    const popover = page.locator('.appearance-popover');
-    await expect(popover).toBeVisible();
+    const modal = page.locator('.appearance-popover.settings-modal');
+    await expect(modal).toBeVisible();
 
     // Change several settings
-    await popover.getByRole('button', { name: /Giấy ấm|Warm paper/i }).click();
-    await popover.getByRole('button', { name: 'Inter' }).click();
-    await popover.getByRole('button', { name: /Rộng rãi|Comfortable/i }).click();
-    await popover.getByRole('button', { name: /Tắt|^Off$/i }).click();
+    await modal.getByRole('button', { name: /Giấy ấm|Warm paper/i }).click();
+    await modal.getByRole('button', { name: 'Inter' }).click();
+    await modal.getByRole('button', { name: /Rộng rãi|Comfortable/i }).click();
+    await modal
+      .getByRole('group', { name: /Chuyển động|Motion/i })
+      .getByRole('button', { name: /Tắt|^Off$/i })
+      .click();
 
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-style', 'warm');
@@ -178,7 +210,7 @@ test.describe('Appearance preferences and defaults', () => {
     await expect(html).toHaveAttribute('data-motion', 'off');
 
     // Click Reset
-    const resetBtn = popover.locator('.appearance-reset');
+    const resetBtn = modal.locator('.appearance-reset');
     await expect(resetBtn).toBeVisible();
     await resetBtn.click();
 
@@ -195,7 +227,7 @@ test.describe('Appearance preferences and defaults', () => {
     expect(theme).toBe('light');
   });
 
-  test('Escape and outside click close the appearance popover and restore focus', async ({ page }) => {
+  test('Escape, close button, and backdrop click close the settings modal', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('fleet.language', 'en');
       localStorage.setItem('fleet.theme', 'light');
@@ -203,20 +235,27 @@ test.describe('Appearance preferences and defaults', () => {
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
     await page.goto(`/auth?token=${encodeURIComponent(token)}`);
 
-    const trigger = page.locator('.appearance-trigger');
+    const trigger = page.locator('.appearance-trigger.settings-trigger');
     await trigger.click();
-    const popover = page.locator('.appearance-popover');
-    await expect(popover).toBeVisible();
+    const modal = page.locator('.appearance-popover.settings-modal');
+    await expect(modal).toBeVisible();
 
-    // Press Escape
+    // Press Escape -> closes and restores focus
     await page.keyboard.press('Escape');
-    await expect(popover).toBeHidden();
+    await expect(modal).toBeHidden();
     await expect(trigger).toBeFocused();
 
-    // Reopen and click outside
+    // Reopen and click close button -> closes and restores focus
     await trigger.click();
-    await expect(popover).toBeVisible();
-    await page.locator('.crumb').click({ force: true });
-    await expect(popover).toBeHidden();
+    await expect(modal).toBeVisible();
+    await modal.locator('.settings-close').click();
+    await expect(modal).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    // Reopen and click backdrop -> closes
+    await trigger.click();
+    await expect(modal).toBeVisible();
+    await page.locator('.settings-backdrop').click({ position: { x: 12, y: 12 } });
+    await expect(modal).toBeHidden();
   });
 });

@@ -58,15 +58,30 @@ function createAgyParser(): LineParser {
         const state = asString(step.state);
         const stepType = asString(step.step_type);
 
+        const usageEvents: FleetEvent[] = [];
+        const stepUsage = asRecord(step.usage);
+        if (stepUsage) {
+          const usage = usageFrom(stepUsage, {
+            input: 'input_tokens',
+            cached: 'cache_read_tokens',
+            inputExcludesCache: true,
+            output: 'output_tokens',
+            reasoning: 'thinking_tokens',
+          });
+          usage.usageScope = 'delta';
+          usage.usageId = `step-${index}`;
+          usageEvents.push(usage);
+        }
+
         if (stepType === 'agent_response') {
           const delta = asString(step.text_delta);
           if (delta !== undefined) pendingByStep.set(index, (pendingByStep.get(index) ?? '') + delta);
-          if (state !== 'DONE') return [rawEvent(line, stream)];
+          if (state !== 'DONE') return [...usageEvents, rawEvent(line, stream)];
           const text = pendingByStep.get(index) ?? '';
           pendingByStep.delete(index);
-          if (text.length === 0) return [rawEvent(line, stream)];
+          if (text.length === 0) return usageEvents.length > 0 ? usageEvents : [rawEvent(line, stream)];
           emittedMessage = true;
-          return [{ kind: 'message', text }];
+          return [...usageEvents, { kind: 'message', text }];
         }
 
         if (stepType === 'tool') {
@@ -75,25 +90,25 @@ function createAgyParser(): LineParser {
             const error = toolInfo ? asRecord(toolInfo.error) : null;
             const message = error ? asString(error.message) : undefined;
             if (message && permissionDenied(message)) {
-              return [rawEvent(line, stream), { kind: 'error', category: 'permission', text: message }];
+              return [...usageEvents, rawEvent(line, stream), { kind: 'error', category: 'permission', text: message }];
             }
           }
-          if (state !== 'DONE') return [rawEvent(line, stream)];
+          if (state !== 'DONE') return [...usageEvents, rawEvent(line, stream)];
           const toolInfo = asRecord(step.tool_info);
           const toolName =
             asString(step.tool_name) ?? (toolInfo ? asString(toolInfo.name) : undefined) ?? '';
           const parameters = toolInfo ? asRecord(toolInfo.parameters) : null;
           const path = parameterPath(parameters);
           if (path !== undefined && WRITE_TOOLS.has(toolName)) {
-            return [{ kind: 'file_edit', path }];
+            return [...usageEvents, { kind: 'file_edit', path }];
           }
           const detail = path ?? (parameters ? asString(parameters.CommandLine) ?? asString(parameters.command) : undefined);
-          return detail === undefined
-            ? [{ kind: 'tool', name: toolName }]
-            : [{ kind: 'tool', name: toolName, detail }];
+          return [...usageEvents, detail === undefined
+            ? { kind: 'tool', name: toolName }
+            : { kind: 'tool', name: toolName, detail }];
         }
 
-        return [rawEvent(line, stream)];
+        return usageEvents.length > 0 ? usageEvents : [rawEvent(line, stream)];
       }
       case 'result': {
         const events: FleetEvent[] = [];
@@ -109,7 +124,15 @@ function createAgyParser(): LineParser {
         if (result) {
           const usage = asRecord(result.usage);
           if (usage) {
-            events.push(usageFrom(usage, { input: 'input_tokens', output: 'output_tokens' }));
+            const usageEvent = usageFrom(usage, {
+              input: 'input_tokens',
+              cached: 'cache_read_tokens',
+              inputExcludesCache: true,
+              output: 'output_tokens',
+              reasoning: 'thinking_tokens',
+            });
+            usageEvent.usageScope = 'cumulative';
+            events.push(usageEvent);
           }
           const response = asString(result.response);
           if (!emittedMessage && response !== undefined && response.length > 0) {

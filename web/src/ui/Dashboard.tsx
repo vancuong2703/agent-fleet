@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DashboardAgent, DashboardTool, KeyPool } from '../../../shared/dashboard.js';
+import type { ObservabilitySnapshot } from '../../../shared/observability.js';
 import type { Plan, Run, Task } from '../../../shared/types.js';
 import type { CliWorkspace } from '../cli-workspace.js';
-import type { RunsLoadState } from '../store.js';
-import { Icon } from '../components/Icon.js';
-import { formatGroupName, sortOffers, formatContext, buildDailyTokenSeries } from './model.js';
+import { statusTone, useTaskFileCounts, type RunsLoadState } from '../store.js';
+import { agentNames, formatGroupName, sortOffers, formatContext, buildDailyTokenSeries, compact, creditWindow, duration, elapsed, fileCountLabel, known, quotaRows, rate, toolHealth, useStats } from './model.js';
+import { activeTasks, failedLastDay, hourMinute, lastFinishedAt, latestRun, recentFinished, reviewTasks, stalledRunning, summarizeToday } from './dashboard-data.js';
 import { DailyTokenChart } from './DailyTokenChart.js';
-import { AgentHeader, CheckTime, Gauge, Legend, Meter, Notice, PageHead, Ring, Stats } from './Common.js';
+import { QuotaOverview } from './QuotaOverview.js';
+import { Status } from './JobStatus.js';
+import { Gauge, Logo, Meter, Notice, PageHead, Ring } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, compact, creditWindow, known, quotaRows, toolHealth, useStats } from './model.js';
 
 export function ToolQuota({ tool, expanded = false }: { tool: DashboardTool; expanded?: boolean }) {
   const { t, language } = useLanguage(); const check = tool.lastCheck; const rows = quotaRows(check);
@@ -32,8 +34,8 @@ export function ToolQuota({ tool, expanded = false }: { tool: DashboardTool; exp
 type Translate = (en: string, vi: string) => string;
 const windowLabels: Record<string, [string, string]> = { '5h': ['5-hour', '5 giờ'], day: ['daily', 'ngày'], week: ['weekly', 'tuần'], month: ['monthly', 'tháng'], plan: ['plan', 'gói'] };
 const poolScore = (pool: KeyPool) => known(pool.remainingPct) ? pool.remainingPct : pool.exhausted > 0 ? 0 : 101;
-/** Compact names for the attention rows, where the long title would wrap. */
-const shortNames: Record<string, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', fake: 'Test' };
+/** Compact names for dense rows, where the long title would wrap. */
+const shortNames: Record<string, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', dsh: 'DSH', fake: 'Test' };
 /** One short, data-backed sentence for the "Needs attention" row. */
 function attention(tool: DashboardTool, t: Translate): string {
   const generic = t('Low quota or exhausted pool key', 'Hạn mức thấp hoặc key trong pool cạn'); const check = tool.lastCheck;
@@ -70,12 +72,11 @@ export function ModelRows({ tool, limit = 2 }: { tool: DashboardTool; limit?: nu
 }
 
 export type DashboardCardId =
-  | 'cli:codex'
-  | 'cli:qodercli'
-  | 'cli:agy'
-  | 'cli:opencode'
+  | 'today'
+  | 'running'
   | 'tokens'
-  | 'jobs'
+  | 'perf'
+  | 'recent'
   | 'attention';
 
 export interface DashboardProps {
@@ -88,6 +89,8 @@ export interface DashboardProps {
   onRetryRuns?: () => void;
   onDetails: (agent: DashboardAgent) => void;
   onTask: (id: string) => void;
+  onOpenJobs: () => void;
+  snapshot?: ObservabilitySnapshot | null;
 }
 
 export function Dashboard({
@@ -100,18 +103,64 @@ export function Dashboard({
   onRetryRuns,
   onDetails,
   onTask,
+  onOpenJobs,
+  snapshot,
 }: DashboardProps) {
-  const { t } = useLanguage(); const stats = useStats(7, '', visible); const tools = cli.snapshot?.tools ?? [];
-  const checks = tools.map((tool) => tool.lastCheck?.checkedAt).filter(known);
-  const today = new Date().setHours(0, 0, 0, 0);
-  const todayTasks = tasks.filter(task => task.createdAt >= today);
+  const { t } = useLanguage(); const tools = cli.snapshot?.tools ?? [];
   const allRuns = useMemo(() => Object.values(runsByTask).flat(), [runsByTask]);
   const dailyBins = useMemo(() => buildDailyTokenSeries(allRuns, 7), [allRuns]);
+  const todayTokens = dailyBins[dailyBins.length - 1]?.totalTokens ?? null;
+  const tokensByAgent = useMemo(() => {
+    const sums: Partial<Record<DashboardAgent, number>> = {};
+    for (const bin of dailyBins) for (const [agent, value] of Object.entries(bin.byAgent)) sums[agent as DashboardAgent] = (sums[agent as DashboardAgent] ?? 0) + value;
+    return sums;
+  }, [dailyBins]);
 
+  // Same batching contract as the Jobs list: one poll for every task, re-read on status moves.
+  const statusRevision = useMemo(() => tasks.map(entry => `${entry.id}:${entry.status}:${entry.finishedAt ?? ''}`).join('|'), [tasks]);
+  const hasLive = tasks.some(task => task.status === 'running' || task.status === 'queued');
+  const fileCounts = useTaskFileCounts(visible, hasLive, statusRevision);
+  const stats = useStats(7, '', visible);
+
+  const today = useMemo(() => summarizeToday(tasks, fileCounts.counts), [tasks, fileCounts.counts]);
+  const active = useMemo(() => activeTasks(tasks), [tasks]);
+  const recent = useMemo(() => recentFinished(tasks), [tasks]);
+  const failedRecent = useMemo(() => failedLastDay(tasks), [tasks]);
+  const review = useMemo(() => reviewTasks(tasks), [tasks]);
+  const lastEnd = useMemo(() => lastFinishedAt(tasks), [tasks]);
+  const stalled = useMemo(() => {
+    const byRun = new Map((snapshot?.runs ?? []).map(row => [row.runId, row.silentForMs]));
+    return stalledRunning(tasks, runsByTask, runId => byRun.get(runId));
+  }, [snapshot, tasks, runsByTask]);
   const warnings = tools.filter(tool => ['warn', 'bad'].includes(toolHealth(tool)));
-  const todaySegs = (['running', 'done', 'queued', 'failed', 'merged', 'interrupted'] as const).map(status => ({ status, count: todayTasks.filter(task => task.status === status).length }));
-  const todayLegend = [{ status: 'running', label: t('running', 'đang chạy') }, { status: 'done', label: t('review', 'chờ duyệt') }, { status: 'failed', label: t('failed', 'lỗi') }].map(item => ({ count: todaySegs.find(seg => seg.status === item.status)!.count, label: item.label })).filter(item => item.count > 0);
-  const todayCaption = !todayTasks.length ? t('No jobs today yet', 'Chưa có việc nào hôm nay') : todayLegend.length ? todayLegend.map(item => `${item.count} ${item.label}`).join(' · ') : `${todayTasks.length} ${t('jobs', 'việc')}`;
+
+  // One shared 1s tick, alive only while a task is actually running on a visible page.
+  const hasRunning = active.some(task => task.status === 'running');
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!visible || !hasRunning) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [visible, hasRunning]);
+
+  const queuedCount = today.segs.find(s => s.status === 'queued')?.count ?? 0;
+  const todayLegend = [
+    { count: today.running, label: t('running', 'đang chạy') },
+    { count: today.review, label: t('to review', 'chờ duyệt') },
+    { count: today.done, label: t('done', 'xong') },
+    { count: today.failed, label: t('failed', 'lỗi') },
+    { count: queuedCount, label: t('queued', 'đang chờ') },
+  ].filter(item => item.count > 0);
+  const todayBuckets = [
+    { key: 'running', count: today.running, tone: 'ok' },
+    { key: 'review', count: today.review, tone: 'warn' },
+    { key: 'done', count: today.done, tone: 'ok' },
+    { key: 'failed', count: today.failed, tone: 'bad' },
+    { key: 'queued', count: queuedCount, tone: 'plain' },
+  ].filter(item => item.count > 0);
+  const todayCaption = !today.total ? t('No jobs today yet', 'Chưa có việc nào hôm nay') : todayLegend.length ? todayLegend.map(item => `${item.count} ${item.label}`).join(' · ') : `${today.total} ${t('jobs', 'việc')}`;
+  const attentionCount = warnings.length + failedRecent.length + stalled.length + (review.length ? 1 : 0);
+
   const [focusedCardId, setFocusedCardId] = useState<DashboardCardId | null>(null);
   const focusBtnRefs = useRef<Partial<Record<DashboardCardId, HTMLButtonElement | null>>>({});
   const pointerDownOnFocusBtnRef = useRef(false);
@@ -153,262 +202,218 @@ export function Dashboard({
     setFocusedCardId(null);
   };
 
+  const renderPanel = (id: DashboardCardId, title: string, meta: ReactNode, body: ReactNode, extraClass?: string) => (
+    <section
+      className={`panel${extraClass ? ` ${extraClass}` : ''}${focusedCardId === id ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== id ? ' is-dimmed' : ''}`}
+      data-card-id={id}
+      onFocusCapture={() => {
+        if (pointerDownOnFocusBtnRef.current) return;
+        if (focusedCardId !== null && focusedCardId !== id) setFocusedCardId(id);
+      }}
+      onClick={(e) => handleCardClick(id, e)}
+    >
+      <div className="panel-head-row">
+        <h4>
+          {title}
+          <span className="spacer">{meta}</span>
+        </h4>
+        <button
+          ref={(el) => {
+            focusBtnRefs.current[id] = el;
+          }}
+          type="button"
+          className={`card-focus-btn${focusedCardId === id ? ' active' : ''}`}
+          aria-pressed={focusedCardId === id}
+          aria-label={`${focusedCardId === id ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')} ${title}`}
+          onPointerDown={() => {
+            pointerDownOnFocusBtnRef.current = true;
+          }}
+          onClick={(e) => {
+            pointerDownOnFocusBtnRef.current = false;
+            e.stopPropagation();
+            setFocusedCardId((curr) => (curr === id ? null : id));
+          }}
+        >
+          {focusedCardId === id ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
+        </button>
+      </div>
+      {body}
+    </section>
+  );
+
   return <div className="wrap dashboard-page" data-page="dashboard" onClick={handlePageClick}>
-    <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} actions={<><span className="stamp">{checks.length ? clock(Math.max(...checks)) : '—'}</span><button className={`check-all${cli.checkingAll.active ? ' is-checking' : ''}`} aria-busy={cli.checkingAll.active || undefined} disabled={!tools.length || Boolean(cli.checking) || cli.checkingAll.active} onClick={() => void cli.checkAll()}><svg className="check-pill-beam" aria-hidden="true"><rect pathLength={100} /></svg><span className={cli.checkingAll.active ? 'spin' : ''}><Icon name="refresh" size={16} /></span><span>{cli.checkingAll.active ? `${t('Checking', 'Đang kiểm tra')} ${cli.checkingAll.done}/${cli.checkingAll.total}` : t('Check all', 'Kiểm tra tất cả')}</span></button></>} />
-    {cli.message && <Notice message={cli.message} error={cli.messageKind === 'error'} onRetry={cli.messageKind === 'error' ? () => void cli.checkAll() : undefined} />}
-    {stats.error && <Notice message={stats.error} error onRetry={stats.retry} />}
-    <div className="zones">
-      {tools.map((tool) => {
-        const cardId = `cli:${tool.agent}` as DashboardCardId;
-        const cardLabel = tool.title || agentNames[tool.agent] || tool.agent;
-        const isFocused = focusedCardId === cardId;
-        const isDimmed = focusedCardId !== null && !isFocused;
-        const last = [...tasks].reverse().find((task) => task.agent === tool.agent);
-        return (
-          <article
-            className={`card${isFocused ? ' is-focused' : ''}${isDimmed ? ' is-dimmed' : ''}`}
-            data-card-id={cardId}
-            data-tool={tool.agent}
-            key={tool.agent}
-            aria-busy={cli.checking === tool.agent || undefined}
-            onFocusCapture={() => {
-              if (pointerDownOnFocusBtnRef.current) return;
-              if (focusedCardId !== null && focusedCardId !== cardId) setFocusedCardId(cardId);
-            }}
-            onClick={(e) => handleCardClick(cardId, e)}
-          >
-            <div className="card-head-row">
-              <AgentHeader tool={tool} />
-              <button
-                ref={(el) => {
-                  focusBtnRefs.current[cardId] = el;
-                }}
-                type="button"
-                className={`card-focus-btn${isFocused ? ' active' : ''}`}
-                aria-pressed={isFocused}
-                aria-label={isFocused ? `${t('Unfocus', 'Bỏ tập trung')} ${cardLabel}` : `${t('Focus', 'Tập trung')} ${cardLabel}`}
-                onPointerDown={() => {
-                  pointerDownOnFocusBtnRef.current = true;
-                }}
-                onClick={(e) => {
-                  pointerDownOnFocusBtnRef.current = false;
-                  e.stopPropagation();
-                  setFocusedCardId((curr) => (curr === cardId ? null : cardId));
-                }}
-              >
-                {isFocused ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
-              </button>
-            </div>
-            <div className="statusline" title={tool.lastCheck?.currentModel?.id ?? tool.lastCheck?.plan?.name}>
-              {tool.lastCheck?.currentModel?.label
-                ? `${tool.lastCheck.currentModel.label}${tool.lastCheck.currentModel.effort ? ` · effort ${tool.lastCheck.currentModel.effort}` : ''}`
-                : tool.agent === 'qodercli'
-                  ? (tool.lastCheck?.plan?.name ?? t('Credit-based CLI', 'CLI tính theo credit'))
-                  : tool.agent === 'agy'
-                    ? t('Multi-model quota matrix', 'Ma trận hạn mức đa model')
-                    : tool.agent === 'opencode'
-                      ? ((tool.lastCheck?.keyPools?.length ?? 0) > 0
-                          ? `${tool.lastCheck!.keyPools!.length} ${t('key pool configured', 'key pool đã cấu hình')}`
-                          : t('BYOK multi-provider CLI', 'CLI đa nguồn BYOK'))
-                      : t('Model not reported', 'Chưa đọc được model')}
-            </div>
-            <ToolQuota tool={tool} />
-            {(tool.agent === 'qodercli' || tool.agent === 'opencode') && <ModelRows tool={tool} />}
-            <Stats stats={stats.loaded && !stats.error ? stats.rows.find((row) => row.agent === tool.agent) : undefined} dashboard />
-            <button className="lastjob" disabled={!last} onClick={() => last && onTask(last.id)}>
-              <span className="lj-head">
-                <span className="lj-k">{t('Last job', 'Công việc gần nhất')}</span>
-                <span className={`lj-s ${last?.status === 'failed' ? 'bad' : 'ok'}`}>{last?.status ?? '—'}</span>
-              </span>
-              <span className="lj-t" title={last?.title}>
-                {last ? <><b>{last.id}</b> {last.title}</> : t('No jobs yet', 'Chưa có công việc')}
-              </span>
-            </button>
-            <footer className="foot">
-              <CheckTime tool={tool} />
-              <button
-                className={`btn${cli.checking === tool.agent ? ' is-checking' : ''}`}
-                aria-busy={cli.checking === tool.agent || undefined}
-                disabled={Boolean(cli.checking)}
-                onClick={() => void cli.check(tool.agent)}
-                aria-label={`${t('Check', 'Kiểm tra')} ${tool.title}`}
-              >
-                <svg className="check-pill-beam" aria-hidden="true">
-                  <rect pathLength={100} />
-                </svg>
-                <span className={cli.checking === tool.agent ? 'spin' : ''}>
-                  <Icon name="refresh" size={14} />
-                </span>
-                {cli.checking === tool.agent ? t('Checking…', 'Đang kiểm tra…') : t('Check', 'Kiểm tra')}
-              </button>
-              <button className="btn ghost" onClick={() => onDetails(tool.agent)}>
-                {t('Details', 'Chi tiết')} →
-              </button>
-            </footer>
-          </article>
-        );
-      })}
-      {!cli.snapshot && [0, 1, 2, 3].map(index => <article className="card skeleton-card" key={index}><div /><div /><div /></article>)}
-    </div>
-    <div className="row3">
-      <section
-        className={`panel${focusedCardId === 'tokens' ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== 'tokens' ? ' is-dimmed' : ''}`}
-        data-card-id="tokens"
-        onFocusCapture={() => {
-          if (pointerDownOnFocusBtnRef.current) return;
-          if (focusedCardId !== null && focusedCardId !== 'tokens') setFocusedCardId('tokens');
-        }}
-        onClick={(e) => handleCardClick('tokens', e)}
-      >
-        <div className="panel-head-row">
-          <h4>
-            {t('Tokens per day', 'Token theo ngày')}
-            <span className="spacer">{t('Last 7 days', '7 ngày gần nhất')}</span>
-          </h4>
-          <button
-            ref={(el) => {
-              focusBtnRefs.current['tokens'] = el;
-            }}
-            type="button"
-            className={`card-focus-btn${focusedCardId === 'tokens' ? ' active' : ''}`}
-            aria-pressed={focusedCardId === 'tokens'}
-            aria-label={
-              focusedCardId === 'tokens'
-                ? `${t('Unfocus', 'Bỏ tập trung')} ${t('Tokens per day', 'Token theo ngày')}`
-                : `${t('Focus', 'Tập trung')} ${t('Tokens per day', 'Token theo ngày')}`
-            }
-            onPointerDown={() => {
-              pointerDownOnFocusBtnRef.current = true;
-            }}
-            onClick={(e) => {
-              pointerDownOnFocusBtnRef.current = false;
-              e.stopPropagation();
-              setFocusedCardId((curr) => (curr === 'tokens' ? null : 'tokens'));
-            }}
-          >
-            {focusedCardId === 'tokens' ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
-          </button>
+    <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} />
+    <QuotaOverview tools={tools} onOpen={onDetails} />
+    <div className="row3 dash-row-a">
+      {renderPanel('today', t('Today', 'Hôm nay'), <>{plans.length} {t('projects', 'dự án')}</>, <>
+        <div className="dkpi-hero">
+          <b>{today.total}</b>
+          <small>{t('jobs assigned today', 'việc đã giao hôm nay')}</small>
         </div>
-        <DailyTokenChart bins={dailyBins} runsLoadState={runsLoadState} onRetry={onRetryRuns} />
-      </section>
-      <section
-        className={`panel${focusedCardId === 'jobs' ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== 'jobs' ? ' is-dimmed' : ''}`}
-        data-card-id="jobs"
-        onFocusCapture={() => {
-          if (pointerDownOnFocusBtnRef.current) return;
-          if (focusedCardId !== null && focusedCardId !== 'jobs') setFocusedCardId('jobs');
-        }}
-        onClick={(e) => handleCardClick('jobs', e)}
-      >
-        <div className="panel-head-row">
-          <h4>
-            {t('Jobs today', 'Công việc hôm nay')}
-            <span className="spacer">{plans.length} {t('projects', 'dự án')}</span>
-          </h4>
-          <button
-            ref={(el) => {
-              focusBtnRefs.current['jobs'] = el;
-            }}
-            type="button"
-            className={`card-focus-btn${focusedCardId === 'jobs' ? ' active' : ''}`}
-            aria-pressed={focusedCardId === 'jobs'}
-            aria-label={
-              focusedCardId === 'jobs'
-                ? `${t('Unfocus', 'Bỏ tập trung')} ${t('Jobs today', 'Công việc hôm nay')}`
-                : `${t('Focus', 'Tập trung')} ${t('Jobs today', 'Công việc hôm nay')}`
-            }
-            onPointerDown={() => {
-              pointerDownOnFocusBtnRef.current = true;
-            }}
-            onClick={(e) => {
-              pointerDownOnFocusBtnRef.current = false;
-              e.stopPropagation();
-              setFocusedCardId((curr) => (curr === 'jobs' ? null : 'jobs'));
-            }}
-          >
-            {focusedCardId === 'jobs' ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
-          </button>
-        </div>
-        <div className="kpi">
-          <b>{todayTasks.length}</b>
-          <small>{t('run today', 'việc hôm nay')}</small>
+        <div className="dkpi-grid">
+          <div className="dkpi ok"><b>{today.running}</b><small>{t('running', 'đang chạy')}</small></div>
+          <div className="dkpi warn"><b>{today.review}</b><small>{t('to review', 'chờ duyệt')}</small></div>
+          <div className="dkpi ok"><b>{today.done}</b><small>{t('done / merged', 'xong / đã merge')}</small></div>
+          <div className="dkpi bad"><b>{today.failed}</b><small>{t('failed / timeout', 'lỗi / timeout')}</small></div>
+          <div className="dkpi"><b>{compact(todayTokens)}</b><small>{t('tokens today', 'token hôm nay')}</small></div>
+          <div className="dkpi"><b>{today.files === null ? '—' : today.files}</b><small>{t('files changed', 'file đã sửa')}</small></div>
         </div>
         <div className="stackbar">
-          {todaySegs.map((seg) => {
-            const segTone =
-              seg.count > 0 && seg.status === 'failed'
-                ? 'bad'
-                : seg.count > 0 && (seg.status === 'running' || seg.status === 'merged')
-                ? 'ok'
-                : 'plain';
-            return (
+          {today.total === 0 || todayBuckets.length === 0 ? (
+            <span className="sg plain" style={{ flex: 1 }} />
+          ) : (
+            todayBuckets.map((item) => (
               <span
-                className={`sg ${segTone}`}
-                key={seg.status}
-                style={{ flex: todayTasks.length === 0 ? 1 : Math.max(1, seg.count) }}
-                title={`${seg.count} ${seg.status}`}
+                className={`sg ${item.tone}`}
+                key={item.key}
+                style={{ flex: item.count }}
+                title={`${item.count} ${item.key}`}
               />
+            ))
+          )}
+        </div>
+        <p className="minilegend">{todayCaption}</p>
+      </>)}
+      {renderPanel('running', t('Running', 'Đang chạy'), active.length, active.length ? (
+        <div className="dash-list dash-scroll" role="list" aria-label={t('Running and queued jobs', 'Việc đang chạy và đang chờ')}>
+          {active.map(task => {
+            const run = latestRun(runsByTask[task.id]);
+            const count = fileCounts.counts[task.id];
+            return (
+              <button key={task.id} type="button" className="dash-task" role="listitem" onClick={() => onTask(task.id)} title={task.title}>
+                <Logo agent={task.agent} small />
+                <span className="dash-task-main">
+                  <span className="dash-task-title">{task.title}</span>
+                  <span className="dash-task-meta">
+                    {task.status === 'running' ? elapsed(run?.startedAt, now) : t('queued', 'đang chờ')}
+                    {count ? ` · ${fileCountLabel(count)} ${t('files', 'file')}` : ''}
+                    {run?.model ? ` · ${run.model}` : ''}
+                  </span>
+                </span>
+                <span className={`badge ${statusTone(task.status)}`}>{task.status === 'running' ? t('Running', 'Đang chạy') : t('Queued', 'Đang chờ')}</span>
+              </button>
             );
           })}
         </div>
-        <p className="minilegend">{todayCaption}</p>
-      </section>
-
-      <section
-        className={`panel${focusedCardId === 'attention' ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== 'attention' ? ' is-dimmed' : ''}`}
-        data-card-id="attention"
-        onFocusCapture={() => {
-          if (pointerDownOnFocusBtnRef.current) return;
-          if (focusedCardId !== null && focusedCardId !== 'attention') setFocusedCardId('attention');
-        }}
-        onClick={(e) => handleCardClick('attention', e)}
-      >
-        <div className="panel-head-row">
-          <h4>
-            {t('Needs attention', 'Cần chú ý')}
-            <span className="spacer">{warnings.length}</span>
-          </h4>
-          <button
-            ref={(el) => {
-              focusBtnRefs.current['attention'] = el;
-            }}
-            type="button"
-            className={`card-focus-btn${focusedCardId === 'attention' ? ' active' : ''}`}
-            aria-pressed={focusedCardId === 'attention'}
-            aria-label={
-              focusedCardId === 'attention'
-                ? `${t('Unfocus', 'Bỏ tập trung')} ${t('Needs attention', 'Cần chú ý')}`
-                : `${t('Focus', 'Tập trung')} ${t('Needs attention', 'Cần chú ý')}`
-            }
-            onPointerDown={() => {
-              pointerDownOnFocusBtnRef.current = true;
-            }}
-            onClick={(e) => {
-              pointerDownOnFocusBtnRef.current = false;
-              e.stopPropagation();
-              setFocusedCardId((curr) => (curr === 'attention' ? null : 'attention'));
-            }}
-          >
-            {focusedCardId === 'attention' ? t('Unfocus', 'Bỏ tập trung') : t('Focus', 'Tập trung')}
-          </button>
+      ) : (
+        <div className="dash-empty">
+          <p>{t('Nothing running right now', 'Không có việc nào đang chạy')}</p>
+          {lastEnd !== null && <p className="minilegend">{t('Last run finished at', 'Lần chạy gần nhất kết thúc lúc')} {hourMinute(lastEnd)}</p>}
         </div>
-        <ul className="attn">
-          {warnings.map((tool) => (
-            <li key={tool.agent}>
-              <i className={`dot ${toolHealth(tool)}`} />
-              <span className="at-t">
-                <b>{shortNames[tool.agent] ?? tool.title}</b> · {attention(tool, t)}
-              </span>
-              <button className="attn-open" onClick={() => onDetails(tool.agent)}>
-                {t('Open', 'Mở')}
+      ), active.length === 0 ? 'is-idle' : undefined)}
+      {renderPanel('tokens', t('Tokens per day', 'Token theo ngày'), t('Last 7 days', '7 ngày gần nhất'),
+        <DailyTokenChart bins={dailyBins} runsLoadState={runsLoadState} onRetry={onRetryRuns} />)}
+    </div>
+    <div className="row3 dash-row-b">
+      {renderPanel('perf', t('Performance · 7 days', 'Hiệu suất 7 ngày'), t('by agent', 'theo agent'), stats.error ? (
+        <Notice message={t('Could not read the stats', 'Không đọc được thống kê')} error onRetry={stats.retry} />
+      ) : !stats.loaded ? (
+        <p className="minilegend">{t('Loading…', 'Đang tải…')}</p>
+      ) : stats.rows.length ? (
+        <div className="dash-scroll">
+          <table className="perf-table" aria-label={t('Agent performance over the last 7 days', 'Hiệu suất agent trong 7 ngày')}>
+            <thead>
+              <tr>
+                <th>{t('Agent', 'Agent')}</th>
+                <th>{t('Jobs', 'Việc')}</th>
+                <th>{t('Success', 'Thành công')}</th>
+                <th>{t('Avg time', 'Thời gian TB')}</th>
+                <th>{t('Tokens', 'Token')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.rows.map(row => (
+                <tr key={row.agent}>
+                  <td><span className="perf-agent" title={agentNames[row.agent]}><Logo agent={row.agent} small />{shortNames[row.agent] ?? row.agent}</span></td>
+                  <td>{row.runs}</td>
+                  <td>{rate(row.successRate)}</td>
+                  <td>{duration(row.avgDurationMs)}</td>
+                  <td>{compact(tokensByAgent[row.agent as DashboardAgent] ?? null)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="dash-empty"><p>{t('No runs in the last 7 days', 'Chưa có lượt chạy trong 7 ngày qua')}</p></div>
+      ))}
+      {renderPanel('recent', t('Recent jobs', 'Việc gần đây'), recent.length, recent.length ? (
+        <div className="dash-list dash-scroll" role="list" aria-label={t('Recently finished jobs', 'Việc vừa kết thúc')}>
+          {recent.map(task => {
+            const run = latestRun(runsByTask[task.id]);
+            const count = fileCounts.counts[task.id];
+            return (
+              <button key={task.id} type="button" className="dash-task" role="listitem" onClick={() => onTask(task.id)} title={task.title}>
+                <Logo agent={task.agent} small />
+                <span className="dash-task-main">
+                  <span className="dash-task-title">{task.title}</span>
+                  <span className="dash-task-meta">
+                    {duration(run?.durationMs)}
+                    {count ? (
+                      <>
+                        {` · ${count.files} ${t('files', 'file')} · `}
+                        <span className="diff-add">+{count.added}</span> <span className="diff-del">−{count.removed}</span>
+                      </>
+                    ) : ''}
+                  </span>
+                </span>
+                <span className="dash-task-status"><Status task={task} /></span>
               </button>
-            </li>
-          ))}
-        </ul>
-        {!warnings.length && (
-          <p className="minilegend">{t('No warnings in the latest checks.', 'Chưa có cảnh báo trong lần kiểm tra gần nhất.')}</p>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="dash-empty"><p>{t('No finished jobs yet', 'Chưa có việc nào kết thúc')}</p></div>
+      ))}
+      {renderPanel('attention', t('Needs attention', 'Cần chú ý'), attentionCount, <>
+        {attentionCount > 0 && (
+          <ul className="attn dash-scroll">
+            {warnings.map((tool) => (
+              <li key={tool.agent}>
+                <i className={`dot ${toolHealth(tool)}`} />
+                <span className="at-t">
+                  <b>{shortNames[tool.agent] ?? tool.title}</b> · {attention(tool, t)}
+                </span>
+                <button className="attn-open" onClick={() => onDetails(tool.agent)}>
+                  {t('Open', 'Mở')}
+                </button>
+              </li>
+            ))}
+            {failedRecent.map(task => (
+              <li key={task.id}>
+                <i className="dot bad" />
+                <span className="at-t" title={task.title}>
+                  <b>{task.title}</b> · {task.status === 'timeout' ? t('timed out', 'timeout') : t('failed', 'lỗi')} {task.finishedAt !== null ? hourMinute(task.finishedAt) : ''}
+                </span>
+                <button className="attn-open" onClick={() => onTask(task.id)}>
+                  {t('Open', 'Mở')}
+                </button>
+              </li>
+            ))}
+            {stalled.map(task => (
+              <li key={`stalled-${task.id}`}>
+                <i className="dot warn" />
+                <span className="at-t" title={task.title}>
+                  <b>{task.title}</b> · {t('no recent progress', 'không có tiến triển')}
+                </span>
+                <button className="attn-open" onClick={() => onTask(task.id)}>
+                  {t('Open', 'Mở')}
+                </button>
+              </li>
+            ))}
+            {review.length > 0 && (
+              <li key="review">
+                <i className="dot warn" />
+                <span className="at-t"><b>{review.length}</b> {t('jobs to review', 'việc chờ duyệt')}</span>
+                <button className="attn-open" onClick={onOpenJobs}>{t('Open Jobs', 'Mở Jobs')}</button>
+              </li>
+            )}
+          </ul>
         )}
-      </section></div>
-    <div className="noterow"><p className="tablenote">{t('Each card is one tool zone. The dot shows the latest quota and key health.', 'Mỗi thẻ là một công cụ. Chấm trạng thái theo lần kiểm tra hạn mức và key gần nhất.')}</p><Legend /></div>
+        {attentionCount === 0 && (
+          <p className="dash-all-ok"><span className="ok-check" aria-hidden="true">✓</span>{t('All clear', 'Mọi thứ ổn')}</p>
+        )}
+      </>, attentionCount <= 1 ? 'is-compact' : undefined)}
+    </div>
   </div>;
 }

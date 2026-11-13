@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { PtyManager } from '../../server/pty.js';
+import childProcess from 'node:child_process';
 
 let root: string;
 let manager: PtyManager;
@@ -19,6 +20,15 @@ afterEach(async () => {
 });
 
 describe('PtyManager', () => {
+  test('closing a Windows terminal does not fork the visible console-list helper', async () => {
+    const fork = childProcess.fork;
+    const calls = vi.spyOn(childProcess, 'fork').mockImplementation(((file, args, options) => fork(file, args, { ...options, windowsHide: true })) as typeof childProcess.fork);
+    const session = manager.openTarget('hidden-cleanup', { cmd: process.execPath, args: ['-e', 'console.log("READY");setInterval(()=>{},1000)'], cwd: root });
+    let output = ''; session.onData(chunk => output += chunk);
+    await vi.waitFor(() => expect(output).toContain('READY'), { timeout: 5000 });
+    await manager.kill('hidden-cleanup');
+    expect(calls.mock.calls.filter(([file]) => String(file).includes('conpty_console_list_agent'))).toHaveLength(0);
+  }, 10_000);
   test('kill(taskId) waits for exit, releases its slot and ignores missing sessions', async () => {
     const session = manager.open('t-target');
     const exit = vi.fn();

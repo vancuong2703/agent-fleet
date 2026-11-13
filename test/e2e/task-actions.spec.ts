@@ -21,7 +21,7 @@ async function selectedTask(page: Page, title: string, brief = 'Task action regr
   const task = await taskResponse.json() as Task;
   if (wait) {
     const response = await page.request.post('/api/wait', { data: { ids: [task.id], timeoutMs: 10_000 } });
-    expect((await response.json() as TaskResult[])[0]?.task.status).toBe('done');
+    expect((await response.json() as TaskResult[])[0]?.task.status).toBe('review');
   }
   await page.getByRole('button', { name: 'Công việc', exact: true }).click();
   await page.getByRole('button', { name: title, exact: false }).click();
@@ -150,6 +150,22 @@ test('running terminal takeover explains that the agent stops and can be cancell
   } finally {
     await page.request.post(`/api/tasks/${task.id}/stop`, { data: {} });
   }
+});
+
+test('a passing review run merges without force', async ({ page }) => {
+  await selectedTask(page, 'Review merge flow');
+  let body: unknown;
+  await page.route('**/api/tasks/*/merge', async route => {
+    body = route.request().postDataJSON();
+    // Do not commit fake.txt into the shared base repo: later specs diff against it.
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Merge nhánh này?');
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(body).toEqual({});
 });
 
 test('actions and confirmation fit three widths in both themes', async ({ page }) => {

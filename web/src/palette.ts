@@ -7,7 +7,7 @@ import { statusLabel } from './store.js';
  * and the action payloads can be tested without a DOM (vitest runs in `node`).
  */
 
-export type PaletteView = 'dashboard' | 'terminal' | 'tasks' | 'compare' | 'usage' | 'guide' | 'connections';
+export type PaletteView = 'dashboard' | 'agents' | 'terminal' | 'tasks' | 'compare' | 'usage' | 'guide' | 'connections';
 export type PaletteTheme = 'light' | 'dark' | 'system';
 
 export type PaletteAction =
@@ -38,9 +38,10 @@ export const PALETTE_AGENTS: Array<{ id: DashboardAgent; label: string }> = [
 
 const VIEWS: Array<{ id: PaletteView; label: string; hint: string }> = [
   { id: 'dashboard', label: 'Bảng điều khiển', hint: 'Màn hình' },
+  { id: 'agents', label: 'Agent CLI', hint: 'Màn hình' },
   { id: 'terminal', label: 'Terminal', hint: 'Màn hình' },
   { id: 'tasks', label: 'Công việc', hint: 'Màn hình' },
-  { id: 'compare', label: 'So sánh agent', hint: 'Màn hình' },
+  { id: 'compare', label: 'Đánh giá', hint: 'Màn hình' },
   { id: 'usage', label: 'Tài nguyên & sử dụng', hint: 'Màn hình' },
   { id: 'guide', label: 'Hướng dẫn leader', hint: 'Kết nối và giao việc' },
   { id: 'connections', label: 'Công cụ kết nối', hint: 'Màn hình' },

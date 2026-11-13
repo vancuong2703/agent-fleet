@@ -19,29 +19,41 @@ const MISSING_REASON = 'chưa cài';
  * A missing or non-existent bin is reported as `chưa cài`; a bin that fails to
  * run (bad permissions, crash, timeout) reports the CLI error text instead.
  */
-export function detectCli(bin: string | null | undefined): Promise<DetectResult> {
+export function detectCli(
+  bin: string | null | undefined,
+  args?: string[],
+  env?: Record<string, string>,
+): Promise<DetectResult> {
   if (!bin || !existsSync(bin)) {
     return Promise.resolve({ ok: false, reason: MISSING_REASON });
   }
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      ['--version'],
-      { timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        if (error) {
-          const text = firstLine(stderr) || firstLine(error.message) || 'lỗi không rõ';
-          resolve({ ok: false, reason: text });
-          return;
-        }
-        const version = firstLine(stdout);
-        resolve(
-          version
-            ? { ok: true, version }
-            : { ok: false, reason: 'không đọc được phiên bản' },
-        );
-      },
-    );
+    try {
+      execFile(
+        bin,
+        args ?? ['--version'],
+        {
+          timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8',
+          ...(env ? { env: { ...process.env, ...env } } : {}),
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const text = firstLine(stderr) || firstLine(error.message) || 'lỗi không rõ';
+            resolve({ ok: false, reason: text });
+            return;
+          }
+          const version = firstLine(stdout);
+          resolve(
+            version
+              ? { ok: true, version }
+              : { ok: false, reason: 'không đọc được phiên bản' },
+          );
+        },
+      );
+    } catch (error) {
+      const text = firstLine(error instanceof Error ? error.message : String(error)) || 'lỗi không rõ';
+      resolve({ ok: false, reason: text });
+    }
   });
 }
 
@@ -82,14 +94,27 @@ export function asNumber(value: unknown): number | undefined {
  */
 export function usageFrom(
   record: Record<string, unknown>,
-  keys: { input?: string; output?: string; cost?: string },
+  keys: { input?: string; output?: string; cost?: string; cached?: string; reasoning?: string; inputExcludesCache?: boolean },
 ): Extract<FleetEvent, { kind: 'usage' }> {
   const event: Extract<FleetEvent, { kind: 'usage' }> = { kind: 'usage' };
   const inputTokens = keys.input === undefined ? undefined : asNumber(record[keys.input]);
   const outputTokens = keys.output === undefined ? undefined : asNumber(record[keys.output]);
+  const cachedInputTokens = keys.cached === undefined ? undefined : asNumber(record[keys.cached]);
+  const reasoningTokens = keys.reasoning === undefined ? undefined : asNumber(record[keys.reasoning]);
   const costUsd = keys.cost === undefined ? undefined : asNumber(record[keys.cost]);
   if (inputTokens !== undefined) event.inputTokens = inputTokens;
+  if (cachedInputTokens !== undefined) event.cachedInputTokens = cachedInputTokens;
+  if (keys.inputExcludesCache) {
+    // Normalize CLI-exclusive input to Fleet's inclusive storage convention.
+    if (inputTokens !== undefined && cachedInputTokens !== undefined) event.inputTokens = inputTokens + cachedInputTokens;
+    event.inputIncludesCache = true;
+  }
   if (outputTokens !== undefined) event.outputTokens = outputTokens;
+  if (reasoningTokens !== undefined) event.reasoningTokens = reasoningTokens;
   if (costUsd !== undefined) event.costUsd = costUsd;
+  // Qoder reports zeros when it has no token accounting; those must stay unreported so the meter can fill them in.
+  if ([inputTokens, cachedInputTokens, outputTokens, reasoningTokens].some((value) => value !== undefined && value > 0)) {
+    event.tokenSource = 'reported';
+  }
   return event;
 }

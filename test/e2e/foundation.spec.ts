@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { setTheme } from './nav-helpers.js';
+import { openAgents, setTheme } from './nav-helpers.js';
 
 test.beforeEach(async ({ page }) => {
   const tools = [['codex', 'Codex'], ['qodercli', 'Qoder'], ['agy', 'Antigravity'], ['opencode', 'OpenCode']].map(([agent, title]) => ({ agent, title, installed: false, configuredBin: null, lastCheck: null, suggestions: [] }));
@@ -11,7 +11,12 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/stats?**', route => route.fulfill({ json: [] }));
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
   await page.goto(`/auth?token=${encodeURIComponent(token)}`);
-  await expect(page.locator('.zones > .card[data-tool]')).toHaveCount(4);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .zones > .card[data-tool]')).toHaveCount(4);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Tìm lệnh' }).fill('Bảng điều khiển');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.dashboard-page')).toBeVisible();
 });
 
 for (const theme of ['light', 'dark'] as const) for (const width of [375, 768, 1440]) {
@@ -32,19 +37,25 @@ for (const theme of ['light', 'dark'] as const) for (const width of [375, 768, 1
       const toggle = page.getByRole('button', { name: 'Mở điều hướng', exact: true });
       await expect(toggle).toBeVisible();
       await toggle.click();
-      await expect(page.getByRole('button', { name: 'So sánh agent', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Đánh giá', exact: true })).toBeVisible();
       await expect(page.locator('.workspace-sidebar')).toBeInViewport();
       await page.keyboard.press('Escape');
       await expect(toggle).toBeFocused();
     }
-    await expect(page.getByRole('button', { name: 'VI', exact: true })).toBeInViewport();
-    await expect(page.getByRole('button', { name: 'Giao diện', exact: true })).toBeInViewport();
+    const settingsModal = page.locator('.appearance-popover');
+    await page.locator('.appearance-trigger').click();
+    await expect(settingsModal).toBeVisible();
+    await expect(settingsModal.getByRole('button', { name: 'VI', exact: true })).toBeInViewport();
+    await expect(settingsModal.getByRole('button', { name: 'Giao diện', exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(settingsModal).toBeHidden();
     await page.screenshot({ path: info.outputPath(`foundation-${width}-${theme}.png`), animations: 'disabled' });
   });
 }
 
 test('dark vendor chips keep substantial brand ink above 3:1 contrast', async ({ page }) => {
   await setTheme(page, 'dark');
+  await openAgents(page);
   for (const agent of ['qodercli', 'opencode']) {
     const result = await page.locator(`[data-tool="${agent}"] .card-top .logo`).evaluate(async chip => {
       const img = chip.querySelector('img')!; await img.decode();

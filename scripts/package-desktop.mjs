@@ -68,7 +68,8 @@ for (const [name, library] of Object.entries(dotnetAssets.libraries ?? {})) {
 const bundle = await build({
   absWorkingDir: workspace,
   entryPoints: ['server/main.ts'],
-  outfile: path.join(app, 'server/main.js'),
+  outdir: path.join(app, 'server'),
+  splitting: true,
   bundle: true,
   platform: 'node',
   target: 'node24',
@@ -86,9 +87,17 @@ const cliBundle = await build({
   banner: { js: "import { createRequire as __fleetCreateRequire } from 'node:module'; const require = __fleetCreateRequire(import.meta.url);" },
 });
 mkdirSync(path.join(app, 'docs'), { recursive: true });
+mkdirSync(path.join(app, 'shared'), { recursive: true });
+cpSync(path.join(workspace, 'shared/model-prices.json'), path.join(app, 'shared/model-prices.json'));
 for (const guide of ['leader-guide.md', 'agent-cli-guide.md']) {
   cpSync(path.join(workspace, 'docs', guide), path.join(app, 'docs', guide));
 }
+// Ship the separate native DSH frontend beside Fleet; it uses runtime/node.exe.
+const dshChat = path.join(workspace, 'plugins/dsh-chat');
+if (existsSync(dshChat)) cpSync(dshChat, path.join(output, 'plugins/dsh-chat'), {
+  recursive: true,
+  filter: file => !['test', 'node_modules'].includes(path.basename(file)),
+});
 const manifest = JSON.parse(readFileSync(path.join(workspace, 'package.json'), 'utf8'));
 writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: 'agent-fleet-desktop-runtime', version: manifest.version, private: true, type: 'module' }, null, 2));
 const deployed = [];

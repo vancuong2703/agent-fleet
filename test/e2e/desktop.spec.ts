@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { setTheme } from './nav-helpers.js';
+import { openAgents, setTheme } from './nav-helpers.js';
 
 test.beforeEach(async ({ page }) => {
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
@@ -17,20 +17,42 @@ async function createFakeTask(page: Page, title: string) {
   return task;
 }
 
+async function openSettings(page: Page) {
+  const modal = page.locator('.appearance-popover');
+  if (!(await modal.isVisible())) {
+    await page.locator('.appearance-trigger').click();
+    await expect(modal).toBeVisible();
+  }
+  return modal;
+}
+
+async function closeSettings(page: Page) {
+  const modal = page.locator('.appearance-popover');
+  if (await modal.isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+  }
+}
+
 test('the single theme control cycles light, dark, system and persists the preference', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const theme = page.getByRole('button', { name: 'Giao diện', exact: true });
+  let modal = await openSettings(page);
+  const theme = modal.getByRole('button', { name: 'Giao diện', exact: true });
   await expect(theme).toHaveCount(1);
   await expect(theme).toContainText('Sáng');
   await theme.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await closeSettings(page);
   await page.reload();
-  await expect(theme).toContainText('Tối');
+  modal = await openSettings(page);
+  const reloadedTheme = modal.getByRole('button', { name: 'Giao diện', exact: true });
+  await expect(reloadedTheme).toContainText('Tối');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await theme.click();
-  await expect(theme).toContainText('Hệ thống');
+  await reloadedTheme.click();
+  await expect(reloadedTheme).toContainText('Hệ thống');
+  await closeSettings(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await page.evaluate(() => localStorage.getItem('fleet.theme'))).toBe('system');
@@ -46,7 +68,9 @@ test('desktop restores its native theme and sends updated preferences to the hos
   });
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  const modal = await openSettings(page);
+  await modal.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await closeSettings(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await page.evaluate(() => (window as unknown as { nativeThemeMessages: unknown[] }).nativeThemeMessages)).toContainEqual({ type: 'fleet:set-theme', theme: 'system' });
@@ -57,7 +81,8 @@ test('dashboard is the default entry and never runs CLI checks on open', async (
   page.on('request', entry => { if (entry.method() === 'POST' && entry.url().includes('/api/dashboard/check')) probes.push(entry.url()); });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Bảng điều khiển', exact: true })).toBeVisible();
-  await expect(page.locator('.zones > .card[data-tool]')).toHaveCount(4);
+  await openAgents(page);
+  await expect(page.locator('.agents-page .zones > .card[data-tool]')).toHaveCount(5);
   await page.getByRole('button', { name: 'Công việc', exact: true }).click();
   await expect(page.locator('.jobs-page')).toBeVisible();
   await expect(page.locator('.dashboard-host')).toBeHidden();
@@ -66,7 +91,8 @@ test('dashboard is the default entry and never runs CLI checks on open', async (
 
 test('hardware toggle changes the actual widget and view style survives reload', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 940 });
-  const hardware = page.getByRole('button', { name: 'Phần cứng', exact: true });
+  const modal = await openSettings(page);
+  const hardware = modal.getByRole('button', { name: 'Phần cứng', exact: true });
   await expect(page.locator('#resStrip')).toBeVisible();
   await hardware.click();
   await expect(hardware).toHaveAttribute('aria-pressed', 'false');
@@ -74,9 +100,9 @@ test('hardware toggle changes the actual widget and view style survives reload',
   await hardware.click();
   await expect(page.locator('#resStrip')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'plain');
-  await page.getByRole('button', { name: 'Diện mạo', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Tuỳ chỉnh diện mạo' }).getByRole('button', { name: 'Giấy ấm', exact: true }).click();
+  await modal.getByRole('button', { name: 'Giấy ấm', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
+  await closeSettings(page);
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
   await setTheme(page, 'dark');
@@ -93,7 +119,7 @@ test('jobs show real vendor marks and keep title and status in distinct cells', 
   });
   await page.reload();
   await page.getByRole('button', { name: 'Công việc', exact: true }).click();
-  const row = page.locator('.table.jobs tbody tr').filter({ hasText: 'Vendor identity smoke' });
+  const row = page.locator('.table.jobs tbody tr.job-row').filter({ hasText: 'Vendor identity smoke' });
   await expect(row.locator('.logo img')).toHaveCount(1);
   await expect(row.locator('.logo img')).toHaveJSProperty('complete', true);
   await row.getByRole('button', { name: 'Vendor identity smoke', exact: true }).click();

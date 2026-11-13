@@ -44,3 +44,8 @@ button.chip[aria-pressed="true"], button.chip.active { background: var(--accent-
 
 /* caption under a table: units + which column follows the time window */
 .tablenote { margin: 10px 0 0; font: 450 0.75rem/1.45 var(--sans); color: var(--muted); }
+
+@media (min-width: 1600px) {
+  .connections-page .guide-connection { padding: 18px 22px; margin-bottom: 18px; }
+  .connections-page .conn-empty { padding: 48px 28px; }
+}

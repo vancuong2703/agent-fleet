@@ -3,6 +3,16 @@ import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } fro
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
 
 /**
+ * Sandbox options so a Fleet worktree is usable: network, so `npm ci` can
+ * install the worktree's dependencies. Committing is not needed: Codex keeps
+ * `.git` read-only even when it is passed with `--add-dir` (verified on
+ * codex-cli 0.167), and `TaskService.merge` commits the worktree itself.
+ */
+export function codexSandboxArgs(): string[] {
+  return ['-c', 'sandbox_workspace_write.network_access=true'];
+}
+
+/**
  * codex 0.166 JSONL:
  *   thread.started{thread_id}                  → session
  *   item.started|item.completed{agent_message} → message
@@ -52,7 +62,12 @@ function parseCodexLine(line: string, stream: 'stdout' | 'stderr'): FleetEvent[]
       const usage = asRecord(record.usage);
       return usage === null
         ? [rawEvent(line, stream)]
-        : [usageFrom(usage, { input: 'input_tokens', output: 'output_tokens' })];
+        : [usageFrom(usage, {
+            input: 'input_tokens',
+            cached: 'cached_input_tokens',
+            output: 'output_tokens',
+            reasoning: 'reasoning_output_tokens',
+          })];
     }
     default:
       return [rawEvent(line, stream)];
@@ -78,6 +93,7 @@ export const codexAdapter: AgentAdapter = {
         'workspace-write',
         '-C',
         i.cwd,
+        ...codexSandboxArgs(),
         ...i.extraArgs,
         ...(i.sessionId ? ['resume', i.sessionId] : []),
         '-',

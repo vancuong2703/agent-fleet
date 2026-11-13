@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import type { DashboardCheck, DashboardSnapshot } from '../../shared/dashboard.js';
 import type { AgentStats } from '../../web/src/api.js';
 import type { Task, Run } from '../../shared/types.js';
+import { stubEval } from './eval-fixture.js';
 
 /** Synthetic values from the OpenCode reference, used only for visual comparisons. */
 export async function referenceFixture(page: Page) {
@@ -30,9 +31,9 @@ export async function referenceFixture(page: Page) {
   ];
   const titles = ['Add jobs page', 'Refactor quota parser', 'Fix context overflow', 'Write e2e tests', 'Migrate auth store', 'Docs: web demo'];
   const agents: Task['agent'][] = ['codex', 'qodercli', 'agy', 'opencode', 'codex', 'qodercli'];
-  const statuses: Task['status'][] = ['running', 'done', 'merged', 'queued', 'failed', 'taken_over'];
+  const statuses: Task['status'][] = ['running', 'review', 'merged', 'queued', 'failed', 'taken_over'];
   const tasks: Task[] = titles.map((title, index) => ({ id: `t-ref-${4821 - index}`, planId: 'p-reference', title, agent: agents[index], status: statuses[index], branch: `fleet/reference/${index}`, worktreePath: `C:\\fixture\\worktrees\\${index}`, checkCmd: 'node check.cjs', createdAt: Date.now() - index * 300000, finishedAt: index ? Date.now() : null }));
-  const runs: Run[] = tasks.map((task, index) => ({ id: `r-ref-${index}`, taskId: task.id, agent: task.agent, attempt: 1, brief: `Build ${task.title}. Keep the scope small and run the check.`, note: null, status: task.status === 'merged' ? 'done' : task.status as Run['status'], pid: null, exitCode: index ? 0 : null, startedAt: task.createdAt, endedAt: task.finishedAt, durationMs: index ? 42000 : null, checkPassed: index ? true : null, inputTokens: 120000 + index * 1000, outputTokens: 3000, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null }));
+  const runs: Run[] = tasks.map((task, index) => ({ id: `r-ref-${index}`, taskId: task.id, agent: task.agent, model: null, attempt: 1, brief: `Build ${task.title}. Keep the scope small and run the check.`, note: null, status: task.status === 'merged' || task.status === 'review' ? 'done' : task.status as Run['status'], pid: null, exitCode: index ? 0 : null, startedAt: task.createdAt, endedAt: task.finishedAt, durationMs: index ? 42000 : null, checkPassed: index ? true : null, inputTokens: 120000 + index * 1000, outputTokens: 3000, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null }));
   await page.route('**/api/dashboard', route => route.fulfill({ json: { generatedAt: time, tools, terminalSessions: [] } }));
   await page.route('**/api/stats**', route => route.fulfill({ json: stats }));
   await page.route('**/api/plans', route => route.fulfill({ json: [{ id: 'p-reference', name: 'agent-fleet', slug: 'agent-fleet', repoPath: 'C:\\fixture', baseBranch: 'main', createdAt: time }] }));
@@ -40,5 +41,6 @@ export async function referenceFixture(page: Page) {
   await page.route(/\/api\/tasks\/t-ref-\d+\/runs$/, route => route.fulfill({ json: runs.filter(run => route.request().url().includes(run.taskId)) }));
   await page.route(/\/api\/runs\/r-ref-\d+\/events(?:\?.*)?$/, route => { const id = /r-ref-\d+/.exec(route.request().url())![0]; return route.fulfill({ json: [{ runId: id, seq: 1, ts: time, event: { kind: 'message', text: 'plan: 1 step · 2 files\nread source and inspect the reference\ncheck: npx tsc --noEmit → OK\nreview: 0 blockers, 2 nits' } }] }); });
   await page.route(/\/api\/tasks\/t-ref-\d+\/diff$/, route => route.fulfill({ json: { files: [{ path: 'web/src/ui/Jobs.tsx', added: 46, removed: 0 }], patch: 'diff --git a/web/src/ui/Jobs.tsx b/web/src/ui/Jobs.tsx\n--- a/web/src/ui/Jobs.tsx\n+++ b/web/src/ui/Jobs.tsx\n@@ -0,0 +1 @@\n+export const reference = true;\n' } }));
+  await stubEval(page);
   return { tools, stats, tasks };
 }

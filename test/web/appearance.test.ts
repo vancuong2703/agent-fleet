@@ -190,20 +190,44 @@ describe('T2: Appearance preferences and normalization', () => {
 });
 
 describe('T2: AppearanceMenu UI component', () => {
-  test('renders trigger button with accessible attributes and label', () => {
+  test('renders rotating settings trigger button with accessible attributes and label', () => {
     const html = renderToStaticMarkup(createElement(AppearanceMenu, { defaultOpen: false }));
     expect(html).toContain('appearance-trigger');
+    expect(html).toContain('settings-trigger');
+    expect(html).toContain('settings-gear');
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('Diện mạo');
+    expect(html).toContain('Cài đặt');
     expect(html).not.toContain('appearance-popover');
+    expect(html).not.toContain('settings-modal');
+    expect(html).not.toContain('settings-backdrop');
   });
 
-  test('when open, renders dialog with all options, controls, and Vietnamese diacritics sample', () => {
+  test('when open, renders centered modal dialog with grouped Language, Theme, Hardware, and Appearance controls', () => {
     const html = renderToStaticMarkup(createElement(AppearanceMenu, { defaultOpen: true }));
+    expect(html).toContain('settings-backdrop');
+    expect(html).toContain('settings-modal');
     expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-label="Tuỳ chỉnh diện mạo"');
     expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-label="Đóng cài đặt"');
+
+    // Language group
+    expect(html).toContain('aria-label="Ngôn ngữ"');
+    expect(html).toContain('>EN<');
+    expect(html).toContain('>VI<');
+
+    // Hardware toggle
+    expect(html).toContain('id="resToggle"');
+    expect(html).toContain('aria-label="Phần cứng"');
+
+    // Theme controls
+    expect(html).toContain('aria-label="Giao diện"');
+    expect(html).toContain('aria-label="Chế độ giao diện"');
+    expect(html).toContain('Sáng');
+    expect(html).toContain('Tối');
+    expect(html).toContain('Hệ thống');
 
     // Surface styles
     expect(html).toContain('Nền sáng');
@@ -230,6 +254,17 @@ describe('T2: AppearanceMenu UI component', () => {
 
     // Reset button
     expect(html).toContain('Khôi phục mặc định');
+  });
+
+  test('supports English props standalone without LanguageProvider', () => {
+    const html = renderToStaticMarkup(
+      createElement(AppearanceMenu, { defaultOpen: true, language: 'en', theme: 'dark', hardware: false }),
+    );
+    expect(html).toContain('Settings');
+    expect(html).toContain('aria-label="Appearance settings"');
+    expect(html).toContain('aria-label="Language"');
+    expect(html).toContain('aria-label="Hardware"');
+    expect(html).toContain('aria-label="Theme"');
   });
 
   test('when dark mode is active, surface buttons are disabled and explanation note is displayed', () => {

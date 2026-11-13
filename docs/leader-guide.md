@@ -175,6 +175,56 @@ Ví dụ cho `node check.cjs`, ghép phần này vào mục `agents.agy` trong
 phép; cấu hình `extraArgs` áp dụng cho mọi task AGY dùng server đó. Khởi động
 lại fleet server để nạp cấu hình. Không cần bật bỏ qua toàn bộ kiểm tra quyền.
 
+## Chấm điểm sau khi review (từ 2.7.15)
+
+Timeout mặc định mỗi lượt là **60 phút**, idle 10 phút và lệnh mạng 5 phút.
+`timeouts` đã cấu hình tường minh vẫn được giữ. Fleet chèn hạn giờ thực tế vào
+prompt ban đầu và prompt chạy tiếp; `fleet wait --timeout` chỉ giới hạn thời
+gian chờ của lệnh, không đổi hạn giờ của agent.
+
+Sau khi đọc diff và kiểm tra kết quả, leader ghi điểm **0–10** và số lỗi mình
+phát hiện; trạng thái task `review` tự nó không có nghĩa là run đã thành công:
+
+```powershell
+fleet review <taskId> --score 8 --defects 2 --verdict partial --category ui --note "Cần sửa trạng thái lỗi khi lưu"
+fleet reviews --model <modelId> --json
+```
+
+`--run <runId>` chọn đúng lần chạy cần chấm; nếu bỏ qua thì lấy lần mới nhất.
+Gửi lại review cho cùng run từ cùng leader sẽ thay thế điểm cũ. Trang Đánh giá
+chỉ lấy review mới nhất mỗi run để tránh đếm trùng. Các verdict là `pass`,
+`partial`, `fail`; có thể chỉ ghi lỗi, không truyền `--score`.
+
+Nhập điểm benchmark từ nguồn công bố, luôn giữ tên benchmark, thang điểm,
+nguồn và ngày đo. Không gộp điểm phần trăm, Elo và 0–10 thành một điểm chung:
+
+```powershell
+fleet bench add --model <modelId> --benchmark "Example benchmark" --score 62.4 --scale % --source web --url https://example.com/results --at 2026-11-01
+fleet bench import C:\bench\scores.json
+fleet bench list --model <modelId> --json
+```
+
+File import là một mảng JSON; toàn bộ dữ liệu phải hợp lệ trước khi ghi.
+Điểm tự chấm dùng `--source local --evaluator leader --task <taskId>`.
+Để Codex/GPT-6 Astra chấm ảnh: tạo task đánh giá riêng với rubric cố định,
+chọn model ID đã được CLI xác minh và nhập JSON điểm trả về. Astra hiện xuất
+hiện dưới `opencode/gpt-6-astra` trong danh sách OpenCode trên máy phát triển;
+quyền gọi thật còn phụ thuộc tài khoản. Fleet không tự chạy model chấm.
+
+Trang **Đánh giá** thay So sánh agent, giữ view id `compare`. Một dòng tương
+ứng agent/provider/model; chỉ model đã dùng hiện mặc định. Tok/s là tốc độ
+hiệu dụng gồm thời gian tool/mạng. Run nhiều model không được dùng làm mẫu
+tốc độ từng model. Chưa đủ 3 run, chưa có điểm leader hoặc chưa xác minh được
+model thật thì kết quả chỉ là tạm tính, chưa có hạng chính thức.
+
+Bảng giá chỉnh được tại trang Đánh giá và lưu trong
+`<FLEET_DATA_DIR>\model-prices.json`; bản mặc định ở `shared/model-prices.json`
+có URL/ngày tra chính hãng. USD là ước tính: API Standard, phí cache write,
+tool, service tier và phụ phí context chưa được đo riêng. DeepSeek dùng giá
+peak làm mốc, off-peak thấp hơn. Qoder quy đổi theo giá mua thêm $20/1.500
+credit, không phải số tiền thực trả của gói. Giá chưa xác minh giữ `null`;
+không suy giá model preview từ một model khác. Dữ liệu thiếu khác với 0.
+
 ## Checklist trước khi merge
 
 - Task đã dừng chạy, kết quả đáp ứng mọi tiêu chí trong brief.

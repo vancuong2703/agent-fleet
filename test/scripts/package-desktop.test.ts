@@ -25,6 +25,7 @@ import helper from 'runtime-helper';
 import { answer } from '../shared/value.js';
 console.log(JSON.stringify({ platform, answer, helper: helper() }));`);
   put('shared/value.ts', 'export const answer = 42;');
+  put('shared/model-prices.json', readFileSync('shared/model-prices.json', 'utf8'));
   put('cli/fleet.ts', 'import helper from "cli-helper"; console.log(helper());');
   pkg('cli-helper');
   put('node_modules/cli-helper/index.js', 'module.exports = () => "portable-cli";');
@@ -60,13 +61,26 @@ console.log(JSON.stringify({ platform, answer, helper: helper() }));`);
 }
 
 describe.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('desktop runtime packaging', () => {
+  it('keeps dynamic tokenizer-style modules separate and loads them only on demand', () => {
+    const root = fixture();
+    const server = path.join(root, 'server');
+    writeFileSync(path.join(server, 'heavy.ts'), 'globalThis.__heavy = true; export const count = 7;');
+    writeFileSync(path.join(server, 'main.ts'), "if (process.argv.includes('--count')) console.log((await import('./heavy.js')).count); else console.log(Boolean(globalThis.__heavy));");
+    const output = path.join(root, 'dist/AgentFleet');
+    execFileSync(process.execPath, [path.join(root, 'scripts/package-desktop.mjs'), path.join(root, '.tmp/publish'), output], { windowsHide: true });
+    const entry = path.join(output, 'app/server/main.js');
+    expect(readdirSync(path.dirname(entry)).some(name => name.startsWith('heavy-'))).toBe(true);
+    expect(execFileSync(process.execPath, [entry], { encoding: 'utf8', windowsHide: true }).trim()).toBe('false');
+    expect(execFileSync(process.execPath, [entry, '--count'], { encoding: 'utf8', windowsHide: true }).trim()).toBe('7');
+  });
   it('bundles runnable server/CLI entries with only Windows x64 runtime files and package-version metadata', () => {
     const root = fixture();
     const output = path.join(root, 'dist/AgentFleet');
     execFileSync(process.execPath, [path.join(root, 'scripts/package-desktop.mjs'), path.join(root, '.tmp/publish'), output], { windowsHide: true });
     const app = path.join(output, 'app');
     expect(readdirSync(path.join(app, 'server'))).toEqual(['main.js']);
-    expect(existsSync(path.join(app, 'shared'))).toBe(false);
+    expect(readdirSync(path.join(app, 'shared'))).toEqual(['model-prices.json']);
+    expect(JSON.parse(readFileSync(path.join(app, 'shared/model-prices.json'), 'utf8')).currency).toBe('USD');
     expect(execFileSync(process.execPath, [path.join(app, 'cli/fleet.js')], { encoding: 'utf8', windowsHide: true }).trim()).toBe('portable-cli');
     expect(readFileSync(path.join(app, 'docs/leader-guide.md'), 'utf8')).toContain('Leader guide fixture');
     expect(readFileSync(path.join(root, 'dist/AgentFleet/licenses/cli-helper-1.0.0/LICENSE'), 'utf8')).toBe('CLI helper license');

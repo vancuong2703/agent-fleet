@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { StringDecoder } from 'node:string_decoder';
 
 import type {
+  AgentId,
+  DiffFile,
   ErrorCategory,
   FleetEvent,
   Plan,
@@ -12,8 +16,12 @@ import type {
   Task,
   TaskStatus,
 } from '../shared/types.js';
+import type { ModelUsageDelta, QuotaSample, RunModelUsage } from '../shared/model-data.js';
+import type { BenchScore, TaskReview } from '../shared/eval.js';
 import { newId, slugify } from './ids.js';
 import { files } from './paths.js';
+import { backfillModelUsage } from './usage-backfill.js';
+import { repairLegacyInputTokens } from './usage-input-repair.js';
 
 /** Values `node:sqlite` accepts as bound parameters. */
 type DbValue = null | number | string;
@@ -32,6 +40,8 @@ const TASK_COLUMNS = [
   'checkCmd',
   'createdAt',
   'finishedAt',
+  'filesSnapshot',
+  'filesSnapshotAt',
 ] as const;
 
 const RUN_COLUMNS = [
@@ -39,6 +49,8 @@ const RUN_COLUMNS = [
   'taskId',
   'attempt',
   'agent',
+  'model',
+  'reasoningEffort',
   'brief',
   'note',
   'status',
@@ -56,6 +68,16 @@ const RUN_COLUMNS = [
   'sessionId',
   'commandPolicy',
   'allowedCommands',
+] as const;
+
+const MODEL_USAGE_COLUMNS = [
+  'runId', 'taskId', 'agent', 'model', 'provider', 'day', 'inputTokens', 'cachedInputTokens',
+  'outputTokens', 'reasoningTokens', 'tokenSource', 'credits', 'billable', 'creditSource', 'updatedAt',
+] as const;
+
+const QUOTA_SAMPLE_COLUMNS = [
+  'id', 'runId', 'agent', 'model', 'group', 'window', 'beforeUsedPct', 'afterUsedPct',
+  'deltaPct', 'tokens', 'beforeAt', 'afterAt', 'resetAt', 'excluded', 'reason',
 ] as const;
 
 /** `id` is never patched: it is the primary key used to locate the row. */
@@ -98,7 +120,9 @@ export class Store {
         worktreePath TEXT NOT NULL,
         checkCmd     TEXT,
         createdAt    INTEGER NOT NULL,
-        finishedAt   INTEGER
+        finishedAt   INTEGER,
+        filesSnapshot   TEXT,
+        filesSnapshotAt INTEGER
       );
       CREATE TABLE IF NOT EXISTS runs (
         id            TEXT PRIMARY KEY,
@@ -121,15 +145,101 @@ export class Store {
         errorCategory TEXT,
         sessionId     TEXT
       );
+      CREATE TABLE IF NOT EXISTS run_model_usage (
+        runId             TEXT NOT NULL,
+        taskId            TEXT NOT NULL,
+        agent             TEXT NOT NULL,
+        model             TEXT NOT NULL,
+        provider          TEXT,
+        day               TEXT NOT NULL,
+        inputTokens       INTEGER,
+        cachedInputTokens INTEGER,
+        outputTokens      INTEGER,
+        reasoningTokens   INTEGER,
+        tokenSource       TEXT NOT NULL,
+        credits           REAL,
+        billable          INTEGER,
+        creditSource      TEXT,
+        updatedAt         INTEGER NOT NULL,
+        PRIMARY KEY (runId, model)
+      );
+      CREATE TABLE IF NOT EXISTS quota_samples (
+        id            TEXT PRIMARY KEY,
+        runId         TEXT NOT NULL,
+        agent         TEXT NOT NULL,
+        model         TEXT NOT NULL,
+        "group"       TEXT NOT NULL,
+        "window"      TEXT NOT NULL,
+        beforeUsedPct REAL NOT NULL,
+        afterUsedPct  REAL NOT NULL,
+        deltaPct      REAL NOT NULL,
+        tokens        INTEGER NOT NULL,
+        beforeAt      INTEGER NOT NULL,
+        afterAt       INTEGER NOT NULL,
+        resetAt       INTEGER,
+        excluded      INTEGER NOT NULL,
+        reason        TEXT
+      );
+      CREATE TABLE IF NOT EXISTS task_reviews (
+        id        TEXT PRIMARY KEY,
+        taskId    TEXT NOT NULL,
+        runId     TEXT NOT NULL,
+        agent     TEXT NOT NULL,
+        model     TEXT,
+        provider  TEXT,
+        score     REAL,
+        defects   INTEGER NOT NULL DEFAULT 0,
+        verdict   TEXT NOT NULL,
+        category  TEXT,
+        note      TEXT,
+        reviewer  TEXT NOT NULL,
+        createdAt INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bench_scores (
+        id         TEXT PRIMARY KEY,
+        model      TEXT NOT NULL,
+        agent      TEXT,
+        provider   TEXT,
+        benchmark  TEXT NOT NULL,
+        score      REAL NOT NULL,
+        scale      TEXT,
+        source     TEXT NOT NULL,
+        url        TEXT,
+        evaluator  TEXT,
+        taskId     TEXT,
+        note       TEXT,
+        measuredAt INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_tasks_planId ON tasks (planId);
       CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
       CREATE INDEX IF NOT EXISTS idx_runs_taskId ON runs (taskId, attempt);
       CREATE INDEX IF NOT EXISTS idx_runs_status ON runs (status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_task_reviews_run_reviewer ON task_reviews (runId, reviewer);
+      CREATE INDEX IF NOT EXISTS idx_task_reviews_taskId ON task_reviews (taskId);
+      CREATE INDEX IF NOT EXISTS idx_bench_scores_model ON bench_scores (model);
     `);
     // Additive migration preserves existing task/run history on desktop upgrade.
     const runColumns = this.db.prepare('PRAGMA table_info(runs)').all() as Row[];
     if (!runColumns.some(column => column.name === 'commandPolicy')) this.db.exec("ALTER TABLE runs ADD COLUMN commandPolicy TEXT NOT NULL DEFAULT 'ask'");
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
+    if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
+    if (!runColumns.some(column => column.name === 'reasoningEffort')) this.db.exec('ALTER TABLE runs ADD COLUMN reasoningEffort TEXT');
+    const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Row[];
+    if (!taskColumns.some(column => column.name === 'filesSnapshot')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshot TEXT');
+    if (!taskColumns.some(column => column.name === 'filesSnapshotAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshotAt INTEGER');
+    // One-time import of pre-existing usage from the JSONL logs; the flag lives in the database.
+    const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
+    if (version < 1) {
+      backfillModelUsage(this);
+      this.db.exec('PRAGMA user_version = 1');
+    }
+    if (version < 2) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        repairLegacyInputTokens(this);
+        this.db.exec('PRAGMA user_version = 2; COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    }
   }
 
   /** Close the connection (and its WAL handles). */
@@ -195,6 +305,8 @@ export class Store {
       checkCmd: t.checkCmd,
       createdAt: Date.now(),
       finishedAt: null,
+      filesSnapshot: t.filesSnapshot ?? null,
+      filesSnapshotAt: t.filesSnapshotAt ?? null,
     };
     this.db
       .prepare(
@@ -244,7 +356,7 @@ export class Store {
 
   // ── runs ─────────────────────────────────────────────────────────────────
 
-  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null }): Run {
+  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null; reasoningEffort?: string | null }): Run {
     const maxRow = this.db
       .prepare('SELECT MAX(attempt) AS maxAttempt FROM runs WHERE taskId = ?')
       .get(r.taskId) as Row | undefined;
@@ -255,6 +367,8 @@ export class Store {
       taskId: r.taskId,
       attempt,
       agent: r.agent,
+      model: r.model ?? null,
+      reasoningEffort: r.reasoningEffort ?? null,
       brief: r.brief,
       note: r.note,
       status: 'queued',
@@ -326,6 +440,160 @@ export class Store {
     return run;
   }
 
+  // ── model usage and quota samples ────────────────────────────────────────
+
+  addModelUsage(d: ModelUsageDelta): RunModelUsage {
+    const usage: RunModelUsage = { ...d, updatedAt: Date.now() };
+    const row = this.db.prepare(`
+      INSERT INTO run_model_usage (${MODEL_USAGE_COLUMNS.join(', ')})
+      VALUES (${placeholders(MODEL_USAGE_COLUMNS.length)})
+      ON CONFLICT(runId, model) DO UPDATE SET
+        taskId = excluded.taskId,
+        agent = excluded.agent,
+        provider = COALESCE(excluded.provider, run_model_usage.provider),
+        inputTokens = CASE WHEN excluded.inputTokens IS NOT NULL THEN COALESCE(run_model_usage.inputTokens, 0) + excluded.inputTokens ELSE run_model_usage.inputTokens END,
+        cachedInputTokens = CASE WHEN excluded.cachedInputTokens IS NOT NULL THEN COALESCE(run_model_usage.cachedInputTokens, 0) + excluded.cachedInputTokens ELSE run_model_usage.cachedInputTokens END,
+        outputTokens = CASE WHEN excluded.outputTokens IS NOT NULL THEN COALESCE(run_model_usage.outputTokens, 0) + excluded.outputTokens ELSE run_model_usage.outputTokens END,
+        reasoningTokens = CASE WHEN excluded.reasoningTokens IS NOT NULL THEN COALESCE(run_model_usage.reasoningTokens, 0) + excluded.reasoningTokens ELSE run_model_usage.reasoningTokens END,
+        tokenSource = excluded.tokenSource,
+        credits = CASE WHEN excluded.credits IS NOT NULL THEN COALESCE(run_model_usage.credits, 0) + excluded.credits ELSE run_model_usage.credits END,
+        billable = COALESCE(excluded.billable, run_model_usage.billable),
+        creditSource = COALESCE(excluded.creditSource, run_model_usage.creditSource),
+        updatedAt = excluded.updatedAt
+      RETURNING *
+    `).get(...MODEL_USAGE_COLUMNS.map(c => toDb(usage[c]))) as Row;
+    return toModelUsage(row);
+  }
+
+  /** Replace measured tokens with authoritative reports, including unknown fields. */
+  replaceModelUsageTokens(runId: string, model: string, tokens: Pick<RunModelUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens' | 'reasoningTokens' | 'tokenSource'>): RunModelUsage {
+    const row = this.db.prepare(`UPDATE run_model_usage SET
+      inputTokens = ?, cachedInputTokens = ?, outputTokens = ?, reasoningTokens = ?, tokenSource = ?, updatedAt = ?
+      WHERE runId = ? AND model = ? RETURNING *`).get(
+      tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens, tokens.reasoningTokens, tokens.tokenSource, Date.now(), runId, model,
+    ) as Row | undefined;
+    if (!row) throw new Error(`model usage not found: ${runId}/${model}`);
+    return toModelUsage(row);
+  }
+
+  listModelUsage(f: { runId?: string; taskId?: string; taskIds?: string[]; agent?: AgentId; sinceDay?: string }): RunModelUsage[] {
+    const where: string[] = [];
+    const params: DbValue[] = [];
+    if (f.taskIds !== undefined) {
+      if (f.taskIds.length === 0) return [];
+      where.push(`taskId IN (${f.taskIds.map(() => '?').join(', ')})`);
+      params.push(...f.taskIds);
+    }
+    for (const column of ['runId', 'taskId', 'agent'] as const) {
+      if (f[column] !== undefined) {
+        where.push(`${column} = ?`);
+        params.push(f[column]);
+      }
+    }
+    if (f.sinceDay !== undefined) {
+      where.push('day >= ?');
+      params.push(f.sinceDay);
+    }
+    const sql = 'SELECT * FROM run_model_usage' +
+      (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') + ' ORDER BY rowid ASC';
+    return (this.db.prepare(sql).all(...params) as Row[]).map(toModelUsage);
+  }
+
+  addQuotaSample(s: Omit<QuotaSample, 'id'>): QuotaSample {
+    const sample: QuotaSample = { ...s, id: randomUUID() };
+    this.db.prepare(`
+      INSERT INTO quota_samples (${QUOTA_SAMPLE_COLUMNS.map(c => `"${c}"`).join(', ')})
+      VALUES (${placeholders(QUOTA_SAMPLE_COLUMNS.length)})
+    `).run(...QUOTA_SAMPLE_COLUMNS.map(c => toDb(sample[c])));
+    return sample;
+  }
+
+  /** Samples completed within the requested window, including excluded samples. */
+  listQuotaSamples(f: { agent: AgentId; sinceMs: number }): QuotaSample[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM quota_samples WHERE agent = ? AND afterAt >= ? ORDER BY rowid ASC',
+    ).all(f.agent, f.sinceMs) as Row[];
+    return rows.map(toQuotaSample);
+  }
+
+  // ── task reviews and bench scores ────────────────────────────────────────
+
+  /** One review per (runId, reviewer); regrading updates in place and keeps the id. */
+  upsertTaskReview(r: Omit<TaskReview, 'id' | 'createdAt'>): TaskReview {
+    const row = this.db.prepare(`
+      INSERT INTO task_reviews (id, taskId, runId, agent, model, provider, score, defects, verdict, category, note, reviewer, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(runId, reviewer) DO UPDATE SET
+        taskId = excluded.taskId, agent = excluded.agent, model = excluded.model, provider = excluded.provider,
+        score = excluded.score, defects = excluded.defects, verdict = excluded.verdict,
+        category = excluded.category, note = excluded.note, createdAt = excluded.createdAt
+      RETURNING *
+    `).get(
+      `rv-${randomUUID()}`, r.taskId, r.runId, r.agent, r.model, r.provider, r.score, r.defects,
+      r.verdict, r.category, r.note, r.reviewer, Date.now(),
+    ) as Row;
+    return toTaskReview(row);
+  }
+
+  getTaskReview(id: string): TaskReview | undefined {
+    const row = this.db.prepare('SELECT * FROM task_reviews WHERE id = ?').get(id) as Row | undefined;
+    return row ? toTaskReview(row) : undefined;
+  }
+
+  listTaskReviews(f?: { taskId?: string; runId?: string }): TaskReview[] {
+    const where: string[] = [];
+    const params: DbValue[] = [];
+    for (const column of ['taskId', 'runId'] as const) {
+      if (f?.[column] !== undefined) { where.push(`${column} = ?`); params.push(f[column]); }
+    }
+    const sql = 'SELECT * FROM task_reviews' +
+      (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') + ' ORDER BY createdAt ASC, rowid ASC';
+    return (this.db.prepare(sql).all(...params) as Row[]).map(toTaskReview);
+  }
+
+  deleteTaskReview(id: string): boolean {
+    return this.db.prepare('DELETE FROM task_reviews WHERE id = ?').run(id).changes > 0;
+  }
+
+  addBenchScore(b: Omit<BenchScore, 'id'>): BenchScore {
+    return this.addBenchScores([b])[0]!;
+  }
+
+  /** All-or-nothing insert so a bad item never leaves a partial import behind. */
+  addBenchScores(list: readonly Omit<BenchScore, 'id'>[]): BenchScore[] {
+    if (list.length === 0) return [];
+    this.db.exec('BEGIN');
+    try {
+      const insert = this.db.prepare(`
+        INSERT INTO bench_scores (id, model, agent, provider, benchmark, score, scale, source, url, evaluator, taskId, note, measuredAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const created = list.map(b => {
+        const score: BenchScore = { ...b, id: `bs-${randomUUID()}` };
+        insert.run(score.id, score.model, score.agent, score.provider, score.benchmark, score.score,
+          score.scale, score.source, score.url, score.evaluator, score.taskId, score.note, score.measuredAt);
+        return score;
+      });
+      this.db.exec('COMMIT');
+      return created;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  listBenchScores(f?: { model?: string }): BenchScore[] {
+    const sql = f?.model !== undefined
+      ? 'SELECT * FROM bench_scores WHERE model = ? ORDER BY measuredAt ASC, rowid ASC'
+      : 'SELECT * FROM bench_scores ORDER BY measuredAt ASC, rowid ASC';
+    const rows = (f?.model !== undefined ? this.db.prepare(sql).all(f.model) : this.db.prepare(sql).all()) as Row[];
+    return rows.map(toBenchScore);
+  }
+
+  deleteBenchScore(id: string): boolean {
+    return this.db.prepare('DELETE FROM bench_scores WHERE id = ?').run(id).changes > 0;
+  }
+
   // ── events (JSONL log) ───────────────────────────────────────────────────
 
   appendEvent(runId: string, e: FleetEvent): StoredEvent {
@@ -333,6 +601,30 @@ export class Store {
     const stored: StoredEvent = { runId, seq, ts: Date.now(), event: e };
     appendFileSync(files.log(runId), `${JSON.stringify(stored)}\n`, 'utf8');
     return stored;
+  }
+
+  /** Walk history without allocating a whole log file and all its parsed events. */
+  *iterateEvents(runId: string): Generator<StoredEvent> {
+    const file = files.log(runId);
+    if (!existsSync(file)) return;
+    const fd = openSync(file, 'r');
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    try {
+      for (;;) {
+        const size = readSync(fd, buffer, 0, buffer.length, null);
+        pending += size ? decoder.write(buffer.subarray(0, size)) : decoder.end();
+        let end: number;
+        while ((end = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, end);
+          pending = pending.slice(end + 1);
+          try { if (line.trim()) yield JSON.parse(line) as StoredEvent; } catch { /* Torn log entry. */ }
+        }
+        if (!size) break;
+      }
+      try { if (pending.trim()) yield JSON.parse(pending) as StoredEvent; } catch { /* Torn final line. */ }
+    } finally { closeSync(fd); }
   }
 
   readEvents(runId: string, o?: { afterSeq?: number; tail?: number }): StoredEvent[] {
@@ -438,7 +730,7 @@ function toDb(value: unknown): DbValue {
   if (value === null || value === undefined) return null;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'number' || typeof value === 'string') return value;
-  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return JSON.stringify(value);
+  if (Array.isArray(value)) return JSON.stringify(value);
   throw new TypeError(`cannot bind value of type ${typeof value} to SQLite`);
 }
 
@@ -465,6 +757,8 @@ function toTask(row: Row): Task {
     checkCmd: nullableString(row.checkCmd),
     createdAt: Number(row.createdAt),
     finishedAt: nullableNumber(row.finishedAt),
+    filesSnapshot: parseDiffFiles(row.filesSnapshot),
+    filesSnapshotAt: nullableNumber(row.filesSnapshotAt),
   };
 }
 
@@ -474,6 +768,8 @@ function toRun(row: Row): Run {
     taskId: String(row.taskId),
     attempt: Number(row.attempt),
     agent: String(row.agent) as Run['agent'],
+    model: nullableString(row.model),
+    reasoningEffort: nullableString(row.reasoningEffort),
     brief: String(row.brief),
     note: nullableString(row.note),
     status: String(row.status) as RunStatus,
@@ -494,9 +790,92 @@ function toRun(row: Row): Run {
   };
 }
 
+function toModelUsage(row: Row): RunModelUsage {
+  return {
+    runId: String(row.runId),
+    taskId: String(row.taskId),
+    agent: String(row.agent) as AgentId,
+    model: String(row.model),
+    provider: nullableString(row.provider),
+    day: String(row.day),
+    inputTokens: nullableNumber(row.inputTokens),
+    cachedInputTokens: nullableNumber(row.cachedInputTokens),
+    outputTokens: nullableNumber(row.outputTokens),
+    reasoningTokens: nullableNumber(row.reasoningTokens),
+    tokenSource: String(row.tokenSource) as RunModelUsage['tokenSource'],
+    credits: nullableNumber(row.credits),
+    billable: nullableBoolean(row.billable),
+    creditSource: nullableString(row.creditSource) as RunModelUsage['creditSource'],
+    updatedAt: Number(row.updatedAt),
+  };
+}
+
+function toQuotaSample(row: Row): QuotaSample {
+  return {
+    id: String(row.id),
+    runId: String(row.runId),
+    agent: String(row.agent) as AgentId,
+    model: String(row.model),
+    group: String(row.group),
+    window: String(row.window) as QuotaSample['window'],
+    beforeUsedPct: Number(row.beforeUsedPct),
+    afterUsedPct: Number(row.afterUsedPct),
+    deltaPct: Number(row.deltaPct),
+    tokens: Number(row.tokens),
+    beforeAt: Number(row.beforeAt),
+    afterAt: Number(row.afterAt),
+    resetAt: nullableNumber(row.resetAt),
+    excluded: Boolean(row.excluded),
+    reason: nullableString(row.reason),
+  };
+}
+
+function toTaskReview(row: Row): TaskReview {
+  return {
+    id: String(row.id),
+    taskId: String(row.taskId),
+    runId: String(row.runId),
+    agent: String(row.agent) as AgentId,
+    model: nullableString(row.model),
+    provider: nullableString(row.provider),
+    score: nullableNumber(row.score),
+    defects: Number(row.defects),
+    verdict: String(row.verdict) as TaskReview['verdict'],
+    category: nullableString(row.category),
+    note: nullableString(row.note),
+    reviewer: String(row.reviewer),
+    createdAt: Number(row.createdAt),
+  };
+}
+
+function toBenchScore(row: Row): BenchScore {
+  return {
+    id: String(row.id),
+    model: String(row.model),
+    agent: nullableString(row.agent) as AgentId | null,
+    provider: nullableString(row.provider),
+    benchmark: String(row.benchmark),
+    score: Number(row.score),
+    scale: nullableString(row.scale),
+    source: String(row.source) as BenchScore['source'],
+    url: nullableString(row.url),
+    evaluator: nullableString(row.evaluator),
+    taskId: nullableString(row.taskId),
+    note: nullableString(row.note),
+    measuredAt: Number(row.measuredAt),
+  };
+}
+
 function parseCommands(value: unknown): string[] {
   try { const parsed: unknown = JSON.parse(String(value ?? '[]')); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []; }
   catch { return []; }
+}
+
+/** Diff snapshot captured before a merge/discard deletes the worktree, or null when never taken. */
+function parseDiffFiles(value: unknown): DiffFile[] | null {
+  if (value === null || value === undefined) return null;
+  try { const parsed: unknown = JSON.parse(String(value)); return Array.isArray(parsed) ? parsed as DiffFile[] : null; }
+  catch { return null; }
 }
 
 function nullableString(value: unknown): string | null {

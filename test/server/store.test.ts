@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Store } from '../../server/store.js';
 import { files } from '../../server/paths.js';
 import type { Task } from '../../shared/types.js';
+import type { ModelUsageDelta, QuotaSample } from '../../shared/model-data.js';
 import { DatabaseSync } from 'node:sqlite';
 
 let savedDataDir: string | undefined;
@@ -37,6 +38,20 @@ function makeStore(): Store {
   stores.push(store);
   return store;
 }
+
+test('streamed history preserves UTF-8 across chunks and skips torn JSON without loading arrays', () => {
+  const store = makeStore();
+  const runId = 'r-streamed';
+  const events = [
+    { runId, seq: 1, ts: 1, event: { kind: 'raw', stream: 'stdout', text: 'x'.repeat(65500) + 'Tiếng Việt 😀'.repeat(100) } },
+    { runId, seq: 2, ts: 2, event: { kind: 'usage', inputTokens: 12 } },
+  ];
+  appendFileSync(files.log(runId), events.map(row => JSON.stringify(row)).join('\n') + '\n{"torn":');
+  expect([...store.iterateEvents(runId)]).toEqual(events);
+  expect([...store.iterateEvents('missing')]).toEqual([]);
+  const partial = store.iterateEvents(runId);
+  expect(partial.next().value).toEqual(events[0]); partial.return(undefined);
+});
 
 function newPlan(store: Store, name = 'Plan 1 – Việt') {
   return store.createPlan({
@@ -304,6 +319,139 @@ describe('runs', () => {
   test('updateRun throws for an unknown run', () => {
     const store = makeStore();
     expect(() => store.updateRun('r-nope', { status: 'done' })).toThrow();
+  });
+});
+
+describe('model data', () => {
+  function usage(store: Store): ModelUsageDelta {
+    const task = newTask(store, newPlan(store).id);
+    const run = store.createRun({ taskId: task.id, agent: 'codex', brief: 'brief', note: null });
+    return {
+      runId: run.id, taskId: task.id, agent: 'codex', model: 'test-model', provider: null,
+      day: '2026-11-09', inputTokens: null, cachedInputTokens: null, outputTokens: null,
+      reasoningTokens: null, tokenSource: 'reported', credits: null, billable: null, creditSource: null,
+    };
+  }
+
+  test('createRun with model persists it; without model returns null', () => {
+    const store = makeStore();
+    const task = newTask(store, newPlan(store).id);
+    const selected = store.createRun({ taskId: task.id, agent: 'codex', brief: 'brief', note: null, model: 'test-model' });
+    const defaulted = store.createRun({ taskId: task.id, agent: 'codex', brief: 'brief', note: null });
+    const explicitNull = store.createRun({ taskId: task.id, agent: 'codex', brief: 'brief', note: null, model: null });
+    expect(selected.model).toBe('test-model');
+    expect(defaulted.model).toBeNull();
+    expect(explicitNull.model).toBeNull();
+    store.close();
+    const reopened = makeStore();
+    expect(reopened.getRun(selected.id)).toEqual(selected);
+    expect(reopened.getRun(defaulted.id)).toEqual(defaulted);
+  });
+
+  test('addModelUsage upserts by (runId, model)', () => {
+    const store = makeStore();
+    const delta = usage(store);
+    const before = Date.now();
+    const first = store.addModelUsage({ ...delta, inputTokens: 10, cachedInputTokens: 2, reasoningTokens: 1 });
+    expect(first).toEqual({ ...delta, inputTokens: 10, cachedInputTokens: 2, reasoningTokens: 1, updatedAt: expect.any(Number) });
+    expect(first.updatedAt).toBeGreaterThanOrEqual(before);
+    const second = store.addModelUsage({ ...delta, inputTokens: 5, cachedInputTokens: 3, outputTokens: 3, reasoningTokens: 2 });
+    expect(second).toMatchObject({ inputTokens: 15, cachedInputTokens: 5, outputTokens: 3, reasoningTokens: 3 });
+    expect(second.updatedAt).toBeGreaterThanOrEqual(first.updatedAt);
+    expect(store.listModelUsage({})).toEqual([second]);
+
+    const otherModel = store.addModelUsage({ ...delta, model: 'other-model', day: '2026-11-10' });
+    const otherRun = store.addModelUsage({ ...usage(store), agent: 'agy', provider: 'test-provider', day: '2026-11-10' });
+    expect(store.listModelUsage({})).toHaveLength(3);
+    expect(store.listModelUsage({ runId: delta.runId })).toEqual([second, otherModel]);
+    expect(store.listModelUsage({ taskId: delta.taskId })).toEqual([second, otherModel]);
+    expect(store.listModelUsage({ agent: 'agy' })).toEqual([otherRun]);
+    expect(store.listModelUsage({ sinceDay: '2026-11-10' })).toEqual([otherModel, otherRun]);
+    expect(store.listModelUsage({ taskId: delta.taskId, agent: 'codex', sinceDay: '2026-11-10' })).toEqual([otherModel]);
+    expect(store.listModelUsage({ runId: delta.runId, agent: 'agy' })).toEqual([]);
+    store.close();
+    expect(makeStore().listModelUsage({})).toEqual([second, otherModel, otherRun]);
+  });
+
+  test('addModelUsage keeps null when every delta is null', () => {
+    const store = makeStore();
+    const delta = usage(store);
+    store.addModelUsage(delta);
+    const second = store.addModelUsage(delta);
+    expect(second).toMatchObject({ inputTokens: null, cachedInputTokens: null, outputTokens: null, reasoningTokens: null, credits: null, billable: null });
+    store.addModelUsage({ ...delta, inputTokens: 0, outputTokens: 4 });
+    expect(store.addModelUsage(delta)).toMatchObject({ inputTokens: 0, cachedInputTokens: null, outputTokens: 4, reasoningTokens: null, credits: null });
+  });
+
+  test('addModelUsage keeps first day', () => {
+    const store = makeStore();
+    const delta = usage(store);
+    store.addModelUsage({ ...delta, day: '2026-11-09', inputTokens: 10 });
+    store.addModelUsage({ ...delta, day: '2026-11-10', inputTokens: 5 });
+    expect(store.listModelUsage({ runId: delta.runId })[0]).toMatchObject({ day: '2026-11-09', inputTokens: 15 });
+    expect(store.listModelUsage({ sinceDay: '2026-11-10' })).toEqual([]);
+  });
+
+  test('addModelUsage sums credits; billable last-write-wins', () => {
+    const store = makeStore();
+    const delta = { ...usage(store), agent: 'qodercli' as const };
+    store.addModelUsage({ ...delta, credits: 1.25, billable: true, creditSource: 'reported' });
+    expect(store.addModelUsage({ ...delta, credits: 0.5, billable: false, creditSource: 'converted' }))
+      .toMatchObject({ credits: 1.75, billable: false, creditSource: 'converted' });
+    // A token-only delta must not erase what earlier deltas established.
+    expect(store.addModelUsage(delta)).toMatchObject({ credits: 1.75, billable: false, creditSource: 'converted' });
+    const last = store.addModelUsage({ ...delta, credits: 0, billable: true, creditSource: 'reported' });
+    expect(last).toMatchObject({ credits: 1.75, billable: true, creditSource: 'reported' });
+    expect(store.listModelUsage({})).toEqual([last]);
+  });
+
+  test('opening an old database migrates', () => {
+    const legacyPath = path.join(dir, 'legacy.sqlite');
+    const legacy = new DatabaseSync(legacyPath);
+    legacy.exec(`CREATE TABLE runs (
+      id TEXT PRIMARY KEY, taskId TEXT NOT NULL, attempt INTEGER NOT NULL, agent TEXT NOT NULL,
+      brief TEXT NOT NULL, note TEXT, status TEXT NOT NULL, pid INTEGER, exitCode INTEGER,
+      startedAt INTEGER, endedAt INTEGER, durationMs INTEGER, checkPassed INTEGER,
+      inputTokens INTEGER, outputTokens INTEGER, costUsd REAL, finalMessage TEXT,
+      errorCategory TEXT, sessionId TEXT
+    );
+    INSERT INTO runs (id, taskId, attempt, agent, brief, status, inputTokens)
+    VALUES ('r-legacy', 't-legacy', 1, 'codex', 'old brief', 'done', 12);`);
+    legacy.close();
+    const store = new Store(legacyPath);
+    stores.push(store);
+    expect(store.listModelUsage({})).toEqual([]);
+    expect(store.listQuotaSamples({ agent: 'codex', sinceMs: 0 })).toEqual([]);
+    expect(store.getRun('r-legacy')).toMatchObject({ model: null, brief: 'old brief', inputTokens: 12 });
+    const selected = store.createRun({ taskId: 't-legacy', agent: 'codex', brief: 'new brief', note: null, model: 'test-model' });
+    expect(store.getRun(selected.id)).toMatchObject({ model: 'test-model', attempt: 2 });
+    store.close();
+    const reopened = new Store(legacyPath);
+    stores.push(reopened);
+    expect(reopened.getRun(selected.id)).toEqual(selected);
+  });
+
+  test('quota samples round-trip and filter by agent and sinceMs', () => {
+    const store = makeStore();
+    const delta = usage(store);
+    const sample: Omit<QuotaSample, 'id'> = {
+      runId: delta.runId, agent: 'codex', model: delta.model, group: 'test-group', window: '5h',
+      beforeUsedPct: 10, afterUsedPct: 12.5, deltaPct: 2.5, tokens: 100,
+      beforeAt: 100, afterAt: 200, resetAt: null, excluded: false, reason: null,
+    };
+    const old = store.addQuotaSample({ ...sample, beforeAt: 50, afterAt: 99 });
+    const boundary = store.addQuotaSample(sample);
+    const excluded = store.addQuotaSample({ ...sample, window: 'week', beforeAt: 200, afterAt: 300, resetAt: 250, excluded: true, reason: 'reset' });
+    const other = store.addQuotaSample({ ...sample, agent: 'agy' });
+    expect(new Set([old.id, boundary.id, excluded.id, other.id]).size).toBe(4);
+    expect(boundary.id).toEqual(expect.any(String));
+    expect(boundary.id.length).toBeGreaterThan(0);
+    expect(boundary).toEqual({ ...sample, id: boundary.id });
+    expect(store.listQuotaSamples({ agent: 'codex', sinceMs: 200 })).toEqual([boundary, excluded]);
+    expect(store.listQuotaSamples({ agent: 'codex', sinceMs: 301 })).toEqual([]);
+    expect(store.listQuotaSamples({ agent: 'agy', sinceMs: 0 })).toEqual([other]);
+    store.close();
+    expect(makeStore().listQuotaSamples({ agent: 'codex', sinceMs: 0 })).toEqual([old, boundary, excluded]);
   });
 });
 

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { openAgents } from './nav-helpers.js';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import type { DashboardTool } from '../../shared/dashboard.js';
@@ -49,7 +50,7 @@ for (const theme of ['light', 'dark']) {
         } });
       });
       const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-      await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+      await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
       const check = page.locator('[data-card-id="cli:codex"] .foot .btn').first();
       const all = page.locator('.check-all');
       await expect(check).toBeVisible();
@@ -92,14 +93,16 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     });
     await referenceFixture(page);
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
-    // Open Appearance popover and select "Off" motion
+    // Open Settings modal and select "Off" motion
     const trigger = page.locator('.appearance-trigger');
     await trigger.click();
     const popover = page.locator('.appearance-popover');
     await expect(popover).toBeVisible();
     await popover.getByRole('button', { name: /^Off$|^Tắt$/i }).click();
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
 
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-motion', 'off');
@@ -172,7 +175,7 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     });
 
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
     const codexCard = page.locator('[data-card-id="cli:codex"]');
     const checkBtn = codexCard.locator('.foot .btn').first();
@@ -259,7 +262,7 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     });
 
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
     const checkAllBtn = page.locator('.check-all');
     await expect(checkAllBtn).toBeVisible();
@@ -319,13 +322,13 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     );
 
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
     const codexCard = page.locator('[data-card-id="cli:codex"]');
     const checkBtn = codexCard.locator('.foot .btn').first();
     await checkBtn.click();
 
-    const notice = page.locator('.dashboard-page > .notice');
+    const notice = page.locator('.agents-page > .notice');
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(/Cần đăng nhập/i);
     await expect(notice).not.toHaveClass(/error/);
@@ -368,7 +371,7 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     await referenceFixture(page);
 
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
-    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
     const agyCard = page.locator('[data-card-id="cli:agy"]');
     await expect(agyCard).toBeVisible();

@@ -11,7 +11,7 @@ const probe = (agent: string, stdout: string): CommandProbeResult => ({ command:
 function context(agent: 'codex' | 'agy', results: CommandProbeResult[] = []): DashboardEnrichmentContext {
   const settings = { bin: 'C:\\CLI\\agent.exe', maxParallel: 1, extraArgs: [] };
   return { agent, bin: settings.bin, directory: 'C:\\Fleet data',
-    config: { port: 4500, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 }, agents: { codex: settings, qodercli: settings, agy: settings, opencode: settings } },
+    config: { port: 4500, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1 }, agents: { codex: settings, qodercli: settings, agy: settings, opencode: settings, dsh: settings } },
     results, check: buildDashboardCheck(agent, true, results, 1), redact: redactSensitive,
     runCommand: vi.fn(async (): Promise<CommandProbeResult> => ({ command: 'agy models', kind: 'status', stdout: fixture('agy', 'models.txt'), stderr: '', ok: true, exitCode: 0 })),
   };
@@ -70,6 +70,22 @@ describe('Codex dashboard data', () => {
 });
 
 describe('AGY dashboard data', () => {
+  test('reads the real 1.5.8 tab-separated print reports, retaining all buckets and zero credits', () => {
+    const parsed = parseAgyStatus([probe('agy', fixture('agy', 'print-usage-1.5.8.txt')), probe('agy', fixture('agy', 'print-credits-1.5.8.txt'))], redactSensitive);
+    expect(parsed.quotaWindows).toEqual([
+      { group: 'GEMINI MODELS', window: 'week', remainingPct: 62, unit: 'percent', resetAt: '2026-11-18T15:13:20Z' },
+      { group: 'GEMINI MODELS', window: '5h', remainingPct: 85, unit: 'percent', resetAt: '2026-11-13T15:14:44Z' },
+      { group: 'CLAUDE AND GPT MODELS', window: 'week', remainingPct: 99, unit: 'percent', resetAt: '2026-11-19T13:46:09Z' },
+      { group: 'CLAUDE AND GPT MODELS', window: '5h', remainingPct: 100, unit: 'percent', resetAt: '2026-11-13T17:35:46Z' },
+      { group: 'GEMINI 4 ARGON', window: 'week', remainingPct: 7, unit: 'percent', resetAt: '2026-11-18T14:59:38Z' },
+    ]);
+    expect(parsed.credits.remaining).toBe(0);
+  });
+  test('failed AGY reports do not become ready just because --version succeeded', () => {
+    const version: CommandProbeResult = { command: 'agy --version', kind: 'version', stdout: '1.5.8', stderr: '', ok: true, exitCode: 0 };
+    const failure: CommandProbeResult = { command: 'agy -p /usage', kind: 'status', stdout: '', stderr: 'AGY report unavailable: timed out.', ok: false, exitCode: null };
+    expect(buildDashboardCheck('agy', true, [version, failure], 1).status).toBe('error');
+  });
   test('maps all five captured buckets independently and extracts only an explicit plan header', () => {
     const parsed = parseAgyStatus([probe('agy', fixture('agy', 'dashboard-status.txt'))], redactSensitive);
     expect(parsed.quotaWindows).toHaveLength(5);
@@ -99,5 +115,10 @@ describe('AGY dashboard data', () => {
     expect((await enrichAgy(ctx)).models).toEqual([]);
     ctx.runCommand = vi.fn(async () => { throw new Error('command unavailable'); });
     expect((await enrichAgy(ctx)).models).toEqual([]);
+  });
+  test('an authentication failure does not start another AGY process for models', async () => {
+    const ctx = context('agy', [{ command: 'agy -p /usage', kind: 'status', ok: false, exitCode: null, stdout: '', stderr: 'AGY authentication required. Open AGY and sign in, then check again.' }]);
+    const result = await enrichAgy(ctx);
+    expect(ctx.runCommand).not.toHaveBeenCalled(); expect(result.models).toEqual([]);
   });
 });

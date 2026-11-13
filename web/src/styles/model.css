@@ -1,0 +1,75 @@
+/* Model picker, model manager table and the Token tab.
+   Long lists scroll inside their own box so neither the composer modal nor the
+   tool page grows a page scrollbar at 1920x1080. */
+
+/* ---- picker (composer + retry) ------------------------------------------- */
+.model-picker { display:flex; flex-direction:column; gap:8px; margin:0 0 14px; min-height:0; }
+.model-picker-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.model-picker-title { font:600 12px var(--sans); color:var(--muted); letter-spacing:.02em; text-transform:uppercase; }
+.model-picker-list { display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; padding:4px; background:var(--surface); overscroll-behavior:contain; }
+.model-picker-list.is-hidden-list { margin-top:2px; }
+.model-option { display:flex; align-items:center; gap:10px; width:100%; min-height:34px; padding:6px 10px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--ink); font:600 12px var(--sans); text-align:left; cursor:pointer; }
+.model-option:hover { background:var(--surface-2); }
+.model-option.is-active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.model-option-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.model-option-meta { display:inline-flex; align-items:center; gap:8px; flex:none; font:500 11px var(--mono); color:var(--muted); }
+.model-cost { color:var(--ink); }
+.model-tokens { color:var(--muted); }
+.model-search { display:flex; align-items:center; gap:6px; padding:6px 9px; border:1px solid var(--border); border-radius:8px; color:var(--muted); background:var(--surface); }
+.model-search input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--ink); font-size:12px; }
+.model-hidden-toggle { align-self:flex-start; padding:4px 10px; border:1px solid var(--border); border-radius:99px; background:transparent; color:var(--muted); font:600 11px var(--sans); cursor:pointer; }
+.model-hidden-toggle[aria-expanded="true"] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
+.model-empty { margin:0; padding:10px; color:var(--muted); font-size:12px; }
+.model-error { margin:0; color:var(--bad); font-size:12px; }
+
+/* ---- manager (tool detail) ----------------------------------------------- */
+.model-manager { display:flex; flex-direction:column; gap:10px; min-height:0; min-width:0; }
+.model-manager-toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.model-manager-filters { display:inline-flex; gap:4px; }
+.model-manager-toolbar .model-search { flex:1 1 180px; min-width:140px; }
+/* Long lists scroll vertically inside their own box; nothing ever scrolls sideways. */
+.model-manager-list { max-height:420px; overflow-y:auto; overflow-x:hidden; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.model-manager-rows { display:flex; flex-direction:column; }
+.model-manager-row { display:flex; flex-direction:column; gap:6px; padding:9px 10px; border-bottom:1px solid var(--border); }
+.model-manager-row:last-child { border-bottom:0; }
+.model-row-head { display:flex; align-items:flex-start; gap:8px; min-width:0; }
+.model-row-head .model-pin { flex:none; }
+.model-row-head .model-name { flex:1 1 auto; min-width:120px; }
+.model-row-head .model-visibility { flex:none; }
+.model-manager-row.is-hidden .model-name { color:var(--muted); text-decoration:line-through; }
+/* Wrap on word boundaries and only split a word when it truly cannot fit. */
+.model-name { font-weight:600; overflow-wrap:break-word; word-break:normal; }
+.model-pin { border:0; background:transparent; color:var(--warn,var(--muted)); font-size:15px; cursor:pointer; line-height:1; padding:0; }
+.model-visibility { padding:3px 9px; border:1px solid var(--border); border-radius:99px; background:transparent; color:var(--muted); font:600 11px var(--sans); cursor:pointer; white-space:nowrap; }
+.model-visibility:hover { color:var(--ink); border-color:var(--border-strong); }
+/* Second line: one cluster per cost unit that wraps when the panel is narrow. */
+.model-row-units { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px 16px; min-width:0; }
+.model-unit { display:inline-flex; align-items:center; gap:6px; min-width:0; }
+.rate-field { display:inline-flex; align-items:center; gap:6px; }
+.rate-unit { font:10px var(--mono); color:var(--muted); white-space:nowrap; }
+.rate-field input { width:72px; padding:5px 7px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--ink); font:12px var(--mono); }
+.model-calibrated { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.model-samples { color:var(--muted); font:10px var(--mono); }
+.model-delta { font:500 11px var(--mono); color:var(--muted); }
+.model-tokens7d { color:var(--muted); font:11px var(--mono); }
+.model-default-note { margin-left:8px; padding:1px 6px; border-radius:99px; background:var(--accent-soft); color:var(--accent); font:10px var(--sans); }
+
+/* ---- token tab ----------------------------------------------------------- */
+.token-tab { display:flex; flex-direction:column; min-height:0; flex:1; }
+.token-tablewrap { overflow:auto; min-height:0; flex:1; }
+.token-table { width:100%; border-collapse:collapse; font-size:12px; }
+.token-table th, .token-table td { padding:8px 10px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
+.token-table th:first-child, .token-table td:first-child { text-align:left; }
+.token-table thead th { position:sticky; top:0; z-index:1; background:var(--surface-2); font:600 11px var(--sans); color:var(--muted); }
+.token-table .token-source { text-align:left; color:var(--muted); font:11px var(--mono); }
+.token-table .token-credit { font-variant-numeric:tabular-nums; }
+.token-converted { font-style:italic; color:var(--muted); }
+.token-row-measured .num { color:var(--muted); }
+.token-empty { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:16px; color:var(--muted); font-size:12px; }
+
+/* ---- jobs chips ---------------------------------------------------------- */
+.model-chip { display:inline-flex; align-items:center; gap:8px; margin:0 0 8px; font:600 11.5px var(--mono); color:var(--muted); flex-wrap:wrap; }
+.model-chip code { color:var(--ink); }
+.model-chip .chip-sep { color:var(--border-strong); }
+.model-chip .pin-flag { color:var(--warn,var(--accent)); }
+.row-usage { display:block; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

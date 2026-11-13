@@ -107,6 +107,7 @@ export function LogView({ runs, events, runId, onSelectRun, loading = false, err
               key={run.id}
               type="button"
               className={`run-chip${run.id === runId ? ' active' : ''}`}
+              title={`${run.model ?? '—'} · thinking ${run.reasoningEffort ?? 'CLI default'}`}
               onClick={() => onSelectRun(run.id)}
             >
               {appStrings.log.attempt(run.attempt)}

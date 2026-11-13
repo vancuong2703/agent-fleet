@@ -35,6 +35,9 @@ export function parseNativeSample(value: unknown, now: number): NativeResourceSa
     || !percent(source.cpuPercent) || !nonnegative(source.memoryBytes) || !nonnegative(source.peakMemoryBytes)
     || !nonnegative(source.cpuTimeMs) || !integer(source.processCount) || source.processCount > 10_000
     || !Array.isArray(source.processes) || source.processes.length > 10_000) return null;
+  for (const field of ['privateMemoryBytes', 'appMemoryBytes', 'agentMemoryBytes']) {
+    if (source[field] !== undefined && !nonnegative(source[field])) return null;
+  }
 
   const processes: ProcessResourceSample[] = [];
   const pids = new Set<number>();
@@ -43,10 +46,12 @@ export function parseNativeSample(value: unknown, now: number): NativeResourceSa
     if (!entry || !integer(entry.pid) || entry.pid === 0 || pids.has(entry.pid) || !integer(entry.parentPid)
       || typeof entry.name !== 'string' || entry.name.length > 256
       || !nonnegative(entry.cpuTimeMs) || !percent(entry.cpuPercent) || !nonnegative(entry.memoryBytes)
+      || (entry.privateMemoryBytes !== undefined && !nonnegative(entry.privateMemoryBytes))
       || (entry.startedAt !== undefined && !nonnegative(entry.startedAt))) return null;
     pids.add(entry.pid);
     processes.push({ pid: entry.pid, parentPid: entry.parentPid, name: entry.name, cpuTimeMs: entry.cpuTimeMs,
       cpuPercent: entry.cpuPercent, memoryBytes: entry.memoryBytes,
+      ...(entry.privateMemoryBytes === undefined ? {} : { privateMemoryBytes: entry.privateMemoryBytes as number }),
       ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt as number }) });
   }
   let gpu: ResourceSample['gpu'] = null;
@@ -60,6 +65,9 @@ export function parseNativeSample(value: unknown, now: number): NativeResourceSa
   }
   return { sampledAt: source.sampledAt, scope: 'desktop-process-tree', cpuPercent: source.cpuPercent,
     memoryBytes: source.memoryBytes, peakMemoryBytes: source.peakMemoryBytes, cpuTimeMs: source.cpuTimeMs,
+    ...(source.privateMemoryBytes === undefined ? {} : { privateMemoryBytes: source.privateMemoryBytes as number }),
+    ...(source.appMemoryBytes === undefined ? {} : { appMemoryBytes: source.appMemoryBytes as number }),
+    ...(source.agentMemoryBytes === undefined ? {} : { agentMemoryBytes: source.agentMemoryBytes as number }),
     processCount: source.processCount, gpu, processes };
 }
 
@@ -93,10 +101,12 @@ interface RunInfo {
   ledger: ModelUsageLedger;
   /** Historical raw JSON is parsed at most once per run to seed missing metadata. */
   rawSeeded: boolean;
+  hasModel: boolean;
+  hasUsage: boolean;
 }
 
 function emptyInfo(): RunInfo {
-  return { lastSeq: 0, activity: 'Chờ agent', lastEventAt: null, ledger: new ModelUsageLedger(), rawSeeded: false };
+  return { lastSeq: 0, activity: 'Chờ agent', lastEventAt: null, ledger: new ModelUsageLedger(), rawSeeded: false, hasModel: false, hasUsage: false };
 }
 
 function trackModel(info: RunInfo, event: Extract<FleetEvent, { kind: 'model' }>): void {
@@ -108,8 +118,8 @@ function applyEvent(info: RunInfo, stored: StoredEvent): void {
   info.lastSeq = stored.seq;
   const event = stored.event;
   info.lastEventAt = stored.ts;
-  if (event.kind === 'model') trackModel(info, event);
-  else if (event.kind === 'usage') info.ledger.addUsage(event);
+  if (event.kind === 'model') { info.hasModel = true; trackModel(info, event); }
+  else if (event.kind === 'usage') { info.hasUsage = true; info.ledger.addUsage(event); }
   switch (event.kind) {
     case 'message': info.activity = String(event.text ?? '').slice(0, 300); break;
     case 'command': info.activity = `${event.exitCode === undefined ? 'Chạy' : 'Đã chạy'}: ${String(event.cmd ?? '')}`.slice(0, 300); break;
@@ -169,7 +179,7 @@ export class Observability {
   constructor(private readonly store: Store, private readonly bus: Bus, directory?: string) {
     this.directory = directory ?? dataDir();
     try { this.version = String(JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version); }
-    catch { this.version = '2.7.4'; }
+    catch { this.version = '2.7.33'; }
     this.restore();
   }
 
@@ -235,8 +245,12 @@ export class Observability {
     if (info) return info;
     info = emptyInfo();
     this.info.set(runId, info);
-    for (const event of this.store.readEvents(runId)) applyEvent(info, event);
+    for (const event of this.historyEvents(runId)) applyEvent(info, event);
     return info;
+  }
+
+  private historyEvents(runId: string): Iterable<StoredEvent> {
+    return this.store.iterateEvents?.(runId) ?? this.store.readEvents(runId);
   }
 
   /**
@@ -247,12 +261,11 @@ export class Observability {
   private seedRaw(info: RunInfo, run: Run): void {
     if (info.rawSeeded) return;
     info.rawSeeded = true;
-    const stored = this.store.readEvents(run.id);
-    const hasModel = stored.some((entry) => entry.event.kind === 'model');
-    const hasUsage = stored.some((entry) => entry.event.kind === 'usage');
+    const hasModel = info.hasModel;
+    const hasUsage = info.hasUsage;
     if (hasModel && hasUsage) return;
     const parse = withMetadata(getAdapter(run.agent).createParser(), run.agent);
-    for (const entry of stored) {
+    for (const entry of this.historyEvents(run.id)) {
       if (entry.event.kind !== 'raw') continue;
       for (const event of parse(entry.event.text, entry.event.stream)) {
         if (event.kind === 'model' && !hasModel) trackModel(info, event);
@@ -314,7 +327,9 @@ export class Observability {
     const cpuDeltaMs = (currentCpu.user + currentCpu.system - this.previousCpu.user - this.previousCpu.system) / 1_000;
     const memoryBytes = process.memoryUsage().rss;
     this.peakServerMemory = Math.max(this.peakServerMemory, memoryBytes);
-    const sample: ResourceSample = native ? (({ processes: _processes, ...sample }) => sample)(native) : {
+    const sample: ResourceSample = native ? (({ processes, ...sample }) => ({ ...sample,
+      topProcesses: [...processes].sort((a, b) => (b.privateMemoryBytes ?? b.memoryBytes) - (a.privateMemoryBytes ?? a.memoryBytes)).slice(0, 3),
+    }))(native) : {
       sampledAt: now, scope: 'server-only', cpuPercent: elapsedMs > 0 ? Math.min(100, Math.max(0, cpuDeltaMs / elapsedMs / availableParallelism() * 100)) : null,
       memoryBytes, peakMemoryBytes: this.peakServerMemory, cpuTimeMs: (currentCpu.user + currentCpu.system) / 1_000,
       processCount: 1, gpu: null,

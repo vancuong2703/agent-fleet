@@ -5,7 +5,9 @@ import type { Readable } from 'node:stream';
 import type { ErrorCategory, FleetEvent } from '../shared/types.js';
 import type { AgentAdapter, HeadlessSpec } from './adapters/types.js';
 import { configuredModel, withMetadata } from './adapters/metadata.js';
-import { killTree } from './process.js';
+import { killTree, cleanupProcessTree } from './process.js';
+import { codexDefaultModel } from './model-list.js';
+import { parseJsonRecord } from './adapters/util.js';
 
 export interface RunOutcome {
   status: 'done' | 'failed' | 'timeout' | 'interrupted';
@@ -48,6 +50,8 @@ export async function runAttempt(o: {
   };
   const events: FleetEvent[] = [];
   const usageIds = new Set<string>();
+  let currentModel: string | null = null;
+  let currentProvider: string | undefined;
   let lastErrorCategory: ErrorCategory | null = null;
   let stopped: 'timeout' | 'interrupted' | null = null;
   let active: ChildProcess | null = null;
@@ -109,6 +113,12 @@ export async function runAttempt(o: {
   }
 
   function emit(event: FleetEvent): void {
+    if (event.kind === 'model') {
+      currentModel = event.model;
+      currentProvider = event.provider;
+    } else if (event.kind === 'usage' && !event.model && event.usageScope !== 'cumulative' && currentModel) {
+      event = { ...event, model: currentModel, ...(currentProvider ? { provider: currentProvider } : {}) };
+    }
     events.push(event);
     watchNetwork(event);
     switch (event.kind) {
@@ -147,6 +157,7 @@ export async function runAttempt(o: {
     verbatimArguments = false,
   ): Promise<{ code: number | null; error: Error | null }> {
     let childError: Error | null = null;
+    const startedAt = Date.now();
     const child = spawn(spec.cmd, spec.args, {
       cwd: path.win32.resolve(o.cwd),
       // Some CLIs (opencode) take PWD over the real cwd; the server's own PWD would point elsewhere.
@@ -232,13 +243,20 @@ export async function runAttempt(o: {
       flushStderr();
     }
     await killing;
+    // OpenCode's launcher can exit before its local server/MCP children do.
+    // Reap only descendants born in this attempt, before a check or done status.
+    if (reportSpawn && o.adapter.id === 'opencode' && child.pid !== undefined) {
+      try { await cleanupProcessTree(child.pid, startedAt); }
+      catch (error) { childError ??= new Error(`OpenCode process cleanup failed: ${(error as Error).message}`); }
+    }
     return { code: childError ? null : code, error: childError };
   }
 
   const onAbort = () => stop('interrupted');
   try {
     emit({ kind: 'status', status: 'running' });
-    const model = configuredModel(o.extraArgs);
+    // Codex exec never names its model; without -m/--model it runs the config.toml default.
+    const model = configuredModel(o.extraArgs) ?? (o.adapter.id === 'codex' ? await codexDefaultModel() : null);
     if (model) emit({ kind: 'model', model, source: 'configured' });
     const briefFile = path.win32.resolve(o.briefFile);
     await mkdir(path.win32.dirname(briefFile), { recursive: true });
@@ -256,8 +274,12 @@ export async function runAttempt(o: {
       throw new Error(`Brief quá dài cho dòng lệnh của ${o.adapter.id} (giới hạn ~32k ký tự trên Windows)`);
     }
     const parse = withMetadata(o.adapter.createParser(), o.adapter.id);
+    const meter = o.adapter.id === 'qodercli' ? (await import('./token-meter.js')).createQoderMeter(o.brief) : null;
     const result = await execute(spec, (line, stream) => {
-      for (const event of parse(line, stream)) emit(event);
+      // Qoder's result is a run aggregate, not another per-model delta.
+      const aggregate = o.adapter.id === 'qodercli' && parseJsonRecord(line)?.type === 'result';
+      for (const event of parse(line, stream)) emit(aggregate && event.kind === 'usage' ? { ...event, usageScope: 'cumulative' } : event);
+      if (stream === 'stdout' && meter) for (const event of meter(line)) emit(event);
     }, undefined, true);
     outcome.exitCode = result.code;
     outcome.finalMessage = o.adapter.finalMessage(events);

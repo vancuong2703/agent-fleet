@@ -49,10 +49,12 @@ test('open files stay open across polling refreshes, and the Log tab does not po
   expect(diffCalls, 'no polling on the Log tab').toBe(afterSelect);
   await page.getByRole('tab', { name: /Changes/ }).click();
   await page.locator('.diff-toggle').nth(4).click();
-  await expect(page.locator('.diff-body')).toHaveCount(2);
+  await expect(page.locator('.diff-body')).toHaveCount(1);
+  await expect(page.locator('.diff-section').nth(4).locator('.diff-body')).toBeVisible();
   const before = diffCalls;
   await expect.poll(() => diffCalls, { timeout: 9000 }).toBeGreaterThan(before);
-  await expect(page.locator('.diff-body')).toHaveCount(2);
+  await expect(page.locator('.diff-body')).toHaveCount(1);
+  await expect(page.locator('.diff-section').nth(4).locator('.diff-body')).toBeVisible();
 });
 
 // ── reveal ──────────────────────────────────────────────────────────────────

@@ -28,3 +28,13 @@ export async function openComposer(page: Page): Promise<void> {
   await runPaletteCommand(page, 'Tạo công việc mới');
   await expect(page.getByRole('dialog', { name: 'Giao một công việc mới' })).toBeVisible();
 }
+
+export async function openAgents(page: Page): Promise<void> {
+  await runPaletteCommand(page, 'Agent CLI');
+  await expect(page.locator('.agents-page')).toBeVisible();
+}
+
+export async function openDashboard(page: Page): Promise<void> {
+  await runPaletteCommand(page, 'Bảng điều khiển');
+  await expect(page.locator('.dashboard-page')).toBeVisible();
+}

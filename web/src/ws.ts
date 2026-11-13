@@ -10,6 +10,16 @@ export interface BusHandlers {
 function isMessage(value: unknown): value is BusMsg {
   if (!value || typeof value !== 'object') return false;
   const data = value as Record<string, unknown>;
+  if (data.type === 'modelUsage') {
+    const row = data.row as Record<string, unknown> | null | undefined;
+    const metric = (n: unknown) => n === null || typeof n === 'number' && Number.isFinite(n) && n >= 0;
+    return Boolean(row && typeof data.taskId === 'string' && row.taskId === data.taskId
+      && typeof row.runId === 'string' && typeof row.model === 'string' && typeof row.day === 'string'
+      && ['codex', 'qodercli', 'agy', 'opencode', 'dsh', 'fake'].includes(String(row.agent))
+      && (row.tokenSource === 'reported' || row.tokenSource === 'measured')
+      && ['inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningTokens', 'credits'].every(key => metric(row[key]))
+      && typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt));
+  }
   if (data.type === 'event') {
     const stored = data.stored as Record<string, unknown> | undefined;
     const event = stored?.event as Record<string, unknown> | undefined;

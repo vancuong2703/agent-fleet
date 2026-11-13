@@ -18,15 +18,28 @@ import type { PtyManager, PtyResolver } from './pty.js';
 import { FleetError, type TaskService } from './service.js';
 import { computeStats } from './stats.js';
 import type { Store } from './store.js';
-import { diffWorktree } from './worktree.js';
+import { FileCounts } from './file-counts.js';
 import { validateRepository } from './repository-validation.js';
 import { leaderGuide } from './leader-guide.js';
+import type { DashboardAgent } from '../shared/dashboard.js';
+import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-data.js';
+import { summarizeTaskUsage } from '../shared/model-data.js';
+import { configuredModel, applyModelArg } from './adapters/metadata.js';
+import { codexDefaultModel, listAgentModels } from './model-list.js';
+import { readModelPrefs, updateModelPref } from './model-catalog.js';
+import { calibratedRates } from './calibration.js';
+import { reasoningOptions, applyReasoningArg } from './reasoning.js';
+import { usageDay } from './usage-recorder.js';
+import { registerEvalRoutes } from './eval-api.js';
+import { registerUsageReportRoutes } from './usage-report-api.js';
 
-const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'fake'];
-const statuses = ['queued', 'running', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
+const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'dsh', 'fake'];
+const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
 const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };
 const agent = { type: 'string', enum: agentIds };
+const model = { type: 'string', minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$' };
+const reasoningEffort = { anyOf: [{ type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }, { type: 'null' }] };
 const nonnegativeInteger = { type: 'integer', minimum: 0 };
 const commandOptionsSchema = {
   commandPolicy: { type: 'string', enum: ['ask', 'check-only', 'auto'] },
@@ -35,6 +48,25 @@ const commandOptionsSchema = {
 const objectSchema = (properties: Record<string, object>, required: string[] = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 });
+// Check the original JSON before AJV can coerce a number into a model string.
+async function validateModelBody(request: { body: unknown }): Promise<void> {
+  const body = request.body as Record<string, unknown> | null;
+  if (body && Object.hasOwn(body, 'model') && typeof body.model !== 'string') throw new FleetError('bad_request', 'Invalid model id');
+}
+async function validateModelPrefBody(request: { body: unknown }): Promise<void> {
+  if (!request.body || typeof request.body !== 'object') return; // The schema reports the body shape.
+  const body = request.body as Record<string, unknown>;
+  for (const flag of ['pinned', 'hidden']) {
+    if (Object.hasOwn(body, flag) && typeof body[flag] !== 'boolean') throw new FleetError('bad_request', 'Invalid model preference');
+  }
+  for (const key of ['rate', 'rates']) {
+    const rates = body[key];
+    if (rates === undefined || rates === null) continue;
+    if (typeof rates !== 'object' || Array.isArray(rates) || Object.values(rates).some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+      throw new FleetError('bad_request', 'Invalid model rate');
+    }
+  }
+}
 type IdParams = { Params: { id: string } };
 
 /**
@@ -55,7 +87,9 @@ export function createPtyResolver(store: Store): PtyResolver {
       bin: cfg.bin,
       cwd: task.worktreePath,
       sessionId: run?.sessionId ?? null,
+      model: run?.model ?? null,
     });
+    spec.args = applyReasoningArg(task.agent, applyModelArg(spec.args, run?.model ?? null), run?.reasoningEffort, run?.model ?? null);
     const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath).args : spec.args;
     return { cmd: spec.cmd, args, cwd: task.worktreePath };
   };
@@ -80,7 +114,7 @@ export function buildServer(o: {
   const { service, store, bus } = o;
   const instanceId = randomUUID();
   const connections = new ConnectionRegistry();
-  const diffsInFlight = new Map<string, ReturnType<typeof diffWorktree>>();
+  const fileCounts = new FileCounts(store);
   const app = fastify({ ajv: { customOptions: { coerceTypes: true, removeAdditional: false } } });
   const observability = new Observability(store, bus);
   app.addHook('onClose', async () => { observability.close(); });
@@ -145,6 +179,52 @@ export function buildServer(o: {
 
   // Register routes after the websocket plugin so upgrades use its lifecycle hooks.
   app.register(async (routes) => {
+    const modelParams = objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] }, model }, ['id']);
+    const modelsFor = async (id: DashboardAgent, refresh = false): Promise<AgentModelList> => {
+      const cfg = getAdapterConfig(id, loadConfig());
+      const list = await listAgentModels(id, cfg.bin ?? '', { refresh });
+      const prefs = readModelPrefs(id);
+      const defaultModel = configuredModel(cfg.extraArgs) ?? (id === 'codex' ? await codexDefaultModel() : null);
+      const labels = new Map(list.ids.map(row => [row.id, row.label]));
+      // Keep preferences and old selections editable after a model is removed.
+      for (const key of [...prefs.pinned, ...prefs.hidden, ...Object.keys(prefs.rates), ...(defaultModel ? [defaultModel] : [])]) {
+        if (!labels.has(key)) labels.set(key, key);
+      }
+      const now = Date.now();
+      const usage = store.listModelUsage({ agent: id, sinceDay: usageDay(now - 6 * 86_400_000) });
+      const models: AgentModel[] = [...labels].map(([model, label]) => {
+        const rows = usage.filter(row => row.model === model);
+        const known = rows.some(row => row.inputTokens !== null || row.outputTokens !== null);
+        return {
+          id: model, label, pinned: prefs.pinned.includes(model), hidden: prefs.hidden.includes(model),
+          manualRates: Object.hasOwn(prefs.rates, model) ? prefs.rates[model]! : {},
+          calibrated: calibratedRates(store, id, model, now),
+          tokens7d: known ? rows.reduce((sum, row) => sum + (row.inputTokens ?? 0) + (row.outputTokens ?? 0), 0) : null,
+        };
+      });
+      return { agent: id, defaultModel, verified: list.verified, fetchedAt: list.fetchedAt, models };
+    };
+    routes.get<{ Params: { id: DashboardAgent }; Querystring: { refresh?: string } }>('/api/agents/:id/models', {
+      schema: { params: modelParams, querystring: objectSchema({ refresh: { type: 'string', enum: ['0', '1'] } }) },
+    }, async request => modelsFor(request.params.id, request.query.refresh === '1'));
+    routes.get<{ Params: { id: DashboardAgent }; Querystring: { model?: string } }>('/api/agents/:id/reasoning', {
+      schema: { params: objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] } }, ['id']), querystring: objectSchema({ model }) },
+    }, async request => {
+      const cfg = getAdapterConfig(request.params.id, loadConfig());
+      const selected = request.query.model ?? configuredModel(cfg.extraArgs) ?? (request.params.id === 'codex' ? await codexDefaultModel() : null);
+      return reasoningOptions(request.params.id, cfg.bin ?? '', selected);
+    });
+    const rates = { anyOf: [objectSchema({ credit: { type: 'number', minimum: 0 }, pct5h: { type: 'number', minimum: 0 }, pctWeek: { type: 'number', minimum: 0 } }), { type: 'null' }] };
+    routes.patch<{ Params: { id: DashboardAgent; model: string }; Body: { pinned?: boolean; hidden?: boolean; rate?: ModelRates | null; rates?: ModelRates | null } }>('/api/agents/:id/models/:model', {
+      preValidation: validateModelPrefBody,
+      schema: { params: { ...modelParams, required: ['id', 'model'] }, body: objectSchema({ pinned: { type: 'boolean' }, hidden: { type: 'boolean' }, rate: rates, rates }) },
+    }, async request => {
+      const { id, model } = request.params;
+      const { rate, rates, ...patch } = request.body;
+      updateModelPref(id, model, { ...patch, ...((rates !== undefined || rate !== undefined) ? { rates: rates !== undefined ? rates : rate } : {}) });
+      const list = await modelsFor(id);
+      return list.models.find(row => row.id === model) ?? { id: model, label: model, pinned: false, hidden: false, manualRates: {}, calibrated: [], tokens7d: null } satisfies AgentModel;
+    });
     const dashboardTerminals = registerDashboardRoutes(routes, { store, ptyManager: o.ptyManager ?? {
       openTarget() { throw new FleetError('invalid_state', 'Terminal is unavailable in this server'); },
       async kill() {},
@@ -152,6 +232,8 @@ export function buildServer(o: {
     const removeWorktreeGuard = service.addWorktreeGuard(taskId => dashboardTerminals.closeForTask(taskId));
     routes.addHook('onClose', async () => { removeWorktreeGuard(); });
     routes.get('/api/health', async () => ({ ok: true, service: 'agent-fleet', instanceId }));
+    registerEvalRoutes(routes, { store });
+    registerUsageReportRoutes(routes, { store });
     routes.get('/api/connections', async () => connections.list());
     routes.get('/api/leader-guide', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
@@ -162,6 +244,19 @@ export function buildServer(o: {
       return reply.code(202).send({ ok: true });
     });
     routes.get('/api/plans', async () => store.listPlans());
+    routes.get<IdParams>('/api/tasks/:id/model-usage', async request => {
+      task(request.params.id);
+      return store.listModelUsage({ taskId: request.params.id });
+    });
+    // Batched per-task totals for the Jobs list: one request instead of one per row.
+    routes.get<{ Querystring: { taskIds: string } }>('/api/model-usage', {
+      schema: { querystring: objectSchema({ taskIds: nonempty }, ['taskIds']) },
+    }, async request => {
+      const ids = [...new Set(request.query.taskIds.split(',').map(id => id.trim()).filter(Boolean))];
+      if (ids.length === 0) throw new FleetError('bad_request', 'taskIds must not be empty');
+      for (const id of ids) task(id);
+      return [...summarizeTaskUsage(store.listModelUsage({ taskIds: ids })).values()];
+    });
     routes.post<{ Body: { repoPath: string } }>('/api/repositories/validate', {
       schema: { body: objectSchema({ repoPath: { type: 'string', minLength: 1, maxLength: 32_767 } }, ['repoPath']) },
     }, async (request) => validateRepository(request.body.repoPath));
@@ -180,11 +275,14 @@ export function buildServer(o: {
     }, async (request) => service.createPlan(request.body));
 
     routes.post<{ Body: Parameters<TaskService['run']>[0] }>('/api/tasks', {
-      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
+      preValidation: validateModelBody,
+      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, model, reasoningEffort, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
     }, async (request) => service.run(request.body));
     routes.get<{ Querystring: { planId?: string; status?: TaskStatus } }>('/api/tasks', {
       schema: { querystring: objectSchema({ planId: nonempty, status: { type: 'string', enum: statuses } }) },
     }, async (request) => store.listTasks(request.query));
+    // Batched file counts for the Jobs list; static route wins over /api/tasks/:id.
+    routes.get('/api/tasks/file-counts', async () => fileCounts.collect());
     routes.get<IdParams>('/api/tasks/:id', async (request) => service.result(request.params.id));
     // Light read for pollers: no git or worktree access.
     routes.get<IdParams>('/api/tasks/:id/summary', async (request) => ({ task: task(request.params.id) }));
@@ -201,19 +299,18 @@ export function buildServer(o: {
     });
     routes.get<IdParams>('/api/tasks/:id/diff', async (request) => {
       const found = task(request.params.id);
-      if (found.status === 'merged' || found.status === 'discarded') return { files: [], patch: '' };
+      if (found.status === 'merged' || found.status === 'discarded') return { files: found.filesSnapshot ?? [], patch: '' };
       const plan = store.getPlan(found.planId);
       if (!plan) throw new FleetError('not_found', `Plan not found: ${found.planId}`);
       // Each diff stages the worktree (`git add -A`); concurrent polls share one in-flight result.
-      const running = diffsInFlight.get(found.id);
-      if (running) return running;
-      const started = diffWorktree(found.worktreePath, plan.baseBranch).finally(() => { diffsInFlight.delete(found.id); });
-      diffsInFlight.set(found.id, started);
-      return started;
+      return fileCounts.diff(found, plan.baseBranch);
     });
-    routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>('/api/tasks/:id/retry', {
-      schema: { body: objectSchema({ agent, note: text, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
-    }, async (request) => service.retry(request.params.id, request.body));
+    for (const action of ['retry', 'continue']) {
+      routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>(`/api/tasks/:id/${action}`, {
+        preValidation: validateModelBody,
+        schema: { body: objectSchema({ agent, note: text, model, reasoningEffort, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
+      }, async (request) => service.retry(request.params.id, request.body));
+    }
     for (const [action, method] of [
       ['stop', 'stop'], ['takeover', 'takeOver'], ['done', 'markDone'], ['discard', 'discard'],
     ] as const) {
@@ -222,7 +319,11 @@ export function buildServer(o: {
         return reply.code(204).send();
       });
     }
-    routes.post<IdParams>('/api/tasks/:id/merge', async (request) => service.merge(request.params.id));
+    routes.post<IdParams & { Body?: { force?: unknown } }>('/api/tasks/:id/merge', async (request) => {
+      const force = request.body && typeof request.body === 'object' ? (request.body as { force?: unknown }).force : undefined;
+      if (force !== undefined && typeof force !== 'boolean') throw new FleetError('bad_request', 'Invalid force flag');
+      return service.merge(request.params.id, { force: force === true });
+    });
     routes.post<{ Body: { ids: string[]; timeoutMs: number } }>('/api/wait', {
       schema: { body: objectSchema({ ids: { type: 'array', items: nonempty }, timeoutMs: { ...nonnegativeInteger, maximum: 2_147_483_647 } }, ['ids', 'timeoutMs']) },
     }, async (request) => service.wait(request.body.ids, request.body.timeoutMs));
@@ -269,7 +370,7 @@ export function buildServer(o: {
         let session;
         try {
           const found = task(taskId);
-          if (!['taken_over', 'done', 'failed', 'timeout', 'interrupted'].includes(found.status)) {
+          if (!['taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'].includes(found.status)) {
             socket.close(1008, `Task ${taskId} is ${found.status}`);
             return;
           }

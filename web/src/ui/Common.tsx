@@ -1,18 +1,32 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { DashboardCheck, DashboardTool, QuotaWindow } from '../../../shared/dashboard.js';
+import type { ConnectedToolId } from '../../../shared/connections.js';
 import type { AgentId } from '../../../shared/types.js';
 import type { AgentStats } from '../api.js';
 import { Icon } from '../components/Icon.js';
 import { useLanguage } from './language.js';
 import { agentNames, clock, duration, known, planLabel, rate, tone, toolHealth } from './model.js';
 
-const logoFiles: Record<AgentId, string | null> = { codex: 'codex', qodercli: 'qoder', agy: 'antigravity', opencode: 'opencode', fake: null };
-export function Logo({ agent, small = false }: { agent: AgentId; small?: boolean }) { return <span className={`logo lg-${agent === 'qodercli' ? 'qoder' : agent}${small ? ' xs' : ''}`} aria-hidden="true">{logoFiles[agent] ? <img src={`/agents/${logoFiles[agent]}.svg`} alt="" draggable={false} /> : 'F'}</span>; }
+const logoFiles: Record<AgentId, string | null> = { codex: 'codex', qodercli: 'qoder', agy: 'antigravity', opencode: 'opencode', dsh: 'deepseek', fake: null };
+/** Vendors whose mark is not legible on both tile beds ship one file per theme; CSS shows the matching one. */
+const themedLogos: Partial<Record<AgentId, { onDark: string; onLight: string }>> = { opencode: { onDark: '/agents/opencode-dark.svg', onLight: '/agents/opencode-light.svg' } };
+export function Logo({ agent, small = false }: { agent: AgentId; small?: boolean }) {
+  const themed = themedLogos[agent];
+  return <span className={`logo lg-${agent === 'qodercli' ? 'qoder' : agent}${small ? ' xs' : ''}`} aria-hidden="true">{themed
+    ? <><img className="mark-on-dark" src={themed.onDark} alt="" draggable={false} /><img className="mark-on-light" src={themed.onLight} alt="" draggable={false} /></>
+    : logoFiles[agent] ? <img src={`/agents/${logoFiles[agent]}.svg`} alt="" draggable={false} /> : 'F'}</span>;
+}
+/** Logo for a connected client: agent logos plus Claude Code; other tools keep the caller's fallback. */
+export function ClientLogo({ toolId, small = false, fallback }: { toolId: ConnectedToolId; small?: boolean; fallback: ReactNode }) {
+  if (toolId === 'agy' || toolId === 'codex' || toolId === 'qodercli' || toolId === 'opencode' || toolId === 'dsh') return <Logo agent={toolId} small={small} />;
+  if (toolId === 'claude') return <span className={`logo lg-claude${small ? ' xs' : ''}`} aria-hidden="true"><img src="/agents/claude.svg" alt="" draggable={false} /></span>;
+  return <>{fallback}</>;
+}
 export function Tier({ check }: { check?: DashboardCheck | null }) { const label = planLabel(check); return label ? <span className={`tier ${check?.plan?.tier}`}>{label}</span> : null; }
 export function AgentHeader({ tool }: { tool: DashboardTool }) {
   const { t } = useLanguage(); const health = toolHealth(tool);
   const status = !tool.lastCheck ? t('Not checked', 'Chưa kiểm tra') : tool.lastCheck.status === 'ready' ? health === 'warn' ? t('Warning: low quota or exhausted key', 'Cảnh báo: hạn mức thấp hoặc key cạn') : t('Ready', 'Sẵn sàng') : tool.lastCheck.status;
-  const prefix = tool.agent === 'codex' ? 'codex-cli' : tool.agent === 'qodercli' ? 'qodercli' : tool.agent === 'agy' ? 'agy' : 'opencode';
+  const prefix = tool.agent === 'codex' ? 'codex-cli' : tool.agent === 'qodercli' ? 'qodercli' : tool.agent === 'agy' ? 'agy' : tool.agent === 'dsh' ? 'dsh' : 'opencode';
   const version = tool.lastCheck?.version;
   return <div className="card-top"><Logo agent={tool.agent} /><div className="card-title"><h3>{agentNames[tool.agent]} <Tier check={tool.lastCheck} /></h3><span className="ver">{version ? version.includes(prefix) ? version : `${prefix} ${version}` : tool.installed ? t('CLI detected', 'Đã tìm thấy CLI') : t('CLI not found', 'Chưa tìm thấy CLI')}</span></div><span className={`dot ${health === 'ok' ? '' : health}`} role="img" aria-label={status} title={status} /></div>;
 }

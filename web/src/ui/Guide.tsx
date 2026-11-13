@@ -4,7 +4,7 @@ import type { ConnectedClient } from '../api.js';
 import { api } from '../api.js';
 import { copyText } from '../desktop.js';
 import { Icon } from '../components/Icon.js';
-import { Logo, Notice, PageHead } from './Common.js';
+import { ClientLogo, Notice, PageHead } from './Common.js';
 import { useLanguage } from './language.js';
 
 export function Guide() {
@@ -68,9 +68,6 @@ export function Guide() {
     }
   };
 
-  const isKnownAgent = (id: string): id is 'agy' | 'codex' | 'qodercli' | 'opencode' =>
-    id === 'agy' || id === 'codex' || id === 'qodercli' || id === 'opencode';
-
   return (
     <div className="wrap guide-page" data-page="guide">
       <PageHead
@@ -109,59 +106,57 @@ export function Guide() {
         </div>
       </div>
       {guide ? (
-        <>
-          <section className="panel guide-connection">
-            <div>
-              <h4>{t('Current connection', 'Kết nối hiện tại')}</h4>
-              <strong>{guide.baseUrl}</strong>
-              <p className="mono small muted">{guide.dataDir}</p>
-            </div>
-            <button className="btn" onClick={() => void copy(guide.connect)}>
-              <Icon name="terminal" size={15} />
-              {t('Copy connection commands', 'Sao chép lệnh kết nối')}
-            </button>
-          </section>
-
-          <section className="panel guide-connected-tools">
-            <div className="guide-connected-head">
-              <h4>
-                {t('Connected tools', 'Công cụ đang kết nối')} ({clients.length})
-              </h4>
-            </div>
-            {clients.length === 0 ? (
-              <p className="muted small">
-                {t(
-                  'No tools connected yet. Run connection commands in your terminal or agent.',
-                  'Chưa có công cụ nào kết nối. Chạy lệnh kết nối trong terminal hoặc agent của bạn.',
-                )}
-              </p>
-            ) : (
-              <div className="guide-connected-list">
-                {clients.map((client) => {
-                  const isActive = Date.now() - client.lastSeenAt < 5 * 60_000;
-                  return (
-                    <div key={client.id} className="guide-connected-item">
-                      <span className="row">
-                        {isKnownAgent(client.toolId) ? (
-                          <Logo agent={client.toolId} small />
-                        ) : (
-                          <Icon name="terminal" size={14} />
-                        )}
-                        <b>{client.toolName}</b>
-                      </span>
-                      <span className="mono small muted">PID {client.pid ?? '—'}</span>
-                      <code className="mono small muted conn-cmd-inline" title={client.lastCommand}>
-                        {client.lastCommand}
-                      </code>
-                      <span className={`badge ${isActive ? 'ok' : 'plain'}`}>
-                        {isActive ? t('Active', 'Đang kết nối') : t('Idle', 'Đã kết nối')}
-                      </span>
-                    </div>
-                  );
-                })}
+        <div className="guide-grid">
+          <div className="guide-aside">
+            <section className="panel guide-connection">
+              <div>
+                <h4>{t('Current connection', 'Kết nối hiện tại')}</h4>
+                <strong>{guide.baseUrl}</strong>
+                <p className="mono small muted">{guide.dataDir}</p>
               </div>
-            )}
-          </section>
+              <button className="btn" onClick={() => void copy(guide.connect)}>
+                <Icon name="terminal" size={15} />
+                {t('Copy connection commands', 'Sao chép lệnh kết nối')}
+              </button>
+            </section>
+
+            <section className="panel guide-connected-tools">
+              <div className="guide-connected-head">
+                <h4>
+                  {t('Connected tools', 'Công cụ đang kết nối')} ({clients.length})
+                </h4>
+              </div>
+              {clients.length === 0 ? (
+                <p className="muted small">
+                  {t(
+                    'No tools connected yet. Run connection commands in your terminal or agent.',
+                    'Chưa có công cụ nào kết nối. Chạy lệnh kết nối trong terminal hoặc agent của bạn.',
+                  )}
+                </p>
+              ) : (
+                <div className="guide-connected-list">
+                  {clients.map((client) => {
+                    const isActive = Date.now() - client.lastSeenAt < 5 * 60_000;
+                    return (
+                      <div key={client.id} className="guide-connected-item">
+                        <span className="row">
+                          <ClientLogo toolId={client.toolId} small fallback={<Icon name="terminal" size={14} />} />
+                          <b>{client.toolName}</b>
+                        </span>
+                        <span className="mono small muted">PID {client.pid ?? '—'}</span>
+                        <code className="mono small muted conn-cmd-inline" title={client.lastCommand}>
+                          {client.lastCommand}
+                        </code>
+                        <span className={`badge ${isActive ? 'ok' : 'plain'}`}>
+                          {isActive ? t('Active', 'Đang kết nối') : t('Idle', 'Đã kết nối')}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
 
           <section className="panel fill guide-content">
             <h4>
@@ -169,7 +164,7 @@ export function Guide() {
             </h4>
             <textarea id="leader-content" ref={preview} readOnly spellCheck={false} value={guide.content} />
           </section>
-        </>
+        </div>
       ) : (
         !error && <p role="status">{t('Loading connection guide…', 'Đang tải hướng dẫn kết nối…')}</p>
       )}

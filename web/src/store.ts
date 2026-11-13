@@ -10,6 +10,8 @@ import type {
   TaskStatus,
 } from '../../shared/types.js';
 import { api, ApiError, type DiffResult, type MergeResult } from './api.js';
+import type { RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
+import type { TaskFileCount } from '../../shared/file-counts.js';
 import type { IconName } from './components/Icon.js';
 import { appStrings } from './strings.js';
 import { connectBus } from './ws.js';
@@ -27,6 +29,8 @@ export interface FleetState {
   tasks: Task[];
   runsByTask: Record<string, Run[]>;
   eventsByRun: Record<string, StoredEvent[]>;
+  /** Per-(run, model) usage rows, keyed by task, pushed live on the bus. */
+  modelUsageByTask: Record<string, RunModelUsage[]>;
   runsLoadState: RunsLoadState;
 }
 
@@ -36,6 +40,7 @@ export function initialFleetState(): FleetState {
     tasks: [],
     runsByTask: {},
     eventsByRun: {},
+    modelUsageByTask: {},
     runsLoadState: { loaded: false, refreshing: true, error: null },
   };
 }
@@ -71,7 +76,20 @@ export function reduceFleet(state: FleetState, message: BusMsg): FleetState {
     }
     case 'event':
       return addEvents(state, message.stored.runId, [message.stored]);
+    case 'modelUsage': {
+      const existing = state.modelUsageByTask[message.taskId] ?? [];
+      const rows = mergeUsageRows(existing, [message.row]);
+      return { ...state, modelUsageByTask: { ...state.modelUsageByTask, [message.taskId]: rows } };
+    }
   }
+}
+
+/** One row per (run, model); the incoming row wins so a live push updates the table. */
+export function mergeUsageRows(base: readonly RunModelUsage[], incoming: readonly RunModelUsage[]): RunModelUsage[] {
+  const merged = new Map<string, RunModelUsage>();
+  for (const row of base) merged.set(`${row.runId}\u0000${row.model}`, row);
+  for (const row of incoming) merged.set(`${row.runId}\u0000${row.model}`, row);
+  return [...merged.values()];
 }
 
 /** Merge events into a run's log, deduplicated and ordered by `seq`. */
@@ -106,6 +124,7 @@ export interface TaskCounts {
   running: number;
   waiting: number;
   failed: number;
+  review: number;
   done: number;
 }
 
@@ -114,6 +133,7 @@ export interface TaskCounts {
  * act on: a failed check, a timeout and an interrupted attempt all need a person.
  */
 export const FILTER_STATUSES = {
+  review: ['review'],
   running: ['running'],
   waiting: ['queued'],
   failed: ['failed', 'timeout', 'interrupted'],
@@ -137,14 +157,16 @@ export function taskCounts(tasks: Task[]): TaskCounts {
   let running = 0;
   let waiting = 0;
   let failed = 0;
+  let review = 0;
   let done = 0;
   for (const task of tasks) {
     if (task.status === 'running') running += 1;
     else if (task.status === 'queued') waiting += 1;
     else if ((FILTER_STATUSES.failed as readonly TaskStatus[]).includes(task.status)) failed += 1;
+    if (task.status === 'review') review += 1;
     if (task.status === 'done' || task.status === 'merged') done += 1;
   }
-  return { running, waiting, failed, done };
+  return { running, waiting, failed, review, done };
 }
 
 export interface Progress {
@@ -763,5 +785,109 @@ export function useTaskDiff(taskId: string | null, status: TaskStatus | null, ac
   }, [taskId]);
 
   return { diff: current.diff, loaded: current.loaded, error: current.error, reload };
+}
+
+/**
+ * Per-model token rows of one task. The Token tab reads them when it opens and
+ * afterwards the store keeps them fresh from the `modelUsage` bus pushes, so a
+ * live run updates the table without a second fetch.
+ */
+export interface TaskModelUsage {
+  rows: RunModelUsage[];
+  loaded: boolean;
+  error: string | null;
+  reload: () => void;
+}
+
+export function useTaskModelUsage(taskId: string | null, active: boolean): TaskModelUsage {
+  const [entry, setEntry] = useState<{ taskId: string | null; rows: RunModelUsage[]; loaded: boolean; error: string | null }>({ taskId: null, rows: [], loaded: false, error: null });
+  const [attempt, setAttempt] = useState(0);
+  const current = entry.taskId === taskId ? entry : { taskId, rows: [] as RunModelUsage[], loaded: false, error: null };
+
+  useEffect(() => {
+    if (!taskId || !active) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await api.taskModelUsage(taskId);
+        if (!cancelled) setEntry({ taskId, rows, loaded: true, error: null });
+      } catch (cause) {
+        if (!cancelled) setEntry({ taskId, rows: [], loaded: false, error: cause instanceof Error ? cause.message : String(cause) });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [taskId, active, attempt]);
+
+  const reload = useCallback(() => {
+    setEntry({ taskId, rows: [], loaded: false, error: null });
+    setAttempt((value) => value + 1);
+  }, [taskId]);
+
+  return { rows: current.rows, loaded: current.loaded, error: current.error, reload };
+}
+
+/**
+ * Batched per-task token totals for the Jobs list. One request covers every
+ * visible task instead of one `/model-usage` call per row.
+ */
+export function useTaskUsageSummaries(taskIds: readonly string[]): Record<string, TaskUsageSummary> {
+  const [summaries, setSummaries] = useState<Record<string, TaskUsageSummary>>({});
+  const key = [...taskIds].sort().join(',');
+  useEffect(() => {
+    if (key === '') { setSummaries({}); return; }
+    let cancelled = false;
+    const load = typeof (api as { usageSummaries?: unknown }).usageSummaries === 'function'
+      ? api.usageSummaries(key.split(',')) : Promise.resolve([] as TaskUsageSummary[]);
+    void load.then((rows) => {
+      if (!cancelled) setSummaries(Object.fromEntries(rows.map(row => [row.taskId, row])));
+    }, () => { if (!cancelled) setSummaries({}); });
+    return () => { cancelled = true; };
+  }, [key]);
+  return summaries;
+}
+
+/** Batched changed-file counts for every row of the Jobs list. */
+export interface TaskFileCounts {
+  counts: Record<string, TaskFileCount>;
+  /** False once the server answered 404 (an older build without the route). */
+  available: boolean;
+  /** A read failed after the endpoint worked once; the last numbers are kept. */
+  stale: boolean;
+}
+
+const FILE_COUNT_LIVE_MS = 10_000;
+const FILE_COUNT_IDLE_MS = 60_000;
+
+/**
+ * Read `/api/tasks/file-counts` for the whole list in one request. It polls
+ * every 10s while some task is running/queued and every 60s otherwise, and
+ * re-reads at once whenever `revision` changes (a status or finishedAt moved).
+ * Failures keep the previous numbers; a 404 stays quiet so an older server
+ * simply shows `—`.
+ */
+export function useTaskFileCounts(enabled: boolean, live = false, revision = ''): TaskFileCounts {
+  const [counts, setCounts] = useState<Record<string, TaskFileCount>>({});
+  const [available, setAvailable] = useState(true);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const read = async (): Promise<void> => {
+      try {
+        const result = await api.taskFileCounts();
+        if (!cancelled) { setCounts(result.counts); setAvailable(true); setStale(false); }
+      } catch (cause) {
+        if (cancelled) return;
+        if (cause instanceof ApiError && cause.status === 404) setAvailable(false);
+        else setStale(true);
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => { void read(); }, live ? FILE_COUNT_LIVE_MS : FILE_COUNT_IDLE_MS);
+      }
+    };
+    void read();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [enabled, live, revision]);
+  return { counts, available, stale };
 }
 

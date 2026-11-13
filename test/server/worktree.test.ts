@@ -72,6 +72,13 @@ describe('git worktree manager', () => {
     expect(await checkedGit(wt.path, ['diff', '--cached', '--name-only'])).toBe('');
   });
 
+  test('diffWorktree marks a binary file and reports zero line counts', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03]));
+    const diff = await diffWorktree(wt.path, 'main');
+    expect(diff.files).toEqual([{ path: 'image.png', added: 0, removed: 0, binary: true }]);
+  });
+
   test('diffWorktree preserves staged changes and the real index bytes', async () => {
     const wt = await create();
     await writeFile(path.join(wt.path, 'README.md'), 'staged\n');

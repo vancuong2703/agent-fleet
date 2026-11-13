@@ -1,5 +1,5 @@
 import { JobCheck } from './JobCheck.js';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { Run, Task, TaskStatus } from '../../../shared/types.js';
 import type { ObservabilitySnapshot, RunObservation } from '../../../shared/observability.js';
 import { BriefView } from '../components/BriefView.js';
@@ -11,35 +11,83 @@ import { ResizeHandle } from '../components/ResizeHandle.js';
 import { usePaneSize } from '../components/usePaneSize.js';
 import { copyText, errorMessage, openLocation, isDesktop } from '../desktop.js';
 import { progressOf, progressText } from '../stuck.js';
-import { useTaskDiff, type FleetState } from '../store.js';
+import { mergeUsageRows, useTaskDiff, useTaskFileCounts, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, duration } from './model.js';
+import { agentNames, assignedAt, compact, duration, fileCountLabel, fileCountTitle, runClock } from './model.js';
+import { UNKNOWN_GROUP_ID, groupJobs, type JobGroup } from './job-groups.js';
+import { TokenTab } from './TokenTab.js';
+import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
+import { summarizeFiles, type TaskFileCount } from '../../../shared/file-counts.js';
+import { runOutcomeChip, statusTone } from '../store.js';
 
 const EMPTY_RUNS: Run[] = [];
-const statuses: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
+const EMPTY_USAGE: RunModelUsage[] = [];
+/** Short tool names for the narrow first column. */
+const shortAgentNames: Record<Task['agent'], string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'AGY', opencode: 'OpenCode', dsh: 'DSH', fake: 'Test' };
+export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match: (status: TaskStatus) => boolean }> = [
   { id: 'all', en: 'All', vi: 'Tất cả', match: () => true },
+  { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'review' },
   { id: 'running', en: 'Running', vi: 'Đang chạy', match: status => status === 'running' },
   { id: 'waiting', en: 'Waiting', vi: 'Chờ thao tác', match: status => status === 'taken_over' },
   { id: 'queued', en: 'Queued', vi: 'Đang chờ', match: status => status === 'queued' },
-  { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'done' },
-  { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' },
+  // `done` also covers tasks stored by older servers before the review state existed.
+  { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' || status === 'done' },
   { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'interrupted'].includes(status) },
 ];
 
-export function Status({ task }: { task: Task }) {
+const GROUPING_KEY = 'fleet.jobs.groupByPlan';
+const COLLAPSED_GROUPS_KEY = 'fleet.jobs.collapsedGroups';
+const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'interrupted', 'discarded'];
+const GROUP_STATUS_LABELS: Record<TaskStatus, [en: string, vi: string]> = {
+  running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
+  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
+};
+
+function readGrouping(): boolean {
+  try { return localStorage.getItem(GROUPING_KEY) !== '0'; } catch { return true; }
+}
+function readCollapsedGroups(): Set<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
+  } catch { return new Set(); }
+}
+function writePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Optional preference. */ }
+}
+function groupSummary(counts: JobGroup['counts'], t: (en: string, vi: string) => string): string {
+  return GROUP_STATUS_ORDER.flatMap(status => {
+    const count = counts[status] ?? 0;
+    return count > 0 ? [`${count} ${t(...GROUP_STATUS_LABELS[status])}`] : [];
+  }).join(' · ');
+}
+
+export { Status } from './JobStatus.js';
+import { Status } from './JobStatus.js';
+
+/** Outcome of the latest run, shown beside the Review badge. */
+export function RunResultChip({ task, run }: { task: Task; run: Run | null | undefined }) {
   const { t } = useLanguage();
-  const label = task.status === 'done' ? t('Review', 'Chờ duyệt') : task.status === 'merged' ? t('Done', 'Đã merge') : task.status === 'running' ? t('Running', 'Đang chạy') : task.status === 'queued' ? t('Queued', 'Đang chờ') : task.status === 'taken_over' ? t('Waiting', 'Tiếp quản') : task.status === 'failed' ? t('Failed', 'Lỗi') : task.status;
-  return <span className={`badge ${['running', 'merged'].includes(task.status) ? 'ok' : task.status === 'done' || task.status === 'taken_over' ? 'warn' : ['failed', 'timeout'].includes(task.status) ? 'bad' : 'plain'}`}>{label}</span>;
+  if (task.status !== 'review') return null;
+  const outcome = runOutcomeChip(run, t);
+  return <span className={`run-result ${outcome.tone}`}>{outcome.text}</span>;
 }
 
 interface JobRowProps {
   entry: Task;
   planName: string | undefined;
+  /** Batch colour, painted on the row's left edge. */
+  groupColor?: string;
+  /** False when a batch header above already names the plan. */
+  showPlan?: boolean;
   latest: Run | undefined;
+  usage: TaskUsageSummary | undefined;
   selected: boolean;
-  /** File count, known only for the selected task. */
-  files: number | null;
+  /** Changed-file summary: the selected task's patch once loaded, else the batched poll. */
+  files: TaskFileCount | null;
+  /** Current time, passed only to a running row so idle rows skip redraws. */
+  now: number | undefined;
   stalled: boolean;
   runError: string | undefined;
   onSelect: (id: string) => void;
@@ -49,21 +97,44 @@ interface JobRowProps {
  * One row of the job list. Memoized: polling and streamed events re-render the
  * page often, and a row only needs to redraw when one of its own props changed.
  */
-const JobRow = memo(function JobRow({ entry, planName, latest, selected, files, stalled, runError, onSelect }: JobRowProps) {
+const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = true, latest, usage, selected, files, now, stalled, runError, onSelect }: JobRowProps) {
   const { t } = useLanguage();
   const select = () => onSelect(entry.id);
-  return <tr className={selected ? 'sel' : ''} onClick={select}>
-    <td>
-      <button className="rowbtn task-row" aria-pressed={selected} onClick={select}><span className="task-row-title">{entry.title}</span></button>
-      <span className="cellsub" title={entry.branch}>{entry.id} · {planName ?? '—'} · {latest?.durationMs ? duration(latest.durationMs) : clock(entry.createdAt)}</span>
+  const totalTokens = usage?.totalTokens ?? null;
+  const measured = usage?.measured === true;
+  const tokenText = totalTokens === null ? '—' : `${measured ? '≈' : ''}${compact(totalTokens)} token`;
+  const model = latest?.model ?? usage?.model ?? '—';
+  const effort = latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || null);
+  const running = entry.status === 'running';
+  // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
+  const assigned = assignedAt(entry.createdAt, now ?? Date.now());
+  const runText = runClock(entry.status, latest?.startedAt, latest?.durationMs, now) ?? t('waiting', 'chờ');
+  return <tr className={`job-row${selected ? ' sel' : ''}${groupColor ? ' grouped' : ''}`} data-task-id={entry.id} style={groupColor ? { '--job-group-color': groupColor } as CSSProperties : undefined} onClick={select}>
+    <td className="job-tool">
+      <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}</span>
     </td>
-    <td><span className="agentchip"><Logo agent={entry.agent} small />{agentNames[entry.agent]}</span></td>
+    <td className="job-name">
+      <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
+      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · thinking ${effort ?? t('CLI default', 'mặc định CLI')} · ${tokenText}`}>
+        {/* Model first so a narrow list never clips it; the batch header already names the plan when grouped. */}
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-thinking" title={t("Thinking level", "Mức thinking")}> · thinking {effort ?? t("CLI default", "mặc định CLI")}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
+      </span>
+    </td>
     <td className="status-cell">
       <Status task={entry} />
+      <RunResultChip task={entry} run={latest} />
       {stalled && <span className="row-flag warn" role="img" aria-label={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')} title={t('No progress for over 2 minutes', 'Không có tiến triển hơn 2 phút')}><Icon name="warning" size={13} /></span>}
       {runError !== undefined && <span className="row-flag bad" role="img" aria-label={t('Run history could not be loaded', 'Không tải được lịch sử chạy')} title={`${t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: ${runError}`}><Icon name="warning" size={13} /></span>}
     </td>
-    <td className="num">{files ?? '—'}</td>
+    <td className="job-time">
+      <span className="job-time-line job-assigned">{assigned}</span>
+      <span className={`job-time-line job-run${running ? ' is-live' : ''}`}>{runText}</span>
+    </td>
+    <td className="num job-files" title={fileCountTitle(files, t)}>
+      {files === null
+        ? '—'
+        : <span className={`job-files-count${running ? ' bump' : ''}`} key={running ? `${files.files}/${files.binary}` : 'still'} title={fileCountLabel(files)}><span className="job-files-total">{files.files}</span>{' '}{files.binary > 0 && <span className="job-files-bin">{files.binary} bin</span>}</span>}
+    </td>
   </tr>;
 });
 
@@ -100,7 +171,9 @@ const JOBS_DIVIDER = 14;
 
 export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, reload, loadEvents, logState, snapshot, errorCode = null, runErrors = NO_ERRORS, retryRuns }: JobsProps) {
   const { t } = useLanguage(); const [filter, setFilter] = useState('all'); const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<'log' | 'diff' | 'brief'>('log'); const [selectedRuns, setSelectedRuns] = useState<Record<string, string>>({});
+  const [grouped, setGrouped] = useState(readGrouping);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(readCollapsedGroups);
+  const [tab, setTab] = useState<'log' | 'diff' | 'brief' | 'token'>('log'); const [selectedRuns, setSelectedRuns] = useState<Record<string, string>>({});
   // Expanded ("zoom"): the list narrows to a title + status strip, and the page
   // head, filters and job meta/actions hide so the log pane gets the full height.
   const [zoom, setZoom] = useState(false);
@@ -113,11 +186,24 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
 
   const tasks = useMemo(() => [...state.tasks].sort((a, b) => b.createdAt - a.createdAt), [state.tasks]);
   const planById = useMemo(() => new Map(state.plans.map(plan => [plan.id, plan])), [state.plans]);
+  const summaries = useTaskUsageSummaries(tasks.map(task => task.id));
+  const liveSummaries = useMemo(() => summarizeTaskUsage(Object.values(state.modelUsageByTask).flat()), [state.modelUsageByTask]);
+  const usageFor = useCallback((id: string) => liveSummaries.get(id) ?? summaries[id], [liveSummaries, summaries]);
   const visible = useMemo(() => {
-    const match = statuses.find(item => item.id === filter)?.match ?? statuses[0]!.match;
+    const match = jobStatusFilters.find(item => item.id === filter)?.match ?? jobStatusFilters[0]!.match;
     const needle = query.trim().toLowerCase();
     return tasks.filter(task => match(task.status) && (needle === '' || `${task.title} ${task.id} ${planById.get(task.planId)?.name ?? ''}`.toLowerCase().includes(needle)));
   }, [tasks, planById, filter, query]);
+  // Filter/search first, then group: a batch with no matching job is not rendered.
+  const groups = useMemo(() => groupJobs(visible, planById), [visible, planById]);
+  const openTasks = useMemo(() => grouped ? groups.filter(group => !collapsedGroups.has(group.planId)).flatMap(group => group.tasks) : visible, [grouped, groups, collapsedGroups, visible]);
+  const toggleGroup = useCallback((planId: string) => setCollapsedGroups(current => {
+    const next = new Set(current);
+    if (next.has(planId)) next.delete(planId); else next.add(planId);
+    return next;
+  }), []);
+  useEffect(() => { writePreference(GROUPING_KEY, grouped ? '1' : '0'); }, [grouped]);
+  useEffect(() => { writePreference(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); }, [collapsedGroups]);
   const observationByRun = useMemo(() => new Map((snapshot?.runs ?? []).map(row => [row.runId, row])), [snapshot]);
 
   const task = tasks.find(task => task.id === selectedId) ?? tasks[0] ?? null;
@@ -128,13 +214,55 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   // The patch is read once per selected task (the tab count needs it) and only
   // polled while the Changes tab is open.
   const diff = useTaskDiff(task?.id ?? null, task?.status ?? null, tab === 'diff');
+  const taskUsage = useTaskModelUsage(task?.id ?? null, tab === 'token');
+  const liveUsage = task ? state.modelUsageByTask[task.id] ?? EMPTY_USAGE : EMPTY_USAGE;
+  const usageRows = useMemo(() => mergeUsageRows(taskUsage.rows, liveUsage), [taskUsage.rows, liveUsage]);
   const selectedTaskId = task?.id ?? null;
-  const diffFileCount = diff.loaded ? diff.diff?.files.length ?? null : null;
+  // ↑/↓ walk the flat order of the batches that are currently open.
+  useEffect(() => {
+    const handler = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      // Only steer the list from the list itself or an unfocused page; the log and diff panes keep arrow-key scrolling.
+      const fromList = !target || target === document.body || target.closest?.('.jobs-page .panel.list') !== null;
+      if (!fromList) return;
+      if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+      if (!openTasks.length) return;
+      event.preventDefault();
+      const current = openTasks.findIndex(entry => entry.id === selectedTaskId);
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = current < 0 ? (step > 0 ? 0 : openTasks.length - 1) : Math.min(openTasks.length - 1, Math.max(0, current + step));
+      onSelect(openTasks[next].id);
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [openTasks, selectedTaskId, onSelect]);
+  useEffect(() => {
+    if (!selectedId || !listRef.current) return;
+    const rows = [...listRef.current.querySelectorAll<HTMLElement>('tr[data-task-id]')];
+    rows.find(row => row.dataset.taskId === selectedId)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
+  // The selected task's patch is newer than the batched poll, so it wins there.
+  const selectedFiles = useMemo<TaskFileCount | null>(() => diff.loaded && diff.diff ? summarizeFiles(diff.diff.files.map(file => ({ added: file.added, removed: file.removed, binary: file.binary === true })), 'live', Date.now()) : null, [diff.loaded, diff.diff]);
+  // A status or finishedAt change re-reads the counts at once instead of waiting for the poll.
+  const statusRevision = useMemo(() => tasks.map(entry => `${entry.id}:${entry.status}:${entry.finishedAt ?? ''}`).join('|'), [tasks]);
+  const hasRunning = tasks.some(entry => entry.status === 'running');
+  const hasLive = tasks.some(entry => entry.status === 'running' || entry.status === 'queued');
+  const fileCounts = useTaskFileCounts(true, hasLive, statusRevision);
+  // One 1s tick for the whole list: only running rows receive `now`, so the rest skip redraws.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasRunning) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunning]);
+  const filesFor = (id: string) => id === selectedTaskId && selectedFiles !== null ? selectedFiles : fileCounts.counts[id] ?? null;
   const select = useCallback((id: string) => onSelect(id), [onSelect]);
 
   useEffect(() => { if (selectedRun) loadEvents(selectedRun.id); }, [selectedRun?.id, loadEvents]);
   useEffect(() => {
-    const handler = (event: globalThis.KeyboardEvent) => { if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName) || event.ctrlKey || event.altKey || event.metaKey || document.querySelector('[role="dialog"]')) return; const index = ['1', '2', '3'].indexOf(event.key); if (index >= 0) { event.preventDefault(); setTab((['log', 'diff', 'brief'] as const)[index]); } };
+    const handler = (event: globalThis.KeyboardEvent) => { if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName) || event.ctrlKey || event.altKey || event.metaKey || document.querySelector('[role="dialog"]')) return; const index = ['1', '2', '3', '4'].indexOf(event.key); if (index >= 0) { event.preventDefault(); setTab((['log', 'diff', 'brief', 'token'] as const)[index]); } };
     document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
   }, []);
 
@@ -163,14 +291,19 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
     document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
   });
 
-  const tabs = [{ id: 'log', label: t('Log', 'Nhật ký') }, { id: 'diff', label: `${t('Changes', 'Thay đổi')}${diff.loaded ? ` (${diff.diff?.files.length ?? 0})` : ''}` }, { id: 'brief', label: t('Request', 'Yêu cầu') }] as const;
-  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => { const next = event.key === 'ArrowRight' ? (index + 1) % 3 : event.key === 'ArrowLeft' ? (index + 2) % 3 : event.key === 'Home' ? 0 : event.key === 'End' ? 2 : null; if (next !== null) { event.preventDefault(); setTab(tabs[next].id); document.getElementById(`task-tab-${tabs[next].id}`)?.focus(); } };
+  const tabs = [{ id: 'log', label: t('Log', 'Nhật ký') }, { id: 'diff', label: `${t('Changes', 'Thay đổi')}${diff.loaded ? ` (${diff.diff?.files.length ?? 0})` : ''}` }, { id: 'brief', label: t('Request', 'Yêu cầu') }, { id: 'token', label: t('Tokens', 'Token') }] as const;
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => { const count = tabs.length; const next = event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index - 1 + count) % count : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null; if (next !== null) { event.preventDefault(); setTab(tabs[next].id); document.getElementById(`task-tab-${tabs[next].id}`)?.focus(); } };
   const pathAction = async () => { if (!task) return; setLocationError(null); try { if (isDesktop()) await openLocation({ taskId: task.id, action: 'open' }); else await copyText(task.worktreePath); } catch (cause) { setLocationError(errorMessage(cause)); } };
 
   const taskRunError = task ? runErrors[task.id] : undefined;
   const taskObservation = latest ? observationByRun.get(latest.id) : undefined;
   const pageError = error && errorCode === 'db_corrupt' ? `${error} ${t('Run `fleet db check` to inspect the database.', 'Chạy `fleet db check` để kiểm tra cơ sở dữ liệu.')}` : error;
   const countText = loaded ? `${visible.length} / ${tasks.length}` : '— / —';
+  const renderJob = (entry: Task, groupColor?: string) => {
+    const entryLatest = state.runsByTask[entry.id]?.at(-1);
+    const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled';
+    return <JobRow key={entry.id} entry={entry} groupColor={groupColor} showPlan={groupColor === undefined} planName={planById.get(entry.planId)?.name} latest={entryLatest} usage={usageFor(entry.id)} selected={entry.id === task?.id} files={filesFor(entry.id)} now={entry.status === 'running' ? now : undefined} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />;
+  };
 
   return <div className={`wrap jobs-page${zoom ? ' is-zoom' : ''}`} data-page="tasks">
     <header className="head jobs-head">
@@ -178,26 +311,47 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <div className="eyebrow">{t('Task execution', 'Điều phối công việc')}</div>
         <h1 className="title sm">{t('Jobs', 'Công việc')}</h1>
       </div>
-      <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{statuses.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
+      <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{jobStatusFilters.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
+      <button type="button" className="chip group-toggle" aria-pressed={grouped} title={t('Group jobs by batch', 'Nhóm công việc theo đợt')} onClick={() => setGrouped(value => !value)}><Icon name={grouped ? 'chevron-down' : 'chevron-right'} size={13} />{t('Group by batch', 'Nhóm theo đợt')}</button>
       <label className="job-search"><Icon name="search" size={14} /><input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('Find a job', 'Tìm công việc hoặc dự án')} placeholder={t('Search jobs…', 'Tìm công việc…')} /></label>
       <button className="btn primary" onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
     </header>
     {pageError && <Notice message={pageError} error onRetry={reload} />}
-    <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
-      {visible.map(entry => { const entryLatest = state.runsByTask[entry.id]?.at(-1); const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled'; return <JobRow key={entry.id} entry={entry} planName={planById.get(entry.planId)?.name} latest={entryLatest} selected={entry.id === task?.id} files={entry.id === selectedTaskId ? diffFileCount : null} stalled={stalled} runError={runErrors[entry.id]} onSelect={select} />; })}
+    <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="job-time-th">{t('Time', 'Thời gian')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
+      {grouped ? groups.map(group => {
+        const collapsed = collapsedGroups.has(group.planId);
+        const totalMs = group.tasks.reduce((sum, entry) => sum + (state.runsByTask[entry.id]?.at(-1)?.durationMs ?? 0), 0);
+        const name = group.planId === UNKNOWN_GROUP_ID ? t('Unknown batch', 'Không rõ đợt') : group.name;
+        return <Fragment key={group.planId}>
+          <tr className="job-group" data-plan={group.planId}>
+            <td colSpan={5}>
+              <div className="job-group-head" onClick={() => toggleGroup(group.planId)} style={{ '--job-group-color': group.color } as CSSProperties}>
+                <button type="button" className="job-group-toggle" aria-expanded={!collapsed} aria-label={collapsed ? t('Expand batch', 'Mở rộng đợt') : t('Collapse batch', 'Thu gọn đợt')}><Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} /></button>
+                <span className="job-group-dot" aria-hidden="true" />
+                <span className="job-group-name">{name}</span>
+                <span className="job-group-count">{group.tasks.length} {t('jobs', 'công việc')}</span>
+                <span className="job-group-summary">{groupSummary(group.counts, t)}</span>
+                {totalMs > 0 && <span className="job-group-time">{duration(totalMs)}</span>}
+              </div>
+            </td>
+          </tr>
+          {!collapsed && group.tasks.map(entry => renderJob(entry, group.color))}
+        </Fragment>;
+      }) : visible.map(entry => renderJob(entry))}
     </tbody></table>{!loaded && !error && <p className="empty" role="status">{t('Loading jobs…', 'Đang tải công việc…')}</p>}{loaded && !visible.length && <div className="empty"><h3>{tasks.length ? t('No matching jobs', 'Không có công việc phù hợp') : t('Start a new job', 'Bắt đầu công việc mới')}</h3><p>{t('Choose a repo → Write a request → Review the changes', 'Chọn repo → Viết yêu cầu → Duyệt thay đổi')}</p><button className="btn" onClick={tasks.length ? () => { setFilter('all'); setQuery(''); } : onCreate}>{tasks.length ? t('Clear filters', 'Xoá bộ lọc') : t('Create first job', 'Tạo công việc đầu tiên')}</button></div>}</div></section>
     {!zoom && <ResizeHandle className="jobs-divider" orientation="vertical" label={t('Resize the job list', 'Điều chỉnh độ rộng danh sách công việc')} value={listPane.size} min={listPane.min} max={listPane.max} onChange={listPane.setSize} onReset={listPane.reset} />}
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
       <div className="detail-top">
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
         <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span></p>
-        <div className="detail-title"><h2>{task.title}</h2><Status task={task} /></div>
+        <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code><span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
+        <div className="detail-title"><h2>{task.title}</h2><Status task={task} /><RunResultChip task={task} run={latest} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
         {task.status === 'running' && <ProgressLine row={taskObservation} />}
         <JobCheck run={latest} /><TaskActions key={task.id} task={task} run={latest} baseBranch={plan?.baseBranch ?? ''} terminalHeight={320} onTerminalHeight={() => {}} />
       </div>
       <div className="task-tabs-row"><div className="jtabs" role="tablist" aria-label={t('Job details', 'Chi tiết công việc')}>{tabs.map((item, index) => <button className="stab" id={`task-tab-${item.id}`} key={item.id} role="tab" tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls="task-tab-panel" onClick={() => setTab(item.id)} onKeyDown={event => moveTab(event, index)}>{item.label}</button>)}</div><button type="button" className="btn ghost sm zoom-toggle" aria-pressed={zoom} aria-label={zoom ? t('Shrink the log', 'Thu nhỏ nhật ký') : t('Expand the log', 'Phóng to nhật ký')} title={zoom ? t('Back to the two-column split (Esc)', 'Trở lại chia hai cột (Esc)') : t('Hide the header and widen the log', 'Ẩn đầu trang và mở rộng nhật ký')} onClick={toggleZoom}><Icon name={zoom ? 'minimize' : 'maximize'} size={13} /><span>{zoom ? t('Shrink', 'Thu nhỏ') : t('Expand', 'Phóng to')}</span></button></div>
-      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
+      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : tab === 'token' ? <TokenTab agent={task.agent} rows={usageRows} loading={!taskUsage.loaded} error={taskUsage.error} onRetry={taskUsage.reload} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
     </> : <><h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">—</span></h4><div className="empty">{t('Select a job to see its log, changes and request.', 'Chọn công việc để xem nhật ký, thay đổi và yêu cầu.')}</div></>}</section></div>
   </div>;
 }

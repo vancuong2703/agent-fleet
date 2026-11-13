@@ -2,9 +2,12 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { MoreHorizontal } from 'lucide-react';
 
 import type { CommandPolicy, Run, Task } from '../../../shared/types.js';
+import type { AgentModelList } from '../../../shared/model-data.js';
 import { api } from '../api.js';
-import { mergeErrorMessage, taskActions } from '../store.js';
+import { mergeErrorMessage, needsForceMerge, taskActions } from '../store.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { ThinkingPicker } from './ThinkingPicker.js';
+import { ModelPicker } from './ModelPicker.js';
 import { useLanguage } from '../ui/language.js';
 const TerminalPanel = lazy(() => import('./TerminalPanel.js').then((module) => ({ default: module.TerminalPanel })));
 
@@ -35,6 +38,11 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const [retryPolicy, setRetryPolicy] = useState<CommandPolicy>(run?.commandPolicy ?? 'ask');
   const [retryAllowed, setRetryAllowed] = useState((run?.allowedCommands ?? []).join('\n'));
   const [resumeSession, setResumeSession] = useState(true);
+  const [retryModel, setRetryModel] = useState<string | null>(run?.model ?? null);
+  const [retryEffort, setRetryEffort] = useState<string | null>(run?.reasoningEffort ?? null);
+  const [retryModels, setRetryModels] = useState<AgentModelList | null>(null);
+  const [retryModelsLoading, setRetryModelsLoading] = useState(false);
+  const [retryModelsError, setRetryModelsError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -53,12 +61,27 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     setRetryPolicy(run?.commandPolicy ?? 'ask');
     setRetryAllowed((run?.allowedCommands ?? []).join('\n'));
     setResumeSession(true);
+    setRetryModel(run?.model ?? null);
+    setRetryEffort(run?.reasoningEffort ?? null);
   }, [task.id, run?.id]);
+
+  // The retry box reuses the same model picker as the composer; it preselected
+  // the previous run's model so retry/continue keeps the same CLI model.
+  useEffect(() => {
+    if (!retryOpen) return;
+    let active = true;
+    setRetryModelsLoading(true);
+    void api.agentModels(task.agent).then(
+      (list) => { if (active) { setRetryModels(list); setRetryModelsError(null); } },
+      (cause) => { if (active) setRetryModelsError(cause instanceof Error ? cause.message : String(cause)); },
+    ).finally(() => { if (active) setRetryModelsLoading(false); });
+    return () => { active = false; };
+  }, [retryOpen, task.agent]);
 
   useEffect(() => {
     let active = true;
     setMergeDiff(null);
-    if (task.status === 'done') void api.diff(task.id).then(
+    if (task.status === 'review' || task.status === 'done') void api.diff(task.id).then(
       diff => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: diff.files.length, failed: false }); },
       () => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: null, failed: true }); },
     );
@@ -103,9 +126,9 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     }
   };
 
-  const merge = (): Promise<void> =>
+  const merge = (force = false): Promise<void> =>
     invoke(async () => {
-      const result = await api.merge(task.id);
+      const result = await api.merge(task.id, force ? { force: true } : undefined);
       if (!result.ok) setMessage(mergeErrorMessage(result, baseBranch));
     });
 
@@ -118,12 +141,15 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
 
   const confirm = (() => {
     if (pending === 'merge') {
+      const force = needsForceMerge(run);
       return {
-        title: t('Merge this branch?', 'Merge nhánh này?'),
-        message: t(`Merge ${task.branch} into ${baseBranch}?`, `Merge ${task.branch} vào ${baseBranch}?`),
+        title: force ? t('Merge anyway?', 'Vẫn merge?') : t('Merge this branch?', 'Merge nhánh này?'),
+        message: force
+          ? t('This run has a failed check or agent error. Merge anyway?', 'Run này có check lỗi / lỗi agent. Vẫn merge?')
+          : t(`Merge ${task.branch} into ${baseBranch}?`, `Merge ${task.branch} vào ${baseBranch}?`),
         confirmLabel: 'Merge',
-        danger: false,
-        onConfirm: merge,
+        danger: force,
+        onConfirm: () => merge(force),
       };
     }
     if (pending === 'discard') {
@@ -154,9 +180,6 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const terminalAvailable = task.status !== 'queued' && task.status !== 'merged' && task.status !== 'discarded';
   const currentDiff = mergeDiff?.taskId === task.id && mergeDiff.runId === run?.id ? mergeDiff : null;
   const mergeDisabledReason = busy ? 'Đang xử lý thao tác.'
-    : run?.checkPassed === false ? 'Kiểm tra chưa đạt.'
-    : run?.errorCategory ? 'Lần chạy có lỗi; hãy xử lý lỗi trước khi Merge.'
-    : task.checkCmd && run?.checkPassed !== true ? 'Chưa có kết quả kiểm tra đạt.'
     : currentDiff?.failed ? 'Không đọc được thay đổi, chưa thể Merge.'
     : !currentDiff ? 'Đang tải thay đổi để kiểm tra Merge.'
     : currentDiff.count === 0 ? 'Không có thay đổi để Merge.' : null;
@@ -170,7 +193,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               {task.status === 'running' ? t('Take over terminal', 'Tiếp quản terminal') : t('Open CLI', 'Mở terminal')}
             </button>
           )}
-          {['done', 'merged', 'failed', 'timeout', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
+          {['review', 'done', 'merged', 'failed', 'timeout', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
           {actions.includes('discard') && <div className="task-overflow">
             <button ref={menuButton} type="button" className="action-btn task-overflow-trigger" aria-label="Thao tác khác" title="Thao tác khác" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={busy}
               onClick={() => setMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMenuOpen(true); } }}>
@@ -221,7 +244,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
       </div>
       {actions.includes('merge') && mergeDisabledReason && <div className="task-merge-help"><span id={mergeReasonId} role="tooltip">{mergeDisabledReason}</span>{currentDiff?.failed && !busy && <button type="button" className="text-button" onClick={() => setDiffRevision(value => value + 1)}>Tải lại thay đổi</button>}</div>}
       {message !== null && <p className="action-message" role="alert">{message}</p>}
-      {retryOpen && <form className="retry-form" onSubmit={(event) => { event.preventDefault(); const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean); void invoke(async () => { await api.retry(task.id, { note: retryNote, resumeSession: run?.sessionId ? resumeSession : false, ...(task.agent === 'agy' ? { commandPolicy: retryPolicy, ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}) } : {}) }); setRetryOpen(false); }); }}><label className="field">Ghi chú lần thử lại<textarea value={retryNote} required rows={2} onChange={(event) => setRetryNote(event.target.value)} /></label>{run?.sessionId && <label className="field-inline"><input type="checkbox" checked={resumeSession} onChange={(event) => setResumeSession(event.target.checked)} /><span>{t(`Keep previous session context (${run.sessionId.slice(0, 8)}…)`, `Giữ ngữ cảnh phiên trước (${run.sessionId.slice(0, 8)}…)`)}</span></label>}{task.agent === 'agy' && <div className="command-policy"><label className="field">Quyền lệnh cho lần thử này<select aria-label="Quyền lệnh AGY khi thử lại" value={retryPolicy} onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option><option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option></select></label>{retryPolicy === 'check-only' && <label className="field">Lệnh được cho phép thêm<textarea rows={3} value={retryAllowed} onChange={(event) => setRetryAllowed(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></label>}<p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p></div>}<button className="action-btn action-primary" disabled={busy} type="submit">Chạy lại agent</button></form>}
+      {retryOpen && <form className="retry-form" onSubmit={(event) => { event.preventDefault(); const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean); void invoke(async () => { await api.retry(task.id, { note: retryNote, resumeSession: run?.sessionId ? resumeSession : false, ...(retryModel ? { model: retryModel } : {}), reasoningEffort: retryEffort, ...(task.agent === 'agy' ? { commandPolicy: retryPolicy, ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}) } : {}) }); setRetryOpen(false); }); }}><label className="field">Ghi chú lần thử lại<textarea value={retryNote} required rows={2} onChange={(event) => setRetryNote(event.target.value)} /></label>{run?.sessionId && <label className="field-inline"><input type="checkbox" checked={resumeSession} onChange={(event) => setResumeSession(event.target.checked)} /><span>{t(`Keep previous session context (${run.sessionId.slice(0, 8)}…)`, `Giữ ngữ cảnh phiên trước (${run.sessionId.slice(0, 8)}…)`)}</span></label>}{task.agent === 'agy' && <div className="command-policy"><label className="field">Quyền lệnh cho lần thử này<select aria-label="Quyền lệnh AGY khi thử lại" value={retryPolicy} onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option><option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option></select></label>{retryPolicy === 'check-only' && <label className="field">Lệnh được cho phép thêm<textarea rows={3} value={retryAllowed} onChange={(event) => setRetryAllowed(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></label>}<p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p></div>}<ModelPicker agent={task.agent} list={retryModels} value={retryModel} onChange={value => { setRetryModel(value); setRetryEffort(null); }} loading={retryModelsLoading} error={retryModelsError} /><ThinkingPicker agent={task.agent} model={retryModel ?? retryModels?.defaultModel ?? null} value={retryEffort} onChange={setRetryEffort} /><button className="action-btn action-primary" disabled={busy} type="submit">Chạy lại agent</button></form>}
 
       {terminalOpen && (
         <Suspense fallback={<p className="small-note">Đang tải terminal…</p>}><TerminalPanel taskId={task.id} height={terminalHeight} onHeightChange={onTerminalHeight} onClose={() => setTerminalOpen(false)} /></Suspense>

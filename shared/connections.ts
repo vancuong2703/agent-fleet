@@ -3,6 +3,7 @@ export type ConnectedToolId =
   | 'codex'
   | 'qodercli'
   | 'opencode'
+  | 'dsh'
   | 'claude'
   | 'powershell'
   | 'unknown';

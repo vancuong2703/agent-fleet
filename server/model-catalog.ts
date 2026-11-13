@@ -1,10 +1,67 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './paths.js';
 import type { ModelOffer } from '../shared/dashboard.js';
+import type { DashboardAgent } from '../shared/dashboard.js';
+import type { ModelRates } from '../shared/model-data.js';
+import { isValidModelId } from './adapters/metadata.js';
 
 /** User-editable file in the Fleet data dir; the only source of rates when the CLI screen has none. */
 export const MODEL_CATALOG_FILE = 'model-catalog.json';
+
+interface ModelPrefs { pinned: string[]; hidden: string[]; rates: Record<string, ModelRates> }
+const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+function catalogRoot(): Record<string, unknown> {
+  const file = path.join(dataDir(), MODEL_CATALOG_FILE);
+  if (!existsSync(file)) return {};
+  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (Array.isArray(parsed)) return { models: parsed };
+  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid model catalog');
+  return parsed as Record<string, unknown>;
+}
+
+export function readModelPrefs(agent: DashboardAgent): ModelPrefs {
+  let root: Record<string, unknown>;
+  try { root = catalogRoot(); } catch { return { pinned: [], hidden: [], rates: {} }; }
+  const prefs = record(record(root.agents)[agent]);
+  const ids = (value: unknown): string[] => Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && isValidModelId(id)) : [];
+  const rates: Record<string, ModelRates> = {};
+  for (const [model, value] of Object.entries(record(prefs.rates))) {
+    if (!isValidModelId(model)) continue;
+    const usable: ModelRates = {};
+    for (const unit of ['credit', 'pct5h', 'pctWeek'] as const) {
+      const amount = record(value)[unit];
+      if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) usable[unit] = amount;
+    }
+    Object.defineProperty(rates, model, { value: usable, enumerable: true, writable: true, configurable: true });
+  }
+  return { pinned: ids(prefs.pinned), hidden: ids(prefs.hidden), rates };
+}
+
+export function updateModelPref(agent: DashboardAgent, model: string, patch: { pinned?: boolean; hidden?: boolean; rates?: ModelRates | null }): void {
+  if (!isValidModelId(model)) throw new Error('Invalid model id');
+  const root = catalogRoot(); // Never overwrite an unreadable or malformed catalog.
+  const agents = { ...record(root.agents) };
+  const prefs = { ...record(agents[agent]) };
+  for (const key of ['pinned', 'hidden'] as const) {
+    if (patch[key] === undefined) continue;
+    const ids = Array.isArray(prefs[key]) ? prefs[key] as unknown[] : [];
+    prefs[key] = [...ids.filter(id => id !== model), ...(patch[key] ? [model] : [])];
+  }
+  if (patch.rates !== undefined) {
+    for (const [unit, value] of Object.entries(patch.rates ?? {})) {
+      if (!['credit', 'pct5h', 'pctWeek'].includes(unit) || typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid model rate');
+    }
+    const rates = { ...record(prefs.rates) };
+    if (patch.rates === null) delete rates[model];
+    else Object.defineProperty(rates, model, { value: { ...patch.rates }, enumerable: true, configurable: true, writable: true });
+    prefs.rates = rates;
+  }
+  agents[agent] = prefs;
+  root.agents = agents;
+  writeFileSync(path.join(dataDir(), MODEL_CATALOG_FILE), JSON.stringify(root, null, 2) + '\n', 'utf8');
+}
 
 export interface ModelCatalogEntry {
   id: string;

@@ -24,12 +24,12 @@ export interface FleetConfig {
 
 type ConfigurableAgent = Exclude<AgentId, 'fake'>;
 
-const AGENT_IDS: readonly ConfigurableAgent[] = ['codex', 'qodercli', 'agy', 'opencode'];
+const AGENT_IDS: readonly ConfigurableAgent[] = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'];
 
 const DEFAULT_PORT = 4500;
 const DEFAULT_MAX_PARALLEL = 2;
 const DEFAULT_MAX_PARALLEL_TOTAL = 4;
-const DEFAULT_TOTAL_MIN = 30;
+const DEFAULT_TOTAL_MIN = 60;
 const DEFAULT_IDLE_MIN = 10;
 export const DEFAULT_NETWORK_MIN = 5;
 
@@ -129,6 +129,7 @@ function whereExe(name: string): string | null {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   for (const line of lines) {
+    if (/\.(?:cmd|bat)$/i.test(line)) continue;
     if (existsSync(line)) return line;
   }
   return null;
@@ -158,6 +159,8 @@ function knownPaths(agent: ConfigurableAgent): string[] {
           'opencode-cli.exe',
         ),
       ];
+    case 'dsh':
+      return [path.win32.join(localAppData, 'Programs', 'DeepSeek Harness', 'DeepSeek Harness.exe')];
   }
 }
 

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { setTheme } from './nav-helpers.js';
+import { stubEval, type EvalStub } from './eval-fixture.js';
 import type { Run, Task } from '../../shared/types.js';
 
 let token: string;
@@ -9,8 +10,8 @@ test.beforeEach(async () => { token = (await readFile(path.join(process.env.FLEE
 async function login(page: Page) { await page.goto(`/auth?token=${encodeURIComponent(token)}`); }
 async function jobs(page: Page) { await page.getByRole('button', { name: 'Công việc', exact: true }).click(); }
 async function mockFinishedTask(page: Page, events: Parameters<Page['route']>[1]) {
-  const task: Task = { id: 't-state-log', planId: 'p-state', title: 'Synthetic log state', agent: 'fake', status: 'done', branch: 'fleet/synthetic/t-state-log', worktreePath: 'C:\\worktrees\\t-state-log', checkCmd: null, createdAt: 0, finishedAt: 1000 };
-  const run: Run = { id: 'r-state-log', taskId: task.id, attempt: 1, agent: 'fake', brief: 'synthetic', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1000, durationMs: 1000, checkPassed: true, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
+  const task: Task = { id: 't-state-log', planId: 'p-state', title: 'Synthetic log state', agent: 'fake', status: 'review', branch: 'fleet/synthetic/t-state-log', worktreePath: 'C:\\worktrees\\t-state-log', checkCmd: null, createdAt: 0, finishedAt: 1000 };
+  const run: Run = { id: 'r-state-log', taskId: task.id, attempt: 1, agent: 'fake', model: null, brief: 'synthetic', note: null, status: 'done', pid: null, exitCode: 0, startedAt: 0, endedAt: 1000, durationMs: 1000, checkPassed: true, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
   await page.route(url => url.pathname === '/api/plans', route => route.fulfill({ json: [] }));
   await page.route(url => url.pathname === '/api/tasks', route => route.fulfill({ json: [task] }));
   await page.route(url => url.pathname === `/api/tasks/${task.id}/runs`, route => route.fulfill({ json: [run] }));
@@ -77,18 +78,17 @@ test('slow diff read keeps its count unknown and does not claim there are no cha
   await expect(page.locator('.diff-skeleton')).toHaveCount(0);
 });
 
-test('comparison keeps errors visible and its retry restores measured stats', async ({ page }) => {
-  let fail = true; let calls = 0;
-  await page.route(url => url.pathname === '/api/stats', route => { calls++; return fail ? route.fulfill({ status: 503, body: 'stats down' }) : route.fulfill({ json: [{ agent: 'codex', runs: 7, avgDurationMs: 42000, successRate: .9, retryRate: 0, mergeRate: .8, costUsd: null }] }); });
-  await login(page); await page.getByRole('button', { name: 'So sánh agent', exact: true }).click();
-  const compare = page.locator('.compare-page'); const alert = compare.getByRole('alert');
-  await expect(alert).toContainText('stats down');
-  await expect(compare.getByRole('button', { name: 'Xuất', exact: true })).toBeDisabled();
-  fail = false; await alert.getByRole('button', { name: 'Thử lại', exact: true }).click();
+test('evaluation keeps errors visible and its retry restores the ranking', async ({ page }) => {
+  const stub: EvalStub = { fail: true };
+  await stubEval(page, stub);
+  await login(page); await page.getByRole('button', { name: 'Đánh giá', exact: true }).click();
+  const evaluate = page.locator('.compare-page'); const alert = evaluate.getByRole('alert');
+  await expect(alert).toContainText('eval down');
+  await expect(evaluate.locator('.eval-table')).toHaveCount(0);
+  stub.fail = false; await alert.getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(alert).toHaveCount(0);
-  await expect(compare.getByRole('button', { name: 'Xuất', exact: true })).toBeEnabled();
-  await expect(compare.locator('.card[data-tool="codex"] .stat .v').first()).toHaveText('42 s');
-  expect(calls).toBeGreaterThanOrEqual(2);
+  await expect(evaluate.locator('.eval-table tbody tr')).toHaveCount(8);
+  expect(stub.calls!.length).toBeGreaterThanOrEqual(2);
 });
 
 test('empty jobs explain the complete workflow and do not display obsolete inspector controls', async ({ page }) => {

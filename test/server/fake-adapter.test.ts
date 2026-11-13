@@ -230,6 +230,7 @@ describe('getAdapterConfig', () => {
       qodercli: { bin: 'C:\\qodercli.exe', maxParallel: 2, extraArgs: [] },
       agy: { bin: null, maxParallel: 2, extraArgs: [] },
       opencode: { bin: null, maxParallel: 2, extraArgs: [] },
+      dsh: { bin: null, maxParallel: 2, extraArgs: [] },
     },
     maxParallelTotal: 4,
     timeouts: { totalMin: 30, idleMin: 10 },

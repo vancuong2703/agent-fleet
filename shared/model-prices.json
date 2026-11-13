@@ -1,0 +1,528 @@
+{
+  "currency": "USD",
+  "models": {
+    "GPT-6-ASTRA": {
+      "input": 10,
+      "cachedInput": 1,
+      "output": 50,
+      "aliases": ["gpt-6-astra", "opencode/gpt-6-astra"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context. Excludes cache writes, long-context multipliers, Fast mode and tool fees."
+    },
+    "GPT-6.1-SOL": {
+      "input": 2,
+      "cachedInput": 0.1,
+      "output": 10,
+      "aliases": ["gpt-6.1-sol", "opencode/gpt-6.1-sol", "codex:unknown"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context. Cache write 30m $2.50/M, 12h $5.00/M excluded."
+    },
+    "GPT-6.1-TERRA": {
+      "input": 1,
+      "cachedInput": 0.05,
+      "output": 5,
+      "aliases": ["gpt-6.1-terra"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context; excludes cache writes, long-context and service-tier surcharges."
+    },
+    "GPT-6-LUNA": {
+      "input": 0.1,
+      "cachedInput": 0.01,
+      "output": 0.5,
+      "aliases": ["gpt-6-luna", "opencode/gpt-6-luna"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context; excludes cache writes, long-context and service-tier surcharges."
+    },
+    "GPT-6-SOL": {
+      "input": 2,
+      "cachedInput": 0.2,
+      "output": 10,
+      "aliases": ["gpt-6-sol", "opencode/gpt-6-sol"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context."
+    },
+    "GPT-5.6-SOL": {
+      "input": 4,
+      "cachedInput": 0.4,
+      "output": 20,
+      "aliases": ["gpt-5.6-sol"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context; promo rate until 2026-11-30."
+    },
+    "GPT-5.5": {
+      "input": 5,
+      "cachedInput": 0.5,
+      "output": 30,
+      "aliases": ["gpt-5.5"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context."
+    },
+    "GPT-5.4": {
+      "input": 2.5,
+      "cachedInput": 0.25,
+      "output": 15,
+      "aliases": ["gpt-5.4"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context."
+    },
+    "GPT-5.4-MINI": {
+      "input": 0.75,
+      "cachedInput": 0.075,
+      "output": 4.5,
+      "aliases": ["gpt-5.4-mini"],
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard API, short context."
+    },
+    "GEMINI-4-CARBON": {
+      "input": 2,
+      "cachedInput": 0.1,
+      "output": 10,
+      "aliases": ["gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-carbon-low"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Promo rate until 2026-11-30."
+    },
+    "GEMINI-4-ARGON": {
+      "input": 2,
+      "cachedInput": 0.1,
+      "output": 10,
+      "aliases": ["gemini-4-argon", "gemini-4-argon-high", "gemini-4-argon-low", "GEMINI-4-AGORN"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Promo rate until 2026-11-30."
+    },
+    "GEMINI-4-HYDROGEN": {
+      "input": 1.5,
+      "cachedInput": 0.075,
+      "output": 7.5,
+      "aliases": ["gemini-4-hydrogen", "gemini-4-hydrogen-high", "gemini-4-hydrogen-low"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Google Gemini API pricing."
+    },
+    "GEMINI-3.8-FLASH": {
+      "input": 0.75,
+      "cachedInput": 0.075,
+      "output": 3.75,
+      "aliases": ["gemini-3.8-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-low"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Promo rate until 2026-12-31; cache storage $0.50/1M tokens/hour."
+    },
+    "GEMINI-3.6-FLASH": {
+      "input": 0.75,
+      "cachedInput": 0.075,
+      "output": 3.75,
+      "aliases": ["gemini-3.6-flash"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Google Gemini API pricing."
+    },
+    "GEMINI-3.1-PRO-PREVIEW": {
+      "input": 2,
+      "cachedInput": 0.2,
+      "output": 12,
+      "aliases": ["gemini-3.1-pro-preview"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard <=200K prompt rate; >200K prompt uses higher tier."
+    },
+    "GEMINI-3.1-FLASH-LITE": {
+      "input": 0.25,
+      "cachedInput": 0.025,
+      "output": 1.5,
+      "aliases": ["gemini-3.1-flash-lite"],
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Google Gemini API pricing."
+    },
+    "CLAUDE-FABLE-5.2": {
+      "input": 8,
+      "cachedInput": 0.2,
+      "output": 40,
+      "aliases": ["claude-fable-5-2", "claude-fable-5.2", "opencode/claude-fable-5-2"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate; cache writes, tool charges and provider surcharges excluded."
+    },
+    "CLAUDE-OPUS-5.5": {
+      "input": 4,
+      "cachedInput": 0.2,
+      "output": 20,
+      "aliases": ["claude-opus-5-5", "claude-opus-5.5", "opencode/claude-opus-5-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate; cache writes (5m $5/M, 1h $8/M) and tool charges excluded."
+    },
+    "CLAUDE-SONNET-5.5": {
+      "input": 2,
+      "cachedInput": 0.1,
+      "output": 10,
+      "aliases": ["claude-sonnet-5-5", "claude-sonnet-5.5", "opencode/claude-sonnet-5-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate; cache writes (5m $2.50/M, 1h $4/M) and tool charges excluded."
+    },
+    "CLAUDE-HAIKU-5.5": {
+      "input": 0.1,
+      "cachedInput": 0.01,
+      "output": 0.5,
+      "aliases": ["claude-haiku-5-5", "claude-haiku-5.5", "opencode/claude-haiku-5-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Prompt <=100K rate; >100K is $0.50 input / $0.05 cache / $2.50 output per 1M tokens."
+    },
+    "CLAUDE-OPUS-5": {
+      "input": 5,
+      "cachedInput": 0.5,
+      "output": 25,
+      "aliases": ["claude-opus-5", "opencode/claude-opus-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate."
+    },
+    "CLAUDE-OPUS-4.8": {
+      "input": 5,
+      "cachedInput": 0.5,
+      "output": 25,
+      "aliases": ["claude-opus-4-8", "claude-opus-4.8", "opencode/claude-opus-4-8"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate."
+    },
+    "CLAUDE-SONNET-4.6": {
+      "input": 3,
+      "cachedInput": 0.3,
+      "output": 15,
+      "aliases": ["claude-sonnet-4-6", "claude-sonnet-4.6", "opencode/claude-sonnet-4-6"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate."
+    },
+    "CLAUDE-HAIKU-4.5": {
+      "input": 1,
+      "cachedInput": 0.1,
+      "output": 5,
+      "aliases": ["claude-haiku-4-5", "claude-haiku-4.5", "opencode/claude-haiku-4-5"],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Standard Claude API estimate."
+    },
+    "DEEPSEEK-V4.1-FLASH": {
+      "input": 0.3,
+      "cachedInput": 0.006,
+      "output": 1.2,
+      "aliases": [
+        "deepseek-v4.1-flash",
+        "deepseek-flash",
+        "DeepSeek-Flash",
+        "DEEPSEEK-V4.1-FLASH-1017",
+        "tokenharbor/deepseek-v4.1-flash-1017",
+        "tokenharbor/deepseek-v4.1-flash:free",
+        "harbor-pool/deepseek-v4.1-flash:free",
+        "dsh-profile",
+        "dsh:dsh-profile",
+        "opencode:unknown",
+        "qodercli:dfmodel"
+      ],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "updatedAt": "2026-11-13",
+      "note": "Official DeepSeek V4.1 Flash PEAK API rate (Mon-Fri 08:00-11:00 & 13:00-17:00 GMT+7). Off-peak is 50%."
+    },
+    "DEEPSEEK-V4.1-FLASH-OFFPEAK": {
+      "input": 0.15,
+      "cachedInput": 0.003,
+      "output": 0.6,
+      "aliases": ["deepseek-v4.1-flash-offpeak"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "updatedAt": "2026-11-13",
+      "note": "Official DeepSeek V4.1 Flash OFF-PEAK API rate (50% of peak)."
+    },
+    "DEEPSEEK-V4-PRO": {
+      "input": 1.32,
+      "cachedInput": 0.044,
+      "output": 3.96,
+      "aliases": ["deepseek-v4-pro"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "updatedAt": "2026-11-13",
+      "note": "Official DeepSeek V4 Pro PEAK API rate."
+    },
+    "DEEPSEEK-V4-PRO-OFFPEAK": {
+      "input": 0.66,
+      "cachedInput": 0.022,
+      "output": 1.98,
+      "aliases": ["deepseek-v4-pro-offpeak"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "updatedAt": "2026-11-13",
+      "note": "Official DeepSeek V4 Pro OFF-PEAK API rate (50% of peak)."
+    },
+    "GLM-5.3": {
+      "input": 1.4,
+      "cachedInput": 0.26,
+      "output": 4.4,
+      "aliases": ["glm-5.3"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-5.3-FLASHX": {
+      "input": 0.37,
+      "cachedInput": 0.075,
+      "output": 1.25,
+      "aliases": ["glm-5.3-flashx"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-5.3-FLASH": {
+      "input": 0.15,
+      "cachedInput": 0.03,
+      "output": 0.5,
+      "aliases": ["glm-5.3-flash"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-5.2": {
+      "input": 1.4,
+      "cachedInput": 0.26,
+      "output": 4.4,
+      "aliases": ["glm-5.2"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-5.1": {
+      "input": 1.4,
+      "cachedInput": 0.26,
+      "output": 4.4,
+      "aliases": ["glm-5.1"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-5": {
+      "input": 1,
+      "cachedInput": 0.2,
+      "output": 3.2,
+      "aliases": ["glm-5"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-4.7": {
+      "input": 0.6,
+      "cachedInput": 0.11,
+      "output": 2.2,
+      "aliases": ["glm-4.7"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-4.7-FLASHX": {
+      "input": 0.07,
+      "cachedInput": 0.01,
+      "output": 0.4,
+      "aliases": ["glm-4.7-flashx"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Z.AI / GLM standard rate."
+    },
+    "GLM-4.7-FLASH": {
+      "input": 0,
+      "cachedInput": 0,
+      "output": 0,
+      "billing": "free",
+      "aliases": ["glm-4.7-flash"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Free tier with access limits."
+    },
+    "QWEN-3.8-MAX": {
+      "input": 1.65,
+      "cachedInput": 0.206,
+      "output": 4.951,
+      "aliases": ["qwen-3.8-max", "Qwen3.8-Max"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Alibaba / Qwen Global rate; implicit cache."
+    },
+    "QWEN-4-MAX-PREVIEW": {
+      "input": 1.65,
+      "cachedInput": 0.206,
+      "output": 4.951,
+      "aliases": ["Qwen4-Max-Preview", "qwen4-max-preview", "QWEN4-MAX-PREVIEW", "qodercli:qmodel_latest"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Estimated using Qwen 3.8 Max Global rate; separate identity from QWEN-3.8-MAX."
+    },
+    "QWEN-3.8-MAX-INTL": {
+      "input": 2,
+      "cachedInput": 0.25,
+      "output": 6,
+      "aliases": ["qwen-3.8-max-intl"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Alibaba / Qwen International rate; implicit cache."
+    },
+    "QWEN-3.8-FLASH": {
+      "input": 0.113,
+      "cachedInput": 0.014,
+      "output": 0.382,
+      "aliases": ["qwen-3.8-flash", "Qwen3.8-Flash", "qodercli:qfmodel"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Alibaba / Qwen Global rate; implicit cache (explicit cache creation $0.177/M)."
+    },
+    "QWEN-3.8-FLASH-INTL": {
+      "input": 0.15,
+      "cachedInput": 0.016,
+      "output": 0.47,
+      "aliases": ["qwen-3.8-flash-intl"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Alibaba / Qwen International rate; implicit cache."
+    },
+    "QWEN-3.7-FLASH": {
+      "input": 0.028,
+      "cachedInput": 0.0056,
+      "output": 0.11,
+      "aliases": ["qwen-3.7-flash", "Qwen3.7-Flash"],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "updatedAt": "2026-11-13",
+      "note": "Alibaba / Qwen Global <=32K rate; implicit cache."
+    },
+    "MINIMAX-M3.1-FLASH": {
+      "input": 0.15,
+      "cachedInput": 0.015,
+      "output": 0.6,
+      "aliases": ["minimax-m3.1-flash"],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "updatedAt": "2026-11-13",
+      "note": "MiniMax standard API rate."
+    },
+    "MINIMAX-M3": {
+      "input": 0.3,
+      "cachedInput": 0.06,
+      "output": 1.2,
+      "aliases": ["minimax-m3"],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "updatedAt": "2026-11-13",
+      "note": "MiniMax M3 <=512K (50% discount tier in reference table)."
+    },
+    "MINIMAX-M3-LONG": {
+      "input": 0.6,
+      "cachedInput": 0.12,
+      "output": 2.4,
+      "aliases": ["minimax-m3-long"],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "updatedAt": "2026-11-13",
+      "note": "MiniMax M3 >512K (50% discount tier in reference table)."
+    },
+    "MINIMAX-M2.7": {
+      "input": 0.3,
+      "cachedInput": 0.06,
+      "output": 1.2,
+      "aliases": ["minimax-m2.7"],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "updatedAt": "2026-11-13",
+      "note": "MiniMax standard API rate."
+    },
+    "MINIMAX-M2.7-HIGHSPEED": {
+      "input": 0.6,
+      "cachedInput": 0.06,
+      "output": 2.4,
+      "aliases": ["minimax-m2.7-highspeed"],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "updatedAt": "2026-11-13",
+      "note": "MiniMax Highspeed API rate."
+    },
+    "MIMO-V2.6-FLASH": {
+      "input": 0.14,
+      "cachedInput": 0.0028,
+      "output": 0.28,
+      "aliases": ["mimo-v2.6-flash"],
+      "updatedAt": "2026-11-13",
+      "note": "Xiaomi / MiMo international API rate; cache write free for promo period."
+    },
+    "MIMO-V2.6-PRO": {
+      "input": 0.435,
+      "cachedInput": 0.0036,
+      "output": 0.87,
+      "aliases": ["mimo-v2.6-pro"],
+      "updatedAt": "2026-11-13",
+      "note": "Xiaomi / MiMo international API rate; cache write free for promo period."
+    },
+    "MIMO-V2.6-PRO-ULTRASPEED": {
+      "input": 4.35,
+      "cachedInput": 0.036,
+      "output": 8.7,
+      "aliases": ["mimo-v2.6-pro-ultraspeed"],
+      "updatedAt": "2026-11-13",
+      "note": "Xiaomi / MiMo international UltraSpeed API rate."
+    },
+    "KIMI-K3.1-PRO": {
+      "input": 2,
+      "cachedInput": 0.2,
+      "output": 10,
+      "aliases": ["kimi-k3.1-pro"],
+      "updatedAt": "2026-11-13",
+      "note": "3rd-party pricing via Alibaba International; not direct Moonshot API."
+    },
+    "KIMI-K3": {
+      "input": 3,
+      "cachedInput": 0.3,
+      "output": 15,
+      "aliases": ["kimi-k3"],
+      "updatedAt": "2026-11-13",
+      "note": "3rd-party pricing via Cloudflare; not direct Moonshot API."
+    },
+    "MISTRAL-LARGE-4": {
+      "input": 0.7,
+      "cachedInput": 0.07,
+      "output": 2.1,
+      "aliases": ["mistral-large-4"],
+      "updatedAt": "2026-11-13",
+      "note": "Mistral standard API rate."
+    },
+    "MISTRAL-SMALL-4": {
+      "input": 0.15,
+      "cachedInput": 0.015,
+      "output": 0.6,
+      "aliases": ["mistral-small-4"],
+      "updatedAt": "2026-11-13",
+      "note": "Mistral standard API rate."
+    },
+    "CODESTRAL": {
+      "input": 0.3,
+      "cachedInput": 0.03,
+      "output": 0.9,
+      "aliases": ["codestral"],
+      "updatedAt": "2026-11-13",
+      "note": "Mistral Codestral API rate."
+    }
+  },
+  "credits": {
+    "qodercli": {
+      "usdPerCredit": 0.013333333333333334,
+      "source": "https://docs.qoder.com/account/pricing",
+      "updatedAt": "2026-11-11",
+      "note": "Replacement value from official add-on pack: USD 20 / 1500 credits. Plan credits have a different effective rate; this is not actual cash paid."
+    }
+  },
+  "rankWeights": {
+    "review": 0.5,
+    "success": 0.25,
+    "speed": 0.15,
+    "cost": 0.1
+  }
+}

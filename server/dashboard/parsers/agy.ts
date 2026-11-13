@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 import type { ModelOffer, PlanInfo, Tier } from '../../../shared/dashboard.js';
 import type { CommandProbeResult } from '../../dashboard.js';
+import { AGY_AUTH_REQUIRED } from '../../agy-status.js';
 import { createParseContext, amount, lastMatch, unknown, type ParsedCliStatus, type DashboardEnrichment, type DashboardEnrichmentContext } from './common.js';
 
 export function parseAgyStatus(results: CommandProbeResult[], redact: (text: string) => string): ParsedCliStatus {
@@ -9,9 +10,10 @@ export function parseAgyStatus(results: CommandProbeResult[], redact: (text: str
   const { quotas } = result;
   let { account, quota, credits } = result;
   {
+    if (text.includes(AGY_AUTH_REQUIRED)) account = { state: 'unauthenticated', label: null, source, reason: AGY_AUTH_REQUIRED };
     const identity=lastMatch(text,/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})([^\r\n]*)/g)?.[0];
     if(identity)account={state:'authenticated',label:redact(identity).slice(0,150),source,reason:null};
-    const credit=lastMatch(text,/Remaining\s*(?:AI\s*)?Credits\s*:\s*([\d,.]+)/gi);
+    const credit=lastMatch(text,/Remaining[ \t]*(?:AI[ \t]*)?Credits(?:[ \t]*:[ \t]*|\t+)([\d,.]+)/gi);
     if(credit&&Number.isFinite(amount(credit[1]!)))credits={remaining:amount(credit[1]!),unit:'credits',resetAt:null,source,reason:null};
     else if(/AI\s*Credits\s*not\s*enabled/i.test(text))credits=unknown(source,'AI Credits chưa được bật trong tài khoản AGY.');
     const model=lastMatch(text,/((?:Gemini|Claude|GPT|Qwen|DeepSeek)[^\r\n·]{0,65})\s*·\s*(low|medium|high|max)/g);if(model)add('Model CLI',`${model[1]!.trim()} · ${model[2]}`);
@@ -19,6 +21,24 @@ export function parseAgyStatus(results: CommandProbeResult[], redact: (text: str
     const lines = text.split(/\r?\n/);
     for (let index=0;index<lines.length;index++) {
       const line=lines[index]!.trim();
+      // Print mode in 1.5.8 returns one TSV row per bucket, unlike the TUI below.
+      const fields = line.split('\t');
+      if (fields.length >= 3) {
+        const printGroup = fields[0]!.toUpperCase();
+        const printWindow = /^Five Hour Limit Remaining$/i.test(fields[1]!) ? '5 giờ'
+          : /^(?:Gemini 4 Argon )?Weekly Limit(?: Remaining)?$/i.test(fields[1]!) ? 'Tuần' : null;
+        const percentage = /^(\d+(?:\.\d+)?)%$/.exec(fields[2]!);
+        if (/^(?:GEMINI MODELS|CLAUDE AND GPT MODELS|GEMINI 4 ARGON)$/.test(printGroup) && printWindow && percentage) {
+          const remaining = Number(percentage[1]);
+          if (remaining <= 100) {
+            const reset = fields[3] && Number.isFinite(Date.parse(fields[3])) ? fields[3] : null;
+            const row = { group: printGroup, window: printWindow, remaining, reset };
+            const existing = quotas.findIndex(item => item.group === row.group && item.window === row.window);
+            if (existing < 0) quotas.push(row); else quotas[existing] = row;
+          }
+        }
+        continue;
+      }
       if (/^(?:GEMINI MODELS|CLAUDE AND GPT MODELS|GEMINI 4 ARGON)$/i.test(line)) group=line;
       if (!group) continue;
       const window=/Five\s*Hour\s*Limit\s*Remaining/i.test(line)?'5 giờ':/Weekly\s*Limit(?:\s*Remaining)?/i.test(line)?'Tuần':null;
@@ -63,6 +83,7 @@ function explicitPlan(text: string, source: string, redact: (text: string) => st
 
 /** AGY reports model identity, not per-model prices; unknown multipliers stay null. */
 export async function enrichAgy(context: DashboardEnrichmentContext): Promise<DashboardEnrichment> {
+  if (context.results.some(row => row.stderr.includes(AGY_AUTH_REQUIRED))) return { models: [], highlights: ['AGY cần đăng nhập; check đã dừng, không chờ nhập.'] };
   let result: CommandProbeResult;
   try {
     result = await context.runCommand(['models']);

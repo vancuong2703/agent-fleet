@@ -8,15 +8,15 @@ const PLAN: Plan = { id: 'p-nav', name: 'Kế hoạch điều hướng', slug: '
 function taskOf(id: string, title: string, status: TaskStatus, createdAt: number): Task {
   return { id, planId: PLAN.id, title, agent: 'fake', status, branch: `fleet/nav/${id}`, worktreePath: `C:\\worktrees\\${id}`, checkCmd: null, createdAt, finishedAt: null };
 }
-const TASKS = [taskOf('t-nav-run', 'Đang chạy kiểm thử', 'running', 4), taskOf('t-nav-queue', 'Chờ máy rảnh', 'queued', 3), taskOf('t-nav-review', 'Duyệt thay đổi', 'done', 2), taskOf('t-nav-fail', 'Lỗi khi merge', 'failed', 1)];
-const RUN: Run = { id: 'r-nav', taskId: 't-nav-run', attempt: 1, agent: 'fake', brief: 'synthetic request', note: null, status: 'running', pid: null, exitCode: null, startedAt: 0, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
+const TASKS = [taskOf('t-nav-run', 'Đang chạy kiểm thử', 'running', 4), taskOf('t-nav-queue', 'Chờ máy rảnh', 'queued', 3), taskOf('t-nav-review', 'Duyệt thay đổi', 'review', 2), taskOf('t-nav-fail', 'Lỗi khi merge', 'failed', 1)];
+const RUN: Run = { id: 'r-nav', taskId: 't-nav-run', attempt: 1, agent: 'fake', model: null, brief: 'synthetic request', note: null, status: 'running', pid: null, exitCode: null, startedAt: 0, endedAt: null, durationMs: null, checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname === '/api/plans', route => route.fulfill({ json: [PLAN] }));
   await page.route(url => url.pathname === '/api/tasks', route => route.fulfill({ json: TASKS }));
   await page.route(url => /^\/api\/tasks\/[^/]+\/runs$/.test(url.pathname), route => {
     const id = route.request().url().split('/api/tasks/')[1]!.split('/')[0]!;
-    return route.fulfill({ json: [{ ...RUN, id: `r-${id}`, taskId: id, status: TASKS.find(task => task.id === id)?.status ?? 'running' }] });
+    return route.fulfill({ json: [{ ...RUN, id: `r-${id}`, taskId: id, status: TASKS.find(task => task.id === id)?.status === 'review' ? 'done' : TASKS.find(task => task.id === id)?.status ?? 'running' }] });
   });
   await page.route(url => /^\/api\/runs\/[^/]+\/events$/.test(url.pathname), route => route.fulfill({ json: [] }));
   await page.route(url => /^\/api\/tasks\/[^/]+\/diff$/.test(url.pathname), route => route.fulfill({ json: { files: [], patch: '' } }));
@@ -62,10 +62,19 @@ test('navigation marks exactly one current page and switches language consistent
   await openJobs(page);
   await expect(nav.getByRole('button', { name: 'Công việc', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-  await page.getByRole('button', { name: 'EN', exact: true }).click();
+  const modal = page.locator('.appearance-popover');
+  await page.locator('.appearance-trigger').click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'EN', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Jobs', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('group', { name: 'Job status' }).getByRole('button', { name: 'Review', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'VI', exact: true }).click();
+  await page.locator('.appearance-trigger').click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'VI', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Công việc', exact: true })).toBeVisible();
 });
 
@@ -87,32 +96,34 @@ test('job tabs are keyboard operated, wrap arrows and ignore shortcuts in an inp
   const log = tabs.getByRole('tab', { name: 'Nhật ký', exact: true });
   const diff = tabs.getByRole('tab', { name: /^Thay đổi/ });
   const brief = tabs.getByRole('tab', { name: 'Yêu cầu', exact: true });
+  const token = tabs.getByRole('tab', { name: 'Token', exact: true });
   await page.keyboard.press('2'); await expect(diff).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('3'); await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('4'); await expect(token).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('1'); await expect(log).toHaveAttribute('aria-selected', 'true');
   await log.focus(); await page.keyboard.press('ArrowLeft');
-  await expect(brief).toBeFocused(); await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await expect(token).toBeFocused(); await expect(token).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Home'); await expect(log).toBeFocused();
-  await page.keyboard.press('End'); await expect(brief).toBeFocused();
+  await page.keyboard.press('End'); await expect(token).toBeFocused();
   const search = page.getByRole('textbox', { name: 'Tìm công việc hoặc dự án' });
   await search.fill('123');
-  await expect(brief).toHaveAttribute('aria-selected', 'true');
+  await expect(token).toHaveAttribute('aria-selected', 'true');
 });
 
 test('palette opens, filters, navigates and Escape restores the prior focused control', async ({ page }) => {
-  await page.getByRole('button', { name: 'VI', exact: true }).focus();
+  await page.locator('.appearance-trigger').focus();
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Ô lệnh nhanh' });
   const input = palette.getByRole('combobox', { name: 'Tìm lệnh' });
   await expect(input).toBeFocused();
-  await input.fill('so sánh'); await expect(palette.getByRole('option')).toHaveCount(1);
+  await input.fill('đánh giá'); await expect(palette.getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(palette).toBeHidden();
-  await expect(page.getByRole('button', { name: 'So sánh agent', exact: true })).toHaveAttribute('aria-current', 'page');
-  await page.getByRole('button', { name: 'VI', exact: true }).focus();
+  await expect(page.getByRole('button', { name: 'Đánh giá', exact: true })).toHaveAttribute('aria-current', 'page');
+  await page.locator('.appearance-trigger').focus();
   await page.keyboard.press('Control+k'); await expect(palette).toBeVisible();
   await page.keyboard.press('Escape'); await expect(palette).toBeHidden();
-  await expect(page.getByRole('button', { name: 'VI', exact: true })).toBeFocused();
+  await expect(page.locator('.appearance-trigger')).toBeFocused();
 });
 
 test('palette jumps to a job and lists an action for each real CLI', async ({ page }) => {

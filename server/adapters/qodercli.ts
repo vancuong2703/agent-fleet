@@ -2,6 +2,9 @@ import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
 
+/** Load no MCP servers at all: `--strict-mcp-config` also drops plugin-provided MCPs. */
+export const QODER_NO_MCP_ARGS = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
+
 function toolDetail(input: Record<string, unknown> | null): string | undefined {
   if (!input) return undefined;
   return (
@@ -108,6 +111,9 @@ export const qodercliAdapter: AgentAdapter = {
         ...(i.sessionId ? ['-r', i.sessionId] : []),
         '-w',
         i.cwd,
+        // Headless Fleet runs skip the user's MCP servers and plugin MCPs (~220 MB per run, measured
+        // on qodercli 1.1.85). Passing --mcp-config in extraArgs opts back in.
+        ...(i.extraArgs.includes('--mcp-config') ? [] : QODER_NO_MCP_ARGS),
         ...i.extraArgs,
         '--',
         i.brief,

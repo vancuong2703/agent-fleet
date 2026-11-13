@@ -9,6 +9,7 @@ import { runDiagnostic, successfulResult } from '../shared/run-diagnostics.js';
 import type { MergeResult } from '../server/worktree.js';
 import { dataDir, files } from '../server/paths.js';
 import { ApiError, apiRequest, configuredServerUrl, connectionInfo, ensureServer, probeHealth, stopServer, tokenFilePath } from './client.js';
+import { registerEvalCommands } from './eval.js';
 
 const program = new Command().name('fleet').description('Dispatch and manage local coding agents')
   .option('--json', 'Print the API JSON');
@@ -18,6 +19,7 @@ const output = (value: unknown, human: () => void) => {
   else human();
 };
 const taskRoute = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
+registerEvalCommands(program);
 
 function duration(value: string): number {
   const match = /^(\d+(?:\.\d+)?)(s|m|h)$/.exec(value);
@@ -97,13 +99,15 @@ program.command('run').requiredOption('--plan <id>').requiredOption('--agent <ag
   .addOption(new Option('--brief <file>').conflicts('briefText'))
   .addOption(new Option('--brief-text <text>').conflicts('brief'))
   .option('--check <cmd>')
+  .option('--model <id>', 'Model for this run')
+  .option('--thinking <level>', 'Thinking level for this run (default uses CLI settings)')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow for check-only policy (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
-  .action(async (opts: { plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string; commandPolicy?: CommandPolicy; allowCommand?: string[] }) => {
+  .action(async (opts: { plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string; model?: string; thinking?: string; commandPolicy?: CommandPolicy; allowCommand?: string[] }) => {
     if (opts.brief === undefined && opts.briefText === undefined) throw new Error('Provide --brief <file> or --brief-text <text>');
     const brief = opts.brief === undefined ? opts.briefText! : await readFile(path.win32.resolve(opts.brief), 'utf8');
     const task = await apiRequest<Task>(await ensureServer(), '/api/tasks', {
-      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check, commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
+      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check, model: opts.model, reasoningEffort: opts.thinking === 'default' ? null : opts.thinking, commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
     });
     output(task, () => console.log(task.id));
   });
@@ -150,9 +154,11 @@ program.command('diff <id>').option('--stat').action(async (id: string, opts: { 
   output(diff, () => { if (opts.stat) printFiles(diff.files); else process.stdout.write(diff.patch); });
 });
 
-const retryAction = async (id: string, opts: { agent?: string; note: string; commandPolicy?: CommandPolicy; allowCommand?: string[]; session?: boolean }) => {
+const retryAction = async (id: string, opts: { agent?: string; note: string; model?: string; thinking?: string; commandPolicy?: CommandPolicy; allowCommand?: string[]; session?: boolean }) => {
   const run = await apiRequest<Run>(await ensureServer(), `${taskRoute(id)}/retry`, {
     agent: opts.agent,
+    model: opts.model,
+    reasoningEffort: opts.thinking === 'default' ? null : opts.thinking,
     note: opts.note,
     commandPolicy: opts.commandPolicy,
     allowedCommands: opts.allowCommand,
@@ -162,6 +168,8 @@ const retryAction = async (id: string, opts: { agent?: string; note: string; com
 };
 
 program.command('retry <id>').option('--agent <agent>').requiredOption('--note <text>')
+  .option('--model <id>', 'Override the previous run model')
+  .option('--thinking <level>', 'Override thinking level; default clears the previous override')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')
@@ -169,6 +177,8 @@ program.command('retry <id>').option('--agent <agent>').requiredOption('--note <
 
 program.command('continue <id>').description('Continue a finished task in the same session to preserve context')
   .option('--agent <agent>').requiredOption('--note <text>')
+  .option('--model <id>', 'Override the previous run model')
+  .option('--thinking <level>', 'Override thinking level; default clears the previous override')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')
@@ -181,8 +191,8 @@ for (const [action, status] of [['stop', 'interrupted'], ['discard', 'discarded'
   });
 }
 
-program.command('merge <id>').action(async (id: string) => {
-  const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, {});
+program.command('merge <id>').option('--force', 'Merge even when the run has a failed check or agent error').action(async (id: string, opts: { force?: boolean }) => {
+  const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, opts.force ? { force: true } : {});
   output(result, () => console.log(result.ok ? `${id}  merged` : `${id}  merge refused: ${result.reason}${result.files?.length ? `  ${result.files.join(', ')}` : ''}`));
   if (!result.ok) process.exitCode = 1;
 });

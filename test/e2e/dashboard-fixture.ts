@@ -5,12 +5,13 @@ import { expect, type Page } from '@playwright/test';
 import type { DashboardCheck, DashboardSnapshot, DashboardTool } from '../../shared/dashboard.js';
 import type { ObservabilitySnapshot } from '../../shared/observability.js';
 import type { Plan, Run, Task } from '../../shared/types.js';
+import { openAgents } from './nav-helpers.js';
 
 /** Synthetic saved CLI checks only. No E2E fixture starts an installed agent. */
 export const savedChecks = JSON.parse(readFileSync(path.join('test/e2e/fixtures/dashboard-checks.json'), 'utf8')) as { version: number; checks: Record<DashboardTool['agent'], DashboardCheck> };
 export function dashboardFixture(): DashboardSnapshot {
   const titles = { codex: 'Codex', qodercli: 'Qoder CLI', agy: 'Antigravity (AGY)', opencode: 'OpenCode' };
-  return { generatedAt: Date.now(), terminalSessions: [], tools: (Object.keys(titles) as DashboardTool['agent'][]).map(agent => ({ agent, title: titles[agent], installed: false, configuredBin: null, suggestions: [], lastCheck: structuredClone(savedChecks.checks[agent]) })) };
+  return { generatedAt: Date.now(), terminalSessions: [], tools: (Object.keys(titles) as (keyof typeof titles)[]).map(agent => ({ agent, title: titles[agent], installed: false, configuredBin: null, suggestions: [], lastCheck: structuredClone(savedChecks.checks[agent]) })) };
 }
 export async function login(page: Page) {
   const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
@@ -23,8 +24,9 @@ export async function navigate(page: Page, label: string, heading = label) {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
 }
-export const card = (page: Page, agent: DashboardTool['agent']) => page.locator(`.dashboard-page article[data-tool="${agent}"]`);
+export const card = (page: Page, agent: DashboardTool['agent']) => page.locator(`.agents-page article[data-tool="${agent}"]`);
 export async function openTool(page: Page, agent: DashboardTool['agent']) {
+  await openAgents(page);
   await card(page, agent).getByRole('button', { name: 'Chi tiết', exact: false }).click();
   await expect(page.locator('.tool-page')).toBeVisible();
 }
@@ -42,7 +44,7 @@ export function usageRuns(): { tasks: Task[]; runs: Record<string, Run[]> } {
   const make = (id: string, agent: Run['agent'], age: number, input: number | null, output: number | null): [Task, Run] => {
     const start = now - age;
     const task: Task = { id: `t-${id}`, planId: USAGE_PLAN.id, title: `Usage ${id}`, agent, status: 'done', branch: `fleet/${id}`, worktreePath: `C:\\fixtures\\${id}`, checkCmd: null, createdAt: start, finishedAt: start + 1000 };
-    const run: Run = { id: `r-${id}`, taskId: task.id, attempt: 1, agent, brief: 'Synthetic usage', note: null, status: 'done', pid: null, exitCode: 0, startedAt: start, endedAt: start + 1000, durationMs: 1000, checkPassed: true, inputTokens: input, outputTokens: output, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
+    const run: Run = { id: `r-${id}`, taskId: task.id, attempt: 1, agent, model: null, brief: 'Synthetic usage', note: null, status: 'done', pid: null, exitCode: 0, startedAt: start, endedAt: start + 1000, durationMs: 1000, checkPassed: true, inputTokens: input, outputTokens: output, costUsd: null, finalMessage: null, errorCategory: null, sessionId: null };
     return [task, run];
   };
   const records = [make('recent', 'codex', 60000, 1200, 800), make('unknown', 'qodercli', 120000, null, null), make('old', 'opencode', 15 * 86400000, 2400, 1600)];
