@@ -88,6 +88,25 @@ export function estimateCost(tokens: EvalTokens, price: ModelPrice | undefined):
   if (parts.some(([count, rate]) => count > 0 && !finite(rate))) return null;
   return parts.reduce((sum, [count, rate]) => sum + count * (rate ?? 0), 0) / 1_000_000;
 }
+/** Public API replacement value, independent of reported charges or plan credits. */
+export function estimateMarketCost(tokens: EvalTokens, model: string, prices: ModelPrices): number | null {
+  if (tokens.cached !== null && !finite(tokens.cached)) return null;
+  const seen = new Set<string>();
+  let current = canonicalModel(model, prices);
+  while (Object.hasOwn(prices.models, current)) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const price = prices.models[current];
+    if (price.equivalentOf !== undefined) {
+      current = canonicalModel(price.equivalentOf, prices);
+      continue;
+    }
+    // A free/included charge alone gives no public per-token replacement price.
+    if (price.billing === 'free' || price.billing === 'included') return null;
+    return estimateCost(tokens, price);
+  }
+  return null;
+}
 /** Components are already normalized to [0,1]. Missing components redistribute weights. */
 export function rankScore(components: Partial<Record<keyof RankWeights, number | null>>, weights: RankWeights = DEFAULT_RANK_WEIGHTS): number | null {
   let total = 0; let weight = 0;
