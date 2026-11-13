@@ -1,6 +1,6 @@
 # Agent Fleet 2.7.18 — Usage IN / Cache / OUT, market cost and workspace picker
 
-**Trạng thái: đang triển khai (13/11/2026).** Người dùng yêu cầu lập plan, phân công và thực hiện qua Fleet đang mở. Leader tự tích hợp, kiểm thử và đóng gói bản desktop.
+**Trạng thái: ĐÃ TRIỂN KHAI VÀ ĐÓNG GÓI — [2.7.18](../../releases/2.7.18.md), 13/11/2026.** Người dùng yêu cầu lập plan, phân công và thực hiện qua Fleet đang mở. Leader tự tích hợp, kiểm thử và đóng gói bản desktop.
 
 ## Phạm vi đã chốt
 
@@ -18,10 +18,10 @@
 
 ## Phân công (không sửa trùng file)
 
-- [ ] T1 Backend — Codex: `server/usage-report.ts`, `server/usage-report-api.ts`, đăng ký trong `server/api.ts`, helper giá thị trường trong `shared/eval.ts` nếu cần; test `test/server/usage-report*.test.ts`, `test/shared/usage-market-cost.test.ts`. Giữ semantics giá thực trả của Đánh giá. API auth cùng router, validate days, malformed pricing báo lỗi. Test nhiều model/alias/free/equivalent chain/unknown/zero/partial cache/time range/fallback không cộng trùng/coverage. Không sửa hợp đồng đã chốt hay frontend.
-- [ ] T2 Usage UI — OpenCode: `web/src/ui/Resources.tsx`, `web/src/api.ts` (typed method `usageReport(days: number): Promise<UsageReport>`), mới `web/src/ui/usage-report.ts` (fetch hook + format/currency nếu cần), `web/src/styles/usage-report.css` và import riêng trong Resources; tests mới `test/web/usage-report.test.ts`, `test/e2e/usage-report.spec.ts`, fixture riêng `test/e2e/usage-report-fixture.ts`. Dùng đúng hợp đồng, loading/error/retry/empty, stale response guard, refresh theo ngày và khi run/modelUsage thay đổi. KPI IN Cache OUT + market cost; biểu đồ có 3 series phân biệt cache subset; theo agent/model cùng range; hiển thị model đã dùng, không lấy current model để gán lịch sử. EN USD/VI VND, coverage, tỷ giá sửa được lưu localStorage, nguồn/ngày mặc định rõ. Giữ phần hardware/Qoder credit; không thay Dashboard. Test currency/free priced fixture/unknown/range/keyboard và screenshots 375/768/1440 × sáng/tối; port E2E riêng 4622.
-- [ ] T3 Workspace picker — Qoder: `web/src/ui/Terminal.tsx`, mới `web/src/ui/WorkspacePicker.tsx`, mới `web/src/styles/workspace-picker.css` import riêng, tests mới `test/e2e/workspace-picker.spec.ts` và helper/unit riêng nếu cần. Không sửa `Workspace.tsx` (vỏ app) hoặc shared CSS khác. Dùng icon sẵn có, đầy đủ EN/VI, tên dài không tràn, nhóm/sắp xếp hợp lý, search theo tên/repo, không kết hợp các plan cùng repo vì launch giữ planId. Role combobox/listbox/option, arrows/Home/End/Enter/Escape, focus trở lại trigger khi chọn/đóng, no results và current selection. Không mở terminal thật trong test, stub launch. Chụp 375/768/1440 × sáng/tối; port E2E riêng 4623.
-- [ ] Leader: review toàn diff, kiểm tra hợp đồng/coverage/cache, gỡ junction node_modules trước merge, chấm điểm `fleet review`, chạy kiểm tra tích hợp, cập nhật docs/version, đóng gói 2.7.18.
+- [x] T1 Backend — Codex: `server/usage-report.ts`, `server/usage-report-api.ts`, đăng ký trong `server/api.ts`, helper giá thị trường trong `shared/eval.ts` nếu cần; test `test/server/usage-report*.test.ts`, `test/shared/usage-market-cost.test.ts`. Giữ semantics giá thực trả của Đánh giá. API auth cùng router, validate days, malformed pricing báo lỗi. Test nhiều model/alias/free/equivalent chain/unknown/zero/partial cache/time range/fallback không cộng trùng/coverage. Không sửa hợp đồng đã chốt hay frontend.
+- [x] T2 Usage UI — OpenCode: `web/src/ui/Resources.tsx`, `web/src/api.ts` (typed method `usageReport(days: number): Promise<UsageReport>`), mới `web/src/ui/usage-report.ts` (fetch hook + format/currency nếu cần), `web/src/styles/usage-report.css` và import riêng trong Resources; tests mới `test/web/usage-report.test.ts`, `test/e2e/usage-report.spec.ts`, fixture riêng `test/e2e/usage-report-fixture.ts`. Dùng đúng hợp đồng, loading/error/retry/empty, stale response guard, refresh theo ngày và khi run/modelUsage thay đổi. KPI IN Cache OUT + market cost; biểu đồ có 3 series phân biệt cache subset; theo agent/model cùng range; hiển thị model đã dùng, không lấy current model để gán lịch sử. EN USD/VI VND, coverage, tỷ giá sửa được lưu localStorage, nguồn/ngày mặc định rõ. Giữ phần hardware/Qoder credit; không thay Dashboard. Test currency/free priced fixture/unknown/range/keyboard và screenshots 375/768/1440 × sáng/tối; port E2E riêng 4622.
+- [x] T3 Workspace picker — Qoder: `web/src/ui/Terminal.tsx`, mới `web/src/ui/WorkspacePicker.tsx`, mới `web/src/styles/workspace-picker.css` import riêng, tests mới `test/e2e/workspace-picker.spec.ts` và helper/unit riêng nếu cần. Không sửa `Workspace.tsx` (vỏ app) hoặc shared CSS khác. Dùng icon sẵn có, đầy đủ EN/VI, tên dài không tràn, nhóm/sắp xếp hợp lý, search theo tên/repo, không kết hợp các plan cùng repo vì launch giữ planId. Role combobox/listbox/option, arrows/Home/End/Enter/Escape, focus trở lại trigger khi chọn/đóng, no results và current selection. Không mở terminal thật trong test, stub launch. Chụp 375/768/1440 × sáng/tối; port E2E riêng 4623.
+- [x] Leader: review toàn diff, kiểm tra hợp đồng/coverage/cache, gỡ junction node_modules trước merge, chấm điểm `fleet review`, chạy kiểm tra tích hợp, cập nhật docs/version, đóng gói 2.7.18.
 
 ## Quy tắc cho mỗi agent
 
@@ -29,13 +29,13 @@
 
 ## Nghiệm thu và phát hành
 
-- [ ] `npx tsc --noEmit`, `npx vitest run`.
-- [ ] `npm run test:e2e`; ghi rõ baseline 2 lỗi donut Dashboard nếu còn tái hiện, không lén sửa ngoài scope.
-- [ ] Kiểm tra UI thật bằng Playwright; console/network, no horizontal overflow, 375/768/1440 hai theme, picker và currency EN/VI.
-- [ ] Bump tất cả file theo `test/release.test.ts`, release note và docs/README, trạng thái plan.
-- [ ] Leader chạy `powershell -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -OutputName AgentFleet-2.7.18`.
-- [ ] Sau package chỉ chạy `npx vitest run test/release.test.ts` và `npx tsc --noEmit`.
+- [x] `npx tsc --noEmit`, `npx vitest run`.
+- [x] `npm run test:e2e`; ghi rõ baseline 2 lỗi donut Dashboard nếu còn tái hiện, không lén sửa ngoài scope.
+- [x] Kiểm tra UI thật bằng Playwright; console/network, no horizontal overflow, 375/768/1440 hai theme, picker và currency EN/VI.
+- [x] Bump tất cả file theo `test/release.test.ts`, release note và docs/README, trạng thái plan.
+- [x] Leader chạy `powershell -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -OutputName AgentFleet-2.7.18`.
+- [x] Sau package chỉ chạy `npx vitest run test/release.test.ts` và `npx tsc --noEmit`.
 
 ## Bằng chứng / giới hạn
 
-Sẽ cập nhật khi tích hợp. Tỷ giá là tham chiếu có ngày; ước tính chưa bao gồm thuế, phí công cụ, cache write hay phụ phí context dài. Giá chưa biết không được chuyển thành 0.
+Fleet `p-nukuvt`: T1 `t-8h43kc` (Codex), T2 `t-3e73wo` (OpenCode), T3 `t-3q6h94` (Qoder), cả ba đã review và merge. Leader sửa export, FX, fixture free và bộ lọc WebSocket `modelUsage`; regression fail trước/pass sau. Unit/integration 1186/1186 pass (83 file), TypeScript pass; full E2E 275 pass và đúng 2 lỗi donut baseline đã ghi nhận. QA 375/768/1440 hai theme cho Usage/workspace: không lỗi console/network, không tràn ngang; ảnh/report ở `.tmp/usage-qa/final/`. Đóng gói thành công: portable 152,215 MiB, ZIP 86.808.811 byte; sau package release test 4/4 và TypeScript pass. Chưa smoke EXE native hoặc job CLI thật. Xem release note để biết lệnh và giới hạn. Tỷ giá là tham chiếu có ngày; ước tính chưa bao gồm thuế, phí công cụ, cache write hay phụ phí context dài. Giá chưa biết không được chuyển thành 0.

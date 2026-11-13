@@ -1,12 +1,14 @@
 # Agent Fleet Desktop
 
-Bản hiện tại: **2.7.17** (12/11/2026). UI được xây lại theo bản OpenCode từ 2.5.0
+Bản hiện tại: **2.7.18** (13/11/2026). UI được xây lại theo bản OpenCode từ 2.5.0
 — khung điều hướng, Dashboard, Jobs hai cột, Terminal, Đánh giá, Resources và trang
 chi tiết từng công cụ; từ 2.7.0 dùng giao diện **Calm Workspace**, biểu đồ token
 7 ngày và tuỳ chọn **Diện mạo** lưu bền qua Desktop.
+Usage từ 2.7.18 tách IN/Cache/OUT và chi phí thị trường (USD/VND), kể cả lượt miễn phí;
+ô chọn workspace Terminal có tìm kiếm tên plan/đường dẫn.
 Có EN/VI, nền trắng/giấy ấm, sáng/tối và **Hướng dẫn leader** để sao chép
 kết nối cùng quy trình giao việc vào hội thoại.
-Xem [ghi chú 2.7.17](docs/releases/2.7.17.md), [ghi chú 2.7.0](docs/releases/2.7.0.md)
+Xem [ghi chú 2.7.18](docs/releases/2.7.18.md), [ghi chú 2.7.0](docs/releases/2.7.0.md)
 và [kế hoạch nền tảng](docs/dashboard-v3-plan.md).
 
 Agent Fleet là ứng dụng local cho Windows giúp một model leader giao việc cho
@@ -17,8 +19,8 @@ so sánh agent. Leader quyết định việc cần làm và review trước khi
 
 ## Mở ứng dụng Windows
 
-Đóng bản cũ rồi mở [AgentFleet.exe](dist/AgentFleet-2.7.17/AgentFleet.exe), hoặc giải nén toàn bộ
-[AgentFleet-2.7.17-win-x64.zip](dist/AgentFleet-2.7.17-win-x64.zip) rồi mở `AgentFleet.exe`. Giữ thư mục `app/`
+Đóng bản cũ rồi mở [AgentFleet.exe](dist/AgentFleet-2.7.18/AgentFleet.exe), hoặc giải nén toàn bộ
+[AgentFleet-2.7.18-win-x64.zip](dist/AgentFleet-2.7.18-win-x64.zip) rồi mở `AgentFleet.exe`. Giữ thư mục `app/`
 và `runtime/` cạnh EXE. Bản portable mặc định đã kèm Node và .NET; không cần mở
 CMD hoặc trình duyệt riêng. Máy cần Windows 11 x64, WebView2, Git và agent CLI
 đã cài/đăng nhập để giao việc cho agent thật.

@@ -3,6 +3,8 @@
 - [Bắt đầu và tiếp nhận dự án](../START_HERE.md)
 - [Cài đặt, cấu hình và phát triển](../README.md)
 - [Ứng dụng Windows và đóng gói EXE](../desktop/README.md)
+- [Usage IN/Cache/OUT, chi phí theo giá thị trường USD/VND và workspace có tìm kiếm — 2.7.18](releases/2.7.18.md)
+- [Kế hoạch Usage và workspace — đã triển khai, đóng gói trong 2.7.18](superpowers/plans/2026-11-13-usage-market-cost-workspace.md)
 - [Đặc tả Calm UI — 06/11/2026 (đã triển khai một phần trong 2.7.0–2.7.4; còn lệch bảng màu, T2 và T6)](superpowers/plans/2026-11-06-calm-ui-ux-motion.md)
 - [Dữ liệu model & token — phần 1: thiết kế](superpowers/specs/2026-11-09-model-token-data-design.md) và [kế hoạch](superpowers/plans/2026-11-09-model-token-data.md) — đã triển khai trong 2.7.7, phần 2–5 chưa làm
 - [Codex: đủ danh sách model từ models_cache.json, run không --model ghi model mặc định, hàng job hiện model trước — 2.7.17](releases/2.7.17.md)
