@@ -46,7 +46,7 @@ export function usageReportDays(days: number): UsageReport {
     ],
     byModel: [
       { agent: 'codex', provider: 'openai', model: 'gpt-6.1-sol', tokens: { input: 1_100_000 * scale, cached: 400_000 * scale, output: 60_000 * scale, total: 1_160_000 * scale }, cost: cost({ marketUsd: 3.9 * scale, pricedEntries: 2, totalEntries: 2 }), runs: 3 * scale },
-      { agent: 'opencode', provider: 'tokenharbor', model: 'tokenharbor/deepseek-v4.1-flash:free', tokens: { input: 350_000 * scale, cached: 150_000 * scale, output: 20_000 * scale, total: 370_000 * scale }, cost: cost({ marketUsd: 0, pricedEntries: 1, totalEntries: 1 }), runs: 1 * scale },
+      { agent: 'opencode', provider: 'tokenharbor', model: 'tokenharbor/deepseek-v4.1-flash:free', tokens: { input: 350_000 * scale, cached: 150_000 * scale, output: 20_000 * scale, total: 370_000 * scale }, cost: cost({ marketUsd: 0.3 * scale, pricedEntries: 1, totalEntries: 1 }), runs: 1 * scale },
       { agent: 'opencode', provider: null, model: 'qwen4-max-preview', tokens: { input: 200_000 * scale, cached: 50_000 * scale, output: 10_000 * scale, total: 210_000 * scale }, cost: cost({ marketUsd: null, pricedEntries: 0, totalEntries: 1 }), runs: 1 * scale },
     ],
     daily,

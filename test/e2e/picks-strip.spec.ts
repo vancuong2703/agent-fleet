@@ -17,13 +17,14 @@ test('attention panel links low quota and exhausted keys to the corresponding re
   expect(checks).toEqual([]); expect(launches).toEqual([]);
 });
 
-test('health markers agree on dashboard, agents, resources and tool details', async ({ page }) => {
+test('health markers agree on agent cards and tool details', async ({ page }) => {
   await stubDashboard(page); await login(page); await openAgents(page);
   const headerDot = card(page, 'opencode').locator('.card-top .dot');
   await expect(headerDot).toHaveClass(/warn/);
   await expect(headerDot).toHaveAttribute('aria-label', /key cạn/);
-  await navigate(page, 'Tài nguyên', 'Tài nguyên & sử dụng');
-  await expect(page.getByRole('table', { name: 'Mức sử dụng theo agent' }).getByRole('row').filter({ hasText: 'OpenCode' }).locator('.badge')).toHaveClass(/warn/);
+  await card(page, 'opencode').getByRole('button', { name: 'Chi tiết →', exact: true }).click();
+  const latest = page.locator('.tool-page .panel').filter({ has: page.getByRole('heading', { name: 'Lần kiểm tra gần nhất', exact: true }) });
+  await expect(latest.locator('.badge')).toHaveClass(/warn/);
 });
 
 test('unchecked or healthy tools do not invent attention warnings and never trigger automatic checks', async ({ page }) => {

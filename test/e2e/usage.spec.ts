@@ -3,6 +3,7 @@ import type { DashboardSnapshot } from '../../shared/dashboard.js';
 import type { ObservabilitySnapshot } from '../../shared/observability.js';
 import { dashboardFixture, login, navigate, stubDashboard, USAGE_PLAN, usageRuns, usageSnapshot } from './dashboard-fixture.js';
 import { setTheme } from './nav-helpers.js';
+import { emptyUsageReport, usageReportDays } from './usage-report-fixture.js';
 
 interface UsageOptions { populated?: boolean; dashboard?: DashboardSnapshot; failed?: { value: boolean }; gate?: Promise<void>; snapshot?: ObservabilitySnapshot; }
 async function openUsage(page: Page, options: UsageOptions = {}) {
@@ -23,6 +24,12 @@ async function openUsage(page: Page, options: UsageOptions = {}) {
     const days = Number(new URL(route.request().url()).searchParams.get('sinceDays'));
     return route.fulfill({ json: populated ? [{ agent: 'codex', runs: days === 30 ? 4 : 2, successRate: 1, avgDurationMs: days === 30 ? 2500 : 1000, retryRate: 0, mergeRate: 1, costUsd: null }] : [] });
   });
+  await page.route(url => url.pathname === '/api/usage-report', async route => {
+    if (options.gate) await options.gate;
+    if (options.failed?.value) return route.fulfill({ status: 500, body: 'Synthetic usage report unavailable' });
+    const days = Number(new URL(route.request().url()).searchParams.get('days') ?? 7);
+    return route.fulfill({ json: populated ? usageReportDays(days) : emptyUsageReport(days) });
+  });
   await login(page); await navigate(page, 'Tài nguyên', 'Tài nguyên & sử dụng');
 }
 
@@ -30,49 +37,50 @@ test('empty usage explains how to populate the report and draws no flat token li
   const snapshot = dashboardFixture(); snapshot.tools.forEach(tool => { tool.lastCheck = null; });
   await openUsage(page, { populated: false, dashboard: snapshot });
   const usage = page.locator('.resources-page');
-  await expect(usage.locator('.chartpanel .chart-empty')).toContainText('Chưa có token trong khoảng ngày này');
-  await expect(usage.getByRole('img', { name: 'Token do CLI báo cáo' })).toHaveCount(0);
+  await expect(usage.locator('.usage-report .ur-empty')).toContainText('Chưa có mức sử dụng trong khoảng này');
+  await expect(usage.locator('.ur-chart')).toHaveCount(0);
   await expect(usage.locator('.kpis .panel').first().locator('.kpi b')).toHaveText('—');
-  await expect(usage.getByRole('table', { name: 'Mức sử dụng theo agent' }).locator('tbody tr')).toHaveCount(4);
-  await expect(usage.getByRole('table', { name: 'Mức sử dụng theo agent' }).locator('.badge')).toHaveText(['Chưa kiểm tra', 'Chưa kiểm tra', 'Chưa kiểm tra', 'Chưa kiểm tra']);
+  await expect(usage.locator('.ur-table')).toHaveCount(0);
+  await expect(usage.locator('.ur-kpi.cost')).toHaveCount(0);
   await usage.locator('.diagnostics > summary').click();
   await expect(usage.locator('.diagnostics .chart-empty.cpu')).toContainText('Chưa có mẫu CPU');
   await expect(usage.locator('.diagnostics .chart-empty.memory')).toContainText('Chưa có mẫu bộ nhớ');
 });
 
-test('usage time range filters recorded run tokens and stats but preserves current plan credits', async ({ page }) => {
+test('usage time range filters the split report and stats but preserves current plan credits', async ({ page }) => {
   const requestedDays: string[] = [];
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/stats') requestedDays.push(new URL(request.url()).searchParams.get('sinceDays') ?? ''); });
   await openUsage(page);
   const usage = page.locator('.resources-page');
-  const tokenKpi = usage.locator('.kpis .panel').nth(0).locator('.kpi b');
-  const creditKpi = usage.locator('.kpis .panel').nth(1).locator('.kpi');
-  await expect(tokenKpi).toHaveText('2K');
-  await expect(usage.locator('.kpis .panel').nth(2).locator('.kpi b')).toHaveText('2');
+  const tokenKpi = usage.locator('.ur-kpi.in .v');
+  const creditKpi = usage.locator('.kpis .panel').nth(0).locator('.kpi');
+  await expect(tokenKpi).toHaveText('1.6M');
+  await expect(usage.locator('.ur-kpi.cache .v')).toHaveText('600K');
+  await expect(usage.locator('.ur-kpi.out .v')).toHaveText('90K');
+  await expect(usage.locator('.kpis .panel').nth(1).locator('.kpi b')).toHaveText('2');
   await expect(creditKpi).toContainText('1.240');
   await expect(creditKpi).not.toContainText('2.000');
-  await expect(usage.getByRole('img', { name: 'Token do CLI báo cáo' })).toBeVisible();
-  await expect(usage.locator('.chart .bar-rect')).toHaveCount(7);
+  await expect(usage.getByRole('img', { name: 'Token input, cache và output theo ngày' })).toBeVisible();
+  await expect(usage.locator('.ur-chart .b-in')).toHaveCount(6);
   await usage.getByRole('button', { name: '30 ngày', exact: true }).click();
-  await expect(tokenKpi).toHaveText('6K');
-  await expect(usage.locator('.kpis .panel').nth(2).locator('.kpi b')).toHaveText('4');
-  await expect(usage.locator('.chart .bar-rect')).toHaveCount(4);
+  await expect(tokenKpi).toHaveText('6.6M');
+  await expect(usage.locator('.kpis .panel').nth(1).locator('.kpi b')).toHaveText('4');
+  await expect(usage.locator('.ur-chart .b-in')).toHaveCount(29);
   await expect(creditKpi).toContainText('1.240');
   expect(requestedDays).toContain('7'); expect(requestedDays).toContain('30');
 });
 
-test('agent usage table keeps tiers, free and unknown multipliers, reported credits and token gaps distinct', async ({ page }) => {
+test('usage follows recorded model identities and keeps free market value distinct from unknown prices', async ({ page }) => {
   const dashboard = dashboardFixture();
-  dashboard.tools[1].lastCheck!.currentModel = { id: dashboard.tools[1].lastCheck!.models![0].id, label: dashboard.tools[1].lastCheck!.models![0].label };
+  dashboard.tools[1].lastCheck!.currentModel = { id: 'current-model-not-in-history', label: 'Current model not in history' };
   await openUsage(page, { dashboard });
-  const table = page.getByRole('table', { name: 'Mức sử dụng theo agent' });
-  const qoder = table.getByRole('row').filter({ hasText: 'Qoder' });
-  const opencode = table.getByRole('row').filter({ hasText: 'OpenCode' });
-  await expect(qoder).toContainText('PRO TRIAL');
-  await expect(qoder).toContainText('MIỄN PHÍ');
-  await expect(qoder).toContainText('1.240');
-  await expect(qoder.locator('td').nth(5)).toHaveText('—');
-  await expect(opencode.locator('td').nth(4)).toHaveText('—');
+  const table = page.getByRole('table', { name: 'Chia theo model' });
+  await expect(table).not.toContainText('current-model-not-in-history');
+  const free = table.getByRole('row').filter({ hasText: 'deepseek-v4.1-flash:free' });
+  await expect(free.locator('td').nth(4)).toContainText('7.761');
+  const unknown = table.getByRole('row').filter({ hasText: 'qwen4-max-preview' });
+  await expect(unknown.locator('td').nth(4)).toHaveText('—');
+  await expect(page.locator('.kpis .panel').first()).toContainText('1.240');
   await expect(table).not.toContainText('undefined');
   await expect(table).not.toContainText('NaN');
 });
@@ -108,17 +116,18 @@ test('a failed report read offers retry and refreshes both usage and statistics'
   failed.value = false;
   await error.getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(error).toHaveCount(0);
-  await expect(page.locator('.resources-page .kpis .panel').nth(2).locator('.kpi b')).toHaveText('2');
+  await expect(page.locator('.resources-page .kpis .panel').nth(1).locator('.kpi b')).toHaveText('2');
+  await expect(page.locator('.usage-report .ur-kpi.in .v')).toHaveText('1.6M');
 });
 
 test('a delayed first report remains loading until data arrives rather than claiming an empty report', async ({ page }) => {
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   await openUsage(page, { gate, populated: false });
-  await expect(page.locator('.resources-page .chartpanel .chart-empty')).toHaveText('Đang tải mức sử dụng…');
-  await expect(page.locator('.resources-page')).not.toContainText('Chưa có token trong khoảng ngày này');
+  await expect(page.locator('.resources-page .ur-loading')).toContainText('Đang tải mức sử dụng');
+  await expect(page.locator('.resources-page')).not.toContainText('Chưa có mức sử dụng trong khoảng này');
   await expect(page.getByRole('button', { name: 'Xuất báo cáo', exact: true })).toBeDisabled();
   release();
-  await expect(page.locator('.resources-page .chartpanel .chart-empty')).toContainText('Chưa có token trong khoảng ngày này');
+  await expect(page.locator('.resources-page .ur-empty')).toContainText('Chưa có mức sử dụng trong khoảng này');
   await expect(page.getByRole('button', { name: 'Xuất báo cáo', exact: true })).toBeEnabled();
 });
 
@@ -131,7 +140,8 @@ for (const theme of ['light', 'dark'] as const) {
       const layout = await page.locator('.resources-page').evaluate(el => ({ document: document.documentElement.scrollWidth, viewport: innerWidth, client: el.clientWidth, scroll: el.scrollWidth }));
       expect(layout.document, JSON.stringify(layout)).toBeLessThanOrEqual(width);
       expect(layout.scroll, JSON.stringify(layout)).toBeLessThanOrEqual(layout.client + 1);
-      await expect(page.getByRole('table', { name: 'Mức sử dụng theo agent' })).toBeVisible();
+      if (populated) await expect(page.getByRole('table', { name: 'Chia theo agent' })).toBeVisible();
+      else await expect(page.locator('.usage-report .ur-empty')).toBeVisible();
     }
     }
   });

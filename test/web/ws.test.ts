@@ -20,6 +20,26 @@ beforeEach(() => {
 afterEach(() => {vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe('live bus reconnection', () => {
+  test('forwards model usage updates and ignores malformed usage rows', () => {
+    const onMessage = vi.fn();
+    const stop = connectBus({ onMessage });
+    const socket = FakeSocket.instances[0]!;
+    const message = { type: 'modelUsage', taskId: 't-live', row: {
+      runId: 'r-live', taskId: 't-live', agent: 'opencode', model: 'route/free', provider: 'pool',
+      day: '2026-11-13', inputTokens: 1000, cachedInputTokens: 800, outputTokens: 100,
+      reasoningTokens: null, tokenSource: 'reported', credits: null, billable: false,
+      creditSource: null, updatedAt: 1,
+    } };
+    socket.onmessage?.({ data: JSON.stringify(message) });
+    socket.onmessage?.({ data: JSON.stringify({ ...message, row: { ...message.row, inputTokens: 2000 } }) });
+    for (const row of [null, {}, { ...message.row, taskId: 'other' }, { ...message.row, model: null }, { ...message.row, inputTokens: -1 }]) {
+      socket.onmessage?.({ data: JSON.stringify({ ...message, row }) });
+    }
+    expect(onMessage).toHaveBeenCalledTimes(2);
+    expect(onMessage).toHaveBeenNthCalledWith(1, message);
+    expect(onMessage.mock.calls[1]![0].row.inputTokens).toBe(2000);
+    stop();
+  });
   test('chooses secure websocket on HTTPS', () => {
     expect(busUrl({protocol:'https:',host:'example.test'})).toBe('wss://example.test/ws');
   });

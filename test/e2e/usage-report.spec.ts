@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { dashboardFixture, login, navigate, stubDashboard, usageSnapshot } from './dashboard-fixture.js';
 import { setTheme } from './nav-helpers.js';
-import { emptyUsageReport, stubUsageReport, type UsageReportStub } from './usage-report-fixture.js';
+import { emptyUsageReport, stubUsageReport, usageReportDays, type UsageReportStub } from './usage-report-fixture.js';
 
 interface OpenOptions {
   /** Route stub for GET /api/usage-report (T1 owns the real endpoint). */
@@ -47,7 +47,7 @@ test('EN shows USD and the model table keeps free, priced and unknown apart', as
   const models = panel.getByRole('table', { name: 'Split by model' });
   await expect(models).toContainText('gpt-6.1-sol');
   const free = models.getByRole('row').filter({ hasText: 'deepseek-v4.1-flash:free' });
-  await expect(free).toContainText('$0.00');
+  await expect(free.locator('td').nth(4)).toHaveText('$0.30');
   await expect(free.locator('td').nth(6)).toHaveText('1/1');
   const unknown = models.getByRole('row').filter({ hasText: 'qwen4-max-preview' });
   await expect(unknown.locator('td').nth(4)).toHaveText('—');
@@ -90,6 +90,26 @@ test('the header Refresh re-reads the usage report too', async ({ page }) => {
   await expect.poll(() => stub.calls.length).toBeGreaterThan(before);
 });
 
+test('updating the same model usage row refreshes the report live', async ({ page }) => {
+  let send: ((message: string) => void) | undefined;
+  await page.routeWebSocket('**/ws', socket => { send = message => socket.send(message); });
+  const stub: UsageReportStub = { calls: [] };
+  await openUsageReport(page, { stub });
+  await expect(page.locator('.ur-kpi.in .v')).toHaveText('1.6M');
+  await expect.poll(() => Boolean(send)).toBe(true);
+  const row = { runId: 'r-live-usage', taskId: 't-live-usage', agent: 'opencode',
+    model: 'route/free', provider: 'pool', day: '2026-11-13', inputTokens: 350000,
+    cachedInputTokens: 100000, outputTokens: 0, reasoningTokens: null,
+    tokenSource: 'reported', credits: null, billable: false, creditSource: null, updatedAt: 1 };
+  stub.report = usageReportDays(7);
+  stub.report.totals.tokens.input = 2000000;
+  send!(JSON.stringify({ type: 'modelUsage', taskId: row.taskId, row }));
+  await expect(page.locator('.ur-kpi.in .v')).toHaveText('2M');
+  stub.report.totals.tokens.input = 3000000;
+  send!(JSON.stringify({ type: 'modelUsage', taskId: row.taskId, row: { ...row, inputTokens: 1350000, updatedAt: 2 } }));
+  await expect(page.locator('.ur-kpi.in .v')).toHaveText('3M');
+});
+
 test('the VI display rate is editable, remembered and survives a reload', async ({ page }) => {
   await openUsageReport(page);
   const panel = page.locator('.usage-report');
@@ -109,11 +129,27 @@ test('an invalid rate is refused without losing the last good conversion', async
   await openUsageReport(page);
   const panel = page.locator('.usage-report');
   const rate = panel.getByRole('textbox', { name: 'Tỷ giá hiển thị VND trên USD' });
+  await rate.fill('26000');
   await rate.fill('-5');
   await expect(panel.locator('.ur-fx-error')).toContainText('Nhập tỷ giá dương hợp lệ');
-  // Falls back to the reference rate, still a real number.
-  await expect(panel.locator('.ur-kpi.cost .v')).toContainText('108.654');
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('fleet.usage.vndRate'))).toBe(null);
+  await expect(panel.locator('.ur-kpi.cost .v')).toContainText('109.200');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('fleet.usage.vndRate'))).toBe('26000');
+});
+
+test('export keeps the hardware snapshot and adds the selected usage report', async ({ page }) => {
+  await openUsageReport(page);
+  await expect(page.locator('.usage-report .ur-kpi.cost .v')).toBeVisible();
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất báo cáo', exact: true }).click();
+  const stream = await (await downloaded).createReadStream();
+  if (!stream) throw new Error('Missing exported report stream');
+  let content = ''; for await (const chunk of stream) content += chunk.toString();
+  const report = JSON.parse(content);
+  expect(report.resource).toBeDefined();
+  expect(report.usageReport.days).toBe(7);
+  expect(report.usageReport.totals.tokens.cached).toBe(600000);
+  expect(report.usageReport.totals.cost.marketUsd).toBe(4.2);
+  expect(content).not.toMatch(/eyJ|sk-[A-Za-z0-9]/);
 });
 
 test('a failed report read offers a retry and then renders the split', async ({ page }) => {

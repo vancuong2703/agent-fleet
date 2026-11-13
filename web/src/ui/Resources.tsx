@@ -6,7 +6,7 @@ import type { CliWorkspace } from '../cli-workspace.js';
 import type { FleetState } from '../store.js';
 import { Icon } from '../components/Icon.js';
 import { ResourceChart } from '../components/usage/ResourceChart.js';
-import { formatBytes } from '../observability.js';
+import { exportReport, formatBytes } from '../observability.js';
 import { Logo, Meter, Notice, PageHead, PeriodPicker } from './Common.js';
 import { useLanguage } from './language.js';
 import { agentNames, clock, compact, creditWindow, duration, known, useStats } from './model.js';
@@ -93,18 +93,18 @@ function UsageBarChart({ rows, t }: { rows: readonly UsageDayBar[]; t: (en: stri
  * never shown, so a 7-day total can never wear a 30-day label.
  */
 export function UsageMarketPanel({ usage, days, language, t }: { usage: UsageReportState; days: number; language: string; t: (en: string, vi: string) => string }) {
-  const [rateDraft, setRateDraft] = useState(() => String(readStoredRate() ?? DEFAULT_USD_VND.rate));
+  const [rate, setRate] = useState(() => readStoredRate() ?? DEFAULT_USD_VND.rate);
+  const [rateDraft, setRateDraft] = useState(() => String(rate));
   const parsedRate = parseVndRate(rateDraft);
-  const rate = parsedRate ?? DEFAULT_USD_VND.rate;
   const money = (value: number | null | undefined) => formatMoney(value, language, rate);
-  const applyRate = (value: string) => { setRateDraft(value); const next = parseVndRate(value); if (next !== null) writeStoredRate(next); };
+  const applyRate = (value: string) => { setRateDraft(value); const next = parseVndRate(value); if (next !== null) { setRate(next); writeStoredRate(next); } };
   const report = reportForWindow(usage.report, days);
   const tokens = report?.totals.tokens ?? null;
   const cost = report?.totals.cost ?? null;
   const bars = report ? buildDailyBars(report.daily) : [];
   return <section className="panel usage-report" aria-label={t('Market value and token split', 'Giá thị trường và chia token')}>
-    <div className="ur-head"><div><h4>{t('Market value & token split', 'Giá thị trường & chia token')}</h4><p className="ur-caveat">{t('Budget if these tokens were bought at public API prices, including free and subscription routes. Not money actually paid, and it never overwrites recorded costs. Input already includes cache; cache is never added twice. A missing price stays unknown, not zero.', 'Dự trù nếu mua các token này theo giá API niêm yết, gồm cả route free và gói trọn. Không phải số tiền thực trả và không ghi đè chi phí đã ghi. Input đã bao gồm Cache; không cộng Cache lần hai. Giá thiếu vẫn là chưa biết, không phải 0.')}</p></div><span className="stamp">{t(`Last ${days} days`, `${days} ngày gần nhất`)}</span></div>
-    <div className="ur-fx"><label><span>{t('Display rate (VND per USD)', 'Tỷ giá hiển thị (VND/USD)')}</span><input inputMode="decimal" aria-label={t('Display rate VND per USD', 'Tỷ giá hiển thị VND trên USD')} value={rateDraft} onChange={event => applyRate(event.target.value)} /></label>{parsedRate === null && <span className="ur-fx-error" role="alert">{t('Enter a positive rate', 'Nhập tỷ giá dương hợp lệ')}</span>}<span className="ur-fx-src">{t('Source', 'Nguồn')}: <a href={DEFAULT_USD_VND.source} target="_blank" rel="noreferrer">Vietcombank</a> · {DEFAULT_USD_VND.updatedAt}</span></div>
+    <div className="ur-head"><div><h4>{t('Token usage & market cost', 'Token & chi phí thị trường')}</h4><p className="ur-caveat">{t('Estimated API cost, including free and subscription usage. Missing prices are excluded. Input includes cache; never add cache twice.', 'Chi phí API dự trù, gồm cả lượt miễn phí và gói trọn. Phần thiếu giá chưa được tính. Input đã bao gồm Cache; không cộng Cache lần hai.')}</p></div><span className="stamp">{t(`Last ${days} days`, `${days} ngày gần nhất`)}</span></div>
+    <div className="ur-fx"><label><span>{t('Display rate (VND per USD)', 'Tỷ giá hiển thị (VND/USD)')}</span><input inputMode="decimal" aria-label={t('Display rate VND per USD', 'Tỷ giá hiển thị VND trên USD')} value={rateDraft} onChange={event => applyRate(event.target.value)} /></label>{parsedRate === null && <span className="ur-fx-error" role="alert">{t('Enter a positive rate', 'Nhập tỷ giá dương hợp lệ')}</span>}<span className="ur-fx-src">{rate === DEFAULT_USD_VND.rate ? t('Reference', 'Tham chiếu') : t('Custom rate · Reference', 'Tỷ giá tùy chỉnh · Tham chiếu')}: <a href={DEFAULT_USD_VND.source} target="_blank" rel="noreferrer">Vietcombank</a> · {DEFAULT_USD_VND.updatedAt}</span></div>
     {usage.error && <div className="ur-error" role="alert"><span>{usage.error}</span><button className="btn" onClick={usage.retry}>{t('Retry', 'Thử lại')}</button></div>}
     {report ? (hasUsageEntries(report) ? <>
       <div className="ur-kpis">
@@ -133,7 +133,8 @@ export function Resources({ cli, state, snapshot, error, onRefresh }: { cli: Cli
   const average = timedCount && !stats.error ? timed.reduce((sum, row) => sum + row.avgDurationMs! * row.runs, 0) / timedCount : null;
   const today = new Date().setHours(0, 0, 0, 0);
   const refresh = () => { onRefresh(); stats.retry(); usage.retry(); };
-  return <div className="wrap resources-page usage-page" data-page="usage"><PageHead title="RE" accent="SOURCES" label={t('Resources & usage', 'Tài nguyên & sử dụng')} eyebrow={t('Budget & hardware', 'Ngân sách & phần cứng')} actions={<><PeriodPicker days={days} onChange={setDays} /><span className="stamp">{t(`Last ${days} days`, `${days} ngày gần nhất`)} {clock(snapshot?.sampledAt).slice(0, 5)}</span><button className="btn" onClick={refresh}><Icon name="refresh" size={14} />{t('Refresh', 'Làm mới')}</button></>} />
+  const exportUsage = () => { if (snapshot) { const report = { ...snapshot, usageReport: reportForWindow(usage.report, days) }; exportReport(report); } };
+  return <div className="wrap resources-page usage-page" data-page="usage"><PageHead title="RE" accent="SOURCES" label={t('Resources & usage', 'Tài nguyên & sử dụng')} eyebrow={t('Budget & hardware', 'Ngân sách & phần cứng')} actions={<><PeriodPicker days={days} onChange={setDays} /><span className="stamp">{t(`Last ${days} days`, `${days} ngày gần nhất`)} {clock(snapshot?.sampledAt).slice(0, 5)}</span><button className="btn ghost" disabled={!snapshot || !reportForWindow(usage.report, days)} onClick={exportUsage}><Icon name="download" size={14} />{t('Export report', 'Xuất báo cáo')}</button><button className="btn" onClick={refresh}><Icon name="refresh" size={14} />{t('Refresh', 'Làm mới')}</button></>} />
     {(error || stats.error) && <Notice message={error ?? stats.error!} error onRetry={refresh} />}
     <UsageMarketPanel usage={usage} days={days} language={language} t={t} />
     <div className="kpis kpis-3"><section className="panel"><h4>{t('Qoder credits left', 'Credit Qoder còn lại')}</h4><div className="kpi"><b>{known(qoder?.lastCheck?.credits.remaining) ? qoder.lastCheck.credits.remaining.toLocaleString(language) : '—'}</b>{known(window?.limit) && <small>/ {window.limit.toLocaleString(language)}</small>}</div><Meter pct={window?.remainingPct} /><p className="ksub">{t('Current plan state, not window-scoped', 'Trạng thái gói hiện tại, độc lập với khoảng ngày')}</p></section><section className="panel"><h4>{t('Jobs run', 'Lần chạy')}</h4><div className="kpi"><b>{runTotal ?? '—'}</b><small>{t('across all agents', 'trên các agent')}</small></div><p className="ksub">{state.tasks.filter(task => task.createdAt >= today).length} {t('jobs today', 'công việc hôm nay')}</p></section><section className="panel"><h4>{t('Avg duration', 'Thời gian trung bình')}</h4><div className="kpi"><b>{duration(average)}</b><small>/ {t('run', 'lần chạy')}</small></div><p className="ksub">{t('Measured from recorded runs', 'Đo từ các lần chạy đã ghi nhận')}</p></section></div>

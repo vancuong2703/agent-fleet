@@ -54,6 +54,7 @@ describe('formatUsd keeps "not priced" apart from free', () => {
     expect(formatUsd(0)).toBe('$0.00');
   });
   test('small values keep four decimals, larger ones two', () => {
+    expect(formatUsd(0.000001)).toBe('<$0.0001');
     expect(formatUsd(0.0012)).toBe('$0.0012');
     expect(formatUsd(0.5)).toBe('$0.50');
     expect(formatUsd(12.345)).toBe('$12.35');
@@ -65,6 +66,8 @@ describe('formatVnd groups on display only', () => {
     expect(formatVnd(1, 25870)).toBe('25.870\u00a0₫');
     expect(formatVnd(0.5, DEFAULT_USD_VND.rate)).toBe('12.935\u00a0₫');
     expect(formatVnd(1000, 25870)).toBe('25.870.000\u00a0₫');
+    expect(formatVnd(0.000001, 25870)).toBe('<1\u00a0₫');
+    expect(formatVnd(1.234, 25870)).toBe('31.924\u00a0₫');
   });
   test('an unknown value or a non-positive rate stays a dash', () => {
     expect(formatVnd(null, 25870)).toBe(DASH);

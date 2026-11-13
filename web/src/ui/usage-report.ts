@@ -11,23 +11,25 @@ export function finite(value: number | null | undefined): value is number {
 }
 
 /**
- * Market value in USD. `null` means "not priced", never zero: a real free
- * route is reported as `$0.00`, an unknown price as a dash.
+ * Market value in USD. Unknown stays a dash; a small positive value never
+ * rounds down to a misleading zero.
  */
 export function formatUsd(value: number | null | undefined): string {
   if (!finite(value)) return DASH;
   if (value === 0) return '$0.00';
+  if (value > 0 && value < 0.0001) return '<$0.0001';
   if (value < 0.01) return `$${value.toFixed(4)}`;
   return `$${value.toFixed(2)}`;
 }
 
 function groupThousands(value: number): string {
-  return Math.trunc(Math.abs(value)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
 /** German-style grouping (`25.870 ₫`) is the Vietnamese convention. */
 export function formatVnd(usd: number | null | undefined, rate: number | null | undefined): string {
   if (!finite(usd) || !finite(rate) || rate <= 0) return DASH;
+  if (usd > 0 && usd * rate < 1) return '<1\u00a0₫';
   return `${groupThousands(usd * rate)}\u00a0₫`;
 }
 
