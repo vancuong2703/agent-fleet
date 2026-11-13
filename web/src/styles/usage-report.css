@@ -1,0 +1,84 @@
+/* =========================================================================
+   Usage report · IN / Cache / OUT split, market value and per-agent/model
+   tables. This sheet is imported only by Resources.tsx and every selector is
+   namespaced with `.usage-report` / `.ur-`, so it can never leak into the
+   shared Resources layout.
+   ========================================================================= */
+
+.usage-report { margin-bottom: 12px; padding: 14px 18px; }
+.usage-report .ur-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.usage-report .ur-head h4 { margin: 0; }
+.usage-report .ur-caveat { margin: 4px 0 0; font: 450 0.75rem/1.4 var(--sans); color: var(--muted); max-width: 68ch; }
+
+/* FX reference row */
+.usage-report .ur-fx { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.usage-report .ur-fx label { display: inline-flex; align-items: center; gap: 8px; font: 500 0.75rem/1.3 var(--sans); color: var(--muted); }
+.usage-report .ur-fx input { width: 9ch; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); font: 600 0.8125rem var(--mono, ui-monospace, monospace); text-align: right; }
+.usage-report .ur-fx input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.usage-report .ur-fx-error { font: 600 0.75rem/1.3 var(--sans); color: var(--bad); }
+.usage-report .ur-fx-src { font: 450 0.72rem/1.4 var(--sans); color: var(--faint); }
+.usage-report .ur-fx-src a { color: var(--accent); text-decoration: none; }
+.usage-report .ur-fx-src a:hover { text-decoration: underline; }
+
+/* KPI row: IN · Cache · OUT · market value */
+.usage-report .ur-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.usage-report .ur-kpi { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.usage-report .ur-kpi .k { display: block; font: 600 0.6875rem/1.3 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.usage-report .ur-kpi .v { display: block; margin-top: 4px; font: 700 1.35rem/1.15 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.usage-report .ur-kpi .n { display: block; margin-top: 3px; font: 450 0.72rem/1.35 var(--sans); color: var(--muted); }
+.usage-report .ur-kpi.in { border-left: 3px solid var(--accent); }
+.usage-report .ur-kpi.cache { border-left: 3px solid var(--warn); }
+.usage-report .ur-kpi.out { border-left: 3px solid var(--ok); }
+.usage-report .ur-kpi.cost { border-left: 3px solid var(--border-strong); }
+.usage-report .ur-kpi.cost .v { font-size: 1.2rem; }
+
+/* The page keeps three secondary KPIs (Qoder credits, jobs, average duration). */
+.usage-page .kpis.kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .usage-page .kpis.kpis-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .usage-page .kpis.kpis-3 { grid-template-columns: 1fr; } }
+
+/* Chart */
+.usage-report .ur-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; font: 500 0.75rem/1.3 var(--sans); color: var(--muted); }
+.usage-report .ur-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.usage-report .ur-legend .in i { background: var(--accent); }
+.usage-report .ur-legend .cache i { background: var(--warn); }
+.usage-report .ur-legend .out i { background: var(--ok); }
+.usage-report .ur-chart { width: 100%; height: auto; display: block; }
+.usage-report .ur-chart .grid { stroke: var(--border); stroke-width: 1; }
+.usage-report .ur-chart .axis { stroke: var(--border-strong); stroke-width: 1; }
+.usage-report .ur-chart .b-in { fill: var(--accent); }
+.usage-report .ur-chart .b-cache { fill: var(--warn); }
+.usage-report .ur-chart .b-out { fill: var(--ok); }
+.usage-report .ur-chart .lbl { fill: var(--muted); font: 600 0.75rem var(--sans); font-variant-numeric: tabular-nums; }
+.usage-report .ur-chart .val { fill: var(--ink); font: 600 0.7rem var(--sans); font-variant-numeric: tabular-nums; point-events: none; }
+.usage-report .ur-chart-note { margin-top: 6px; font: 450 0.72rem/1.4 var(--sans); color: var(--muted); }
+.usage-report .ur-loading, .usage-report .ur-empty { padding: 18px 6px; text-align: center; font: 500 0.8125rem/1.5 var(--sans); color: var(--muted); }
+
+/* Tables */
+.usage-report .ur-table-wrap { margin-top: 14px; }
+.usage-report .ur-table-wrap h5 { margin: 0 0 6px; font: 650 0.8125rem/1.3 var(--sans); color: var(--ink); }
+.usage-report .ur-tscroll { overflow-x: auto; }
+.usage-report .ur-table { width: 100%; border-collapse: collapse; }
+.usage-report .ur-table th, .usage-report .ur-table td { text-align: right; padding: 7px 8px; font-size: 0.8125rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.usage-report .ur-table th { color: var(--muted); font: 600 0.6875rem/1.3 var(--sans); letter-spacing: 0.03em; text-transform: uppercase; }
+.usage-report .ur-table th:first-child, .usage-report .ur-table td:first-child { text-align: left; }
+.usage-report .ur-table td.mono, .usage-report .ur-table th.mono { font-variant-numeric: tabular-nums; }
+.usage-report .ur-table .ur-model { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.usage-report .ur-table .ur-model code { overflow: hidden; text-overflow: ellipsis; max-width: 26ch; }
+.usage-report .ur-table .ur-prov { color: var(--faint); font-size: 0.72rem; }
+.usage-report .ur-table .ur-partial { color: var(--warn); font-weight: 600; }
+.usage-report .ur-empty-row { text-align: center; color: var(--muted); padding: 14px 8px; }
+
+/* Error notice that is deliberately not the shared `.notice.error` banner */
+.usage-report .ur-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--bad); border-radius: 10px; background: var(--bad-soft); color: var(--ink); font: 500 0.8125rem/1.4 var(--sans); }
+
+@media (max-width: 1100px) { .usage-report .ur-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .usage-report { padding: 12px 12px; }
+  .usage-report .ur-kpis { grid-template-columns: 1fr; }
+  .usage-report .ur-caveat { max-width: none; }
+  .usage-report .ur-table .ur-model code { max-width: 16ch; }
+}
+@media (max-height: 870px), (max-width: 1250px) {
+  .usage-report { padding: 12px 14px; }
+}

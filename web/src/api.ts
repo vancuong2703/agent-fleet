@@ -13,6 +13,7 @@ import type { RepositoryValidation } from '../../shared/repository.js';
 import type { LeaderGuide } from '../../shared/leader-guide.js';
 import type { AgentModel, AgentModelList, ModelRates, RunModelUsage, TaskUsageSummary } from '../../shared/model-data.js';
 import type { TaskFileCountsResponse } from '../../shared/file-counts.js';
+import type { UsageReport } from '../../shared/usage-report.js';
 import type {
   BenchInput,
   BenchScore,
@@ -145,6 +146,8 @@ export const api = {
     request(`/api/model-usage?taskIds=${encodeURIComponent(taskIds.join(','))}`),
   /** Batched per-task changed-file summaries for the Jobs list; older servers answer 404. */
   taskFileCounts: (): Promise<TaskFileCountsResponse> => request('/api/tasks/file-counts'),
+  /** IN / Cache / OUT split, per-day series and market cost over a calendar-day window (1..365). */
+  usageReport: (days: number): Promise<UsageReport> => request(`/api/usage-report${query({ days })}`),
   /** Model catalogue of one CLI; `refresh` bypasses the server's 24h cache. */
   agentModels: (agent: AgentId, refresh = false): Promise<AgentModelList> =>
     request(`/api/agents/${agent}/models${refresh ? '?refresh=1' : ''}`),
