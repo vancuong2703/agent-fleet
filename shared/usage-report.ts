@@ -11,7 +11,9 @@ export interface UsageMarketCost {
 
 export interface UsageReportMetrics {
   /** Input includes cached input. Cache must not be added to input again. */
-  tokens: EvalTokens;
+  tokens: EvalTokens & { /** Separate input without cache, calculated per entry. */ uncachedInput?: number | null };
+  /** Entries excluded from uncachedInput because their cache split is unknown/invalid. */
+  incompleteInputEntries?: number;
   cost: UsageMarketCost;
   runs: number;
 }

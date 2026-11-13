@@ -139,7 +139,7 @@ describe('buildDailyBars keeps gaps instead of false zeros', () => {
       day({ day: '2026-11-13' }),
       day({ day: '2026-11-14', tokens: { input: null, cached: null, output: null, total: null }, cost: cost({ marketUsd: null, pricedEntries: 0, totalEntries: 0 }), runs: 0 }),
     ]);
-    expect(bars[0]).toMatchObject({ label: '13/11', input: 1000, cached: 400, output: 200, runs: 2, hasData: true });
+    expect(bars[0]).toMatchObject({ label: '13/11', input: 600, cached: 400, output: 200, runs: 2, hasData: true });
     expect(bars[1]).toMatchObject({ label: '14/11', input: null, cached: null, output: null, cost: null, runs: 0, hasData: false });
   });
   test('shortDay falls back to the raw value on an unexpected shape', () => {

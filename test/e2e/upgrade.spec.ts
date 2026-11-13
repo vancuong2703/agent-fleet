@@ -86,7 +86,12 @@ test('opening CLI uses the selected agent and stable geometry never loops resize
   const before = messages.filter(message => message.t === 'resize').length;
   await page.waitForTimeout(1000);
   expect(messages.filter(message => message.t === 'resize')).toHaveLength(before);
-  await page.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await page.locator('.appearance-trigger').click();
+  const modal = page.locator('.appearance-popover');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.waitForTimeout(300);
   expect(messages.filter(message => message.t === 'resize')).toHaveLength(before);

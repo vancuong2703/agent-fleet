@@ -67,7 +67,7 @@ describe('explicit model and provider usage metadata', () => {
     expect(parse(JSON.stringify({ type: 'step_start', part: { model: { modelID: 'small', providerID: 'vendor' } } }), 'stdout'))
       .toEqual(expect.arrayContaining([{ kind: 'model', model: 'small', provider: 'vendor', source: 'reported' }]));
     expect(usage(parse(JSON.stringify({ type: 'step_finish', part: { cost: 0.5, tokens: { input: 10, output: 2 } } }), 'stdout'))[0])
-      .toEqual({ kind: 'usage', inputTokens: 10, outputTokens: 2, tokenSource: 'reported', costUsd: 0.5, model: 'small', provider: 'vendor' });
+      .toEqual({ kind: 'usage', inputIncludesCache: true, inputTokens: 10, outputTokens: 2, tokenSource: 'reported', costUsd: 0.5, model: 'small', provider: 'vendor' });
   });
 
   test('Codex usage without model metadata stays unknown and keeps unparsed lines raw', () => {

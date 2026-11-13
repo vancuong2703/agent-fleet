@@ -54,7 +54,7 @@ test('usage time range filters the split report and stats but preserves current 
   const usage = page.locator('.resources-page');
   const tokenKpi = usage.locator('.ur-kpi.in .v');
   const creditKpi = usage.locator('.kpis .panel').nth(0).locator('.kpi');
-  await expect(tokenKpi).toHaveText('1.6M');
+  await expect(tokenKpi).toHaveText('1.1M');
   await expect(usage.locator('.ur-kpi.cache .v')).toHaveText('600K');
   await expect(usage.locator('.ur-kpi.out .v')).toHaveText('90K');
   await expect(usage.locator('.kpis .panel').nth(1).locator('.kpi b')).toHaveText('2');
@@ -63,7 +63,7 @@ test('usage time range filters the split report and stats but preserves current 
   await expect(usage.getByRole('img', { name: 'Token input, cache và output theo ngày' })).toBeVisible();
   await expect(usage.locator('.ur-chart .b-in')).toHaveCount(6);
   await usage.getByRole('button', { name: '30 ngày', exact: true }).click();
-  await expect(tokenKpi).toHaveText('6.6M');
+  await expect(tokenKpi).toHaveText('4.2M');
   await expect(usage.locator('.kpis .panel').nth(1).locator('.kpi b')).toHaveText('4');
   await expect(usage.locator('.ur-chart .b-in')).toHaveCount(29);
   await expect(creditKpi).toContainText('1.240');
@@ -74,6 +74,7 @@ test('usage follows recorded model identities and keeps free market value distin
   const dashboard = dashboardFixture();
   dashboard.tools[1].lastCheck!.currentModel = { id: 'current-model-not-in-history', label: 'Current model not in history' };
   await openUsage(page, { dashboard });
+  await page.locator('.ur-model-details > summary').click();
   const table = page.getByRole('table', { name: 'Chia theo model' });
   await expect(table).not.toContainText('current-model-not-in-history');
   const free = table.getByRole('row').filter({ hasText: 'deepseek-v4.1-flash:free' });
@@ -117,7 +118,7 @@ test('a failed report read offers retry and refreshes both usage and statistics'
   await error.getByRole('button', { name: 'Thử lại', exact: true }).click();
   await expect(error).toHaveCount(0);
   await expect(page.locator('.resources-page .kpis .panel').nth(1).locator('.kpi b')).toHaveText('2');
-  await expect(page.locator('.usage-report .ur-kpi.in .v')).toHaveText('1.6M');
+  await expect(page.locator('.usage-report .ur-kpi.in .v')).toHaveText('1.1M');
 });
 
 test('a delayed first report remains loading until data arrives rather than claiming an empty report', async ({ page }) => {

@@ -39,6 +39,20 @@ function makeStore(): Store {
   return store;
 }
 
+test('streamed history preserves UTF-8 across chunks and skips torn JSON without loading arrays', () => {
+  const store = makeStore();
+  const runId = 'r-streamed';
+  const events = [
+    { runId, seq: 1, ts: 1, event: { kind: 'raw', stream: 'stdout', text: 'x'.repeat(65500) + 'Tiếng Việt 😀'.repeat(100) } },
+    { runId, seq: 2, ts: 2, event: { kind: 'usage', inputTokens: 12 } },
+  ];
+  appendFileSync(files.log(runId), events.map(row => JSON.stringify(row)).join('\n') + '\n{"torn":');
+  expect([...store.iterateEvents(runId)]).toEqual(events);
+  expect([...store.iterateEvents('missing')]).toEqual([]);
+  const partial = store.iterateEvents(runId);
+  expect(partial.next().value).toEqual(events[0]); partial.return(undefined);
+});
+
 function newPlan(store: Store, name = 'Plan 1 – Việt') {
   return store.createPlan({
     name,

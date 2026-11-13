@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { UsageMarketCost, UsageReport, UsageReportDay } from '../../../shared/usage-report.js';
+import type { UsageMarketCost, UsageReport, UsageReportDay, UsageReportMetrics } from '../../../shared/usage-report.js';
 import { DEFAULT_USD_VND } from '../../../shared/usage-report.js';
 import { api } from '../api.js';
 
@@ -117,13 +117,21 @@ export function shortDay(day: string): string {
 export interface UsageDayBar {
   day: string;
   label: string;
-  /** Input includes cached input; do not add cache on top of it. */
+  /** Input without cache; the three series are disjoint. */
   input: number | null;
   cached: number | null;
   output: number | null;
   cost: number | null;
   runs: number;
   hasData: boolean;
+}
+
+/** New servers sum the split per entry; keep older payloads readable too. */
+export function uncachedInput(tokens: UsageReportMetrics['tokens'] | null | undefined): number | null {
+  if (!tokens) return null;
+  if (Object.hasOwn(tokens, 'uncachedInput')) return finite(tokens.uncachedInput) ? tokens.uncachedInput : null;
+  if (tokens.input === 0 && tokens.cached === null) return 0;
+  return finite(tokens.input) && finite(tokens.cached) && tokens.cached >= 0 && tokens.cached <= tokens.input ? tokens.input - tokens.cached : null;
 }
 
 /**
@@ -137,7 +145,7 @@ export function buildDailyBars(daily: readonly UsageReportDay[]): UsageDayBar[] 
     return {
       day: day.day,
       label: shortDay(day.day),
-      input: finite(input) ? input : null,
+      input: uncachedInput(day.tokens),
       cached: finite(cached) ? cached : null,
       output: finite(output) ? output : null,
       cost: finite(day.cost?.marketUsd) ? day.cost.marketUsd : null,

@@ -25,7 +25,7 @@ internal sealed class DesktopWindow : Form
         this.dataDir = dataDir; this.smokeTest = smokeTest;
         runtime = new FleetRuntime(dataDir); sampler = new ResourceSampler(dataDir, runtime.OwnedProcessIds);
         preferences = new DesktopPreferences(dataDir); preferences.Load();
-        Text = "Agent Fleet"; MinimumSize = new Size(960, 640); Size = new Size(1440, 940); StartPosition = FormStartPosition.CenterScreen;
+        Text = ""; MinimumSize = new Size(960, 640); Size = new Size(1440, 940); StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(24, 26, 32);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         RestoreWindow();
@@ -50,7 +50,7 @@ internal sealed class DesktopWindow : Form
             view.CoreWebView2.Settings.AreDevToolsEnabled = false;
             view.CoreWebView2.Settings.IsStatusBarEnabled = false;
             view.CoreWebView2.Settings.AreDefaultScriptDialogsEnabled = true;
-            var marker = JsonSerializer.Serialize(new { version = "2.7.18", platform = "win32", theme = preferences.Theme, layout = preferences.Layout, appearance = preferences.Appearance }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var marker = JsonSerializer.Serialize(new { version = "2.7.33", platform = "win32", theme = preferences.Theme, layout = preferences.Layout, appearance = preferences.Appearance }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync($"window.__FLEET_DESKTOP__ = Object.freeze({marker}); window.dispatchEvent(new Event('fleet:desktop-ready'));");
             view.CoreWebView2.NavigationStarting += (_, e) =>
             {
@@ -180,10 +180,18 @@ internal sealed class DesktopWindow : Form
     private void ApplyNativeTheme()
     {
         var dark = preferences.IsDark() ? 1 : 0;
+        var warm = dark == 0 && preferences.Appearance.Style == "warm";
         NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+        // Match DWMWA_CAPTION_COLOR (35, COLORREF = 0x00BBGGRR) to the top of --side-bg so the frame meets the sidebar seamlessly.
+        var captionColor = dark == 1 ? 0x00170E09 : (warm ? 0x00D3E1E8 : 0x00FAF0E8);
+        NativeMethods.DwmSetWindowAttribute(Handle, 35, ref captionColor, 4);
+        var shellColor = dark == 1
+            ? Color.FromArgb(9, 14, 23)
+            : (warm ? Color.FromArgb(232, 225, 211) : Color.FromArgb(232, 240, 250));
+        BackColor = shellColor;
         view.DefaultBackgroundColor = dark == 1
-            ? Color.FromArgb(16, 22, 32)
-            : (preferences.Appearance.Style == "warm" ? Color.FromArgb(246, 244, 239) : Color.FromArgb(255, 255, 255));
+            ? Color.FromArgb(14, 20, 32)
+            : (warm ? Color.FromArgb(246, 244, 239) : Color.FromArgb(255, 255, 255));
     }
 
     private async void OnClosingAsync(object? sender, FormClosingEventArgs e)

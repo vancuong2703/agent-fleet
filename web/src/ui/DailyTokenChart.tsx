@@ -37,7 +37,6 @@ export function DailyTokenChart({ bins, runsLoadState, onRetry }: DailyTokenChar
     ? reportedBins.reduce((sum, b) => sum + (b.totalTokens ?? 0), 0)
     : null;
   const todayBin = bins.find((b) => b.isToday) ?? bins[bins.length - 1];
-  const todayTokens = todayBin?.totalTokens ?? null;
   const totalReportedRuns = bins.reduce((sum, b) => sum + b.reportedRuns, 0);
   const totalUnreportedRuns = bins.reduce((sum, b) => sum + b.unreportedRuns, 0);
 
@@ -55,15 +54,12 @@ export function DailyTokenChart({ bins, runsLoadState, onRetry }: DailyTokenChar
             <b className="token-kpi-value tabular-nums">{compact(total7d)}</b>
           </div>
           <div className="token-kpi-sub">
-            <span className="token-today-badge">
-              {t('Today', 'Hôm nay')}:{' '}
-              <b className="tabular-nums">
-                {todayTokens !== null ? compact(todayTokens) : t('No data', 'Chưa có')}
-              </b>
-            </span>
             {todayBin && todayBin.reportedRuns > 0 && (
-              <span className="token-today-breakdown tabular-nums">
-                ({todayBin.inputTokens.toLocaleString(language)} in / {todayBin.outputTokens.toLocaleString(language)} out)
+              <span
+                className="token-today-breakdown tabular-nums"
+                title={`${todayBin.inputTokens.toLocaleString(language)} in / ${todayBin.outputTokens.toLocaleString(language)} out`}
+              >
+                {t('Today', 'Hôm nay')}: {compact(todayBin.inputTokens)} {t('in', 'vào')} · {compact(todayBin.outputTokens)} {t('out', 'ra')}
               </span>
             )}
           </div>

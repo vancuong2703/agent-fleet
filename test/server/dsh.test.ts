@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { FleetEvent } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
 import { createDshParser, dshCliArgs, profileModel } from '../../server/adapters/dsh.js';
+import { dshChatEntry } from '../../server/dsh-chat.js';
 
 const ENTRY = 'C:\\bin\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js';
 
@@ -58,7 +59,7 @@ describe('dsh fixture parsing', () => {
   test('sums step_end usage as countable tokens of the profile model', () => {
     const usage = ofKind(parseAll(), 'usage');
     expect(usage).toHaveLength(3);
-    expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(3883);
+    expect(usage.reduce((sum, event) => sum + (event.inputTokens ?? 0), 0)).toBe(29227);
     expect(usage.reduce((sum, event) => sum + (event.outputTokens ?? 0), 0)).toBe(241);
     expect(usage.reduce((sum, event) => sum + (event.cachedInputTokens ?? 0), 0)).toBe(25344);
     for (const event of usage) {
@@ -134,32 +135,25 @@ describe('dsh final error', () => {
 });
 
 describe('dsh headless command line', () => {
-  test('runs the Electron exe as Node against the bundled CLI, brief on stdin', () => {
+  test('runs DSH Chat through Node, keeping brief on stdin', () => {
     expect(getAdapter('dsh').headless(headlessInput)).toEqual({
-      cmd: 'C:\\bin\\agent.exe',
+      cmd: process.execPath,
       args: [
-        '--expose-internals', ENTRY,
-        '--profile', 'headless',
-        '--json',
-        '--permission-mode', 'workspace-write',
-        '--approval-policy', 'never',
+        dshChatEntry(), 'run', '--install', 'C:\\bin',
+        '--json', '--permission', 'workspace-write', '--cwd', headlessInput.cwd,
         '-',
       ],
-      env: { ELECTRON_RUN_AS_NODE: '1' },
+      env: { DSH_CHAT_FLEET: '1' },
       stdin: headlessInput.brief,
     });
   });
 
-  test('inserts --session-id and extraArgs before the final -', () => {
+  test('inserts --session and extraArgs before the final -', () => {
     const spec = getAdapter('dsh').headless({ ...headlessInput, sessionId: 'sess-123', extraArgs: ['--foo'] });
     expect(spec.args).toEqual([
-      '--expose-internals', ENTRY,
-      '--profile', 'headless',
-      '--json',
-      '--permission-mode', 'workspace-write',
-      '--approval-policy', 'never',
-      '--session-id', 'sess-123',
-      '--foo',
+      dshChatEntry(), 'run', '--install', 'C:\\bin', '--foo',
+      '--json', '--permission', 'workspace-write', '--cwd', headlessInput.cwd,
+      '--session', 'sess-123',
       '-',
     ]);
   });
@@ -168,9 +162,9 @@ describe('dsh headless command line', () => {
     expect(dshCliArgs('C:\\bin\\agent.exe')).toEqual(['--expose-internals', ENTRY]);
   });
 
-  test('interactive opens the desktop app with no args', () => {
+  test('interactive opens DSH Chat in the task worktree and resumes the session', () => {
     expect(getAdapter('dsh').interactive({ bin: 'C:\\bin\\agent.exe', cwd: 'C:\\wt', sessionId: 's1' }))
-      .toEqual({ cmd: 'C:\\bin\\agent.exe', args: [] });
+      .toEqual({ cmd: process.execPath, args: [dshChatEntry(), '--install', 'C:\\bin', '--cwd', 'C:\\wt', '--session', 's1'] });
   });
 
   test('supports headless mode', () => {
@@ -183,5 +177,38 @@ describe('dsh detect', () => {
     const cfg = (bin: string | null) => ({ bin, maxParallel: 2, extraArgs: [] });
     await expect(getAdapter('dsh').detect(cfg(null))).resolves.toEqual({ ok: false, reason: 'chưa cài' });
     await expect(getAdapter('dsh').detect(cfg('C:\\nope\\missing.exe'))).resolves.toEqual({ ok: false, reason: 'chưa cài' });
+  });
+});
+
+describe('DSH Chat bridge', () => {
+  test('uses the bundled Node frontend with a run-specific model and saved session', () => {
+    const spec = getAdapter('dsh').headless({ ...headlessInput, sessionId: 'session-old', extraArgs: ['--model', 'local-test/code#high'] });
+    expect(spec.cmd).toBe(process.execPath);
+    expect(spec.args[0]).toMatch(/plugins[\\/]dsh-chat[\\/]bin[\\/]dsh-chat\.mjs$/);
+    expect(spec.args).toEqual(expect.arrayContaining(['run', '--json', '--install', 'C:\\bin', '--model', 'local-test/code#high', '--session', 'session-old', '-']));
+    expect(spec.env).toMatchObject({ DSH_CHAT_FLEET: '1' });
+    expect(spec.stdin).toBe(headlessInput.brief);
+    expect(getAdapter('dsh').interactive({ bin: headlessInput.bin, cwd: headlessInput.cwd, sessionId: 'session-old', model: 'local-test/code#high' }).args)
+      .toEqual(expect.arrayContaining(['--model', 'local-test/code#high', '--session', 'session-old']));
+  });
+
+  test('counts committed steps once, ignores streaming/final usage, and reads tool arguments', () => {
+    const parse = createDshParser(MODEL);
+    const step = { type: 'step_end', stepId: 'message-1', model: 'local-test/code', usage: { inputTokens: 64, cacheReadTokens: 32, outputTokens: 12 } };
+    const events = [
+      { type: 'usage', usage: step.usage }, step, step,
+      { type: 'tool_call', tool: 'write', arguments: JSON.stringify({ file_path: 'C:\\work\\hello.txt' }) },
+      { type: 'final', finishReason: 'completed', text: 'DONE', usage: step.usage },
+    ].flatMap(line => parse(JSON.stringify(line), 'stdout'));
+    expect(ofKind(events, 'usage')).toEqual([expect.objectContaining({ inputTokens: 96, cachedInputTokens: 32, outputTokens: 12, model: 'local-test/code', usageScope: 'delta' })]);
+    expect(ofKind(events, 'file_edit')).toEqual([{ kind: 'file_edit', path: 'C:\\work\\hello.txt' }]);
+    expect(ofKind(events, 'message')).toEqual([{ kind: 'message', text: 'DONE' }]);
+  });
+
+  test('a failed or cancelled frontend final cannot become a successful Fleet run', () => {
+    const parse = createDshParser(MODEL);
+    expect(ofKind(parse(JSON.stringify({ type: 'final', finishReason: 'error', error: '503 heavy load' }), 'stdout'), 'error'))
+      .toEqual([{ kind: 'error', category: 'system', text: '503 heavy load' }]);
+    expect(ofKind(parse(JSON.stringify({ type: 'final', finishReason: 'cancelled' }), 'stdout'), 'error')).toHaveLength(1);
   });
 });

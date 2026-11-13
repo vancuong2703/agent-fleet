@@ -7,7 +7,6 @@ import type { QuotaSample } from '../shared/model-data.js';
 import type { QuotaWindow } from '../shared/dashboard.js';
 import { buildDashboardCheck } from './dashboard.js';
 import { dataDir } from './paths.js';
-import { terminalStatus } from './terminal-status.js';
 
 export interface CodexRolloutWindow {
   window: '5h' | 'week';
@@ -134,8 +133,9 @@ export async function agyQuotaSnapshot(bin: string, now: number): Promise<QuotaW
   if (agyCache !== null && agyCache.bin === bin && now >= agyCache.at && now - agyCache.at < AGY_SNAPSHOT_TTL_MS) {
     return agyCache.windows;
   }
-  const status = await terminalStatus('agy', bin, dataDir());
-  const windows = buildDashboardCheck('agy', true, [status], now).quotaWindows ?? [];
+  const { agyVersion, agyStatusReports } = await import('./agy-status.js');
+  const reports = await agyStatusReports(bin, dataDir(), await agyVersion(bin), { usageOnly: true });
+  const windows = buildDashboardCheck('agy', true, reports, now).quotaWindows ?? [];
   agyCache = { bin, at: now, windows };
   return windows;
 }

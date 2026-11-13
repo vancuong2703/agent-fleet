@@ -129,6 +129,7 @@ function whereExe(name: string): string | null {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   for (const line of lines) {
+    if (/\.(?:cmd|bat)$/i.test(line)) continue;
     if (existsSync(line)) return line;
   }
   return null;

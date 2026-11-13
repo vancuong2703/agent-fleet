@@ -62,6 +62,13 @@ function validatePrice(value: unknown, name: string): ModelPrice {
   if (value.updatedAt !== undefined && value.updatedAt !== null && typeof value.updatedAt !== 'string') {
     throw new Error(`price for ${name}: updatedAt must be a string or null`);
   }
+  if (
+    value.userScore !== undefined &&
+    value.userScore !== null &&
+    (typeof value.userScore !== 'number' || !Number.isFinite(value.userScore) || value.userScore < 0 || value.userScore > 100)
+  ) {
+    throw new Error(`price for ${name}: userScore must be between 0 and 100 or null`);
+  }
   return value as unknown as ModelPrice;
 }
 

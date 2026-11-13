@@ -377,7 +377,7 @@ describe('qodercli terminal probe', () => {
     const { statusProbeCommands } = await import('../../server/terminal-status.js');
     expect(statusProbeCommands('qodercli')).toEqual(['/usage', '/model']);
     expect(statusProbeCommands('codex')).toEqual(['/status']);
-    expect(statusProbeCommands('agy')).toEqual(['/help', '/usage', '/credits']);
+    expect(statusProbeCommands('agy')).toEqual(['/usage', '/credits']);
   });
 });
 

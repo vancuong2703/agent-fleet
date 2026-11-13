@@ -20,8 +20,12 @@ test('reference shell keeps warm/plain preferences and does not replace the app 
   await expect(page.locator('.agents-page .zones > .card')).toHaveCount(5);
   const initial = await page.locator('html').getAttribute('data-style');
   const nextStyle = initial === 'plain' ? 'warm' : 'plain';
-  await page.getByRole('button', { name: 'Diện mạo', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Tuỳ chỉnh diện mạo' }).getByRole('button', { name: nextStyle === 'warm' ? 'Giấy ấm' : 'Trắng (mặc định)', exact: true }).click();
+  await page.locator('.appearance-trigger').click();
+  const modal = page.getByRole('dialog', { name: 'Tuỳ chỉnh diện mạo' });
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: nextStyle === 'warm' ? 'Giấy ấm' : 'Trắng (mặc định)', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-style', nextStyle);
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-style', nextStyle);

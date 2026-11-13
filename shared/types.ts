@@ -10,7 +10,7 @@ export type FleetEvent =
   | { kind: 'command'; cmd: string; exitCode?: number; output?: string }
   | { kind: 'file_edit'; path: string; added?: number; removed?: number }
   | { kind: 'tool'; name: string; detail?: string }
-  | { kind: 'usage'; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningTokens?: number; tokenSource?: 'reported' | 'measured'; costUsd?: number; credits?: number; reportedCredits?: number; model?: string; provider?: string; usageScope?: 'delta' | 'cumulative'; usageId?: string; billable?: boolean; attributionOnly?: boolean }
+  | { kind: 'usage'; inputTokens?: number; cachedInputTokens?: number; inputIncludesCache?: boolean; outputTokens?: number; reasoningTokens?: number; tokenSource?: 'reported' | 'measured'; costUsd?: number; credits?: number; reportedCredits?: number; model?: string; provider?: string; usageScope?: 'delta' | 'cumulative'; usageId?: string; billable?: boolean; attributionOnly?: boolean }
   | { kind: 'model'; model: string; source?: 'reported' | 'configured' | 'selected'; provider?: string }
   | { kind: 'session'; id: string }
   | { kind: 'error'; text: string; category?: ErrorCategory }
@@ -20,7 +20,7 @@ export type FleetEvent =
 export interface StoredEvent { runId: string; seq: number; ts: number; event: FleetEvent }
 export interface Plan { id: string; name: string; slug: string; repoPath: string; baseBranch: string; createdAt: number }
 export interface Task { id: string; planId: string; title: string; agent: AgentId; status: TaskStatus; branch: string; worktreePath: string; checkCmd: string | null; createdAt: number; finishedAt: number | null; filesSnapshot?: DiffFile[] | null; filesSnapshotAt?: number | null }
-export interface Run { id: string; taskId: string; attempt: number; agent: AgentId; model: string | null; brief: string; note: string | null; status: RunStatus; pid: number | null; exitCode: number | null; startedAt: number | null; endedAt: number | null; durationMs: number | null; checkPassed: boolean | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null; finalMessage: string | null; errorCategory: ErrorCategory | null; sessionId: string | null; commandPolicy?: CommandPolicy; allowedCommands?: string[] }
+export interface Run { id: string; taskId: string; attempt: number; agent: AgentId; model: string | null; reasoningEffort?: string | null; brief: string; note: string | null; status: RunStatus; pid: number | null; exitCode: number | null; startedAt: number | null; endedAt: number | null; durationMs: number | null; checkPassed: boolean | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null; finalMessage: string | null; errorCategory: ErrorCategory | null; sessionId: string | null; commandPolicy?: CommandPolicy; allowedCommands?: string[] }
 export interface DiffFile { path: string; added: number; removed: number; binary?: boolean }
 export interface TaskResult { task: Task; run: Run | null; files: DiffFile[] }
 export type MergeResult = { ok: true } | { ok: false; reason: 'dirty' | 'wrong_branch' | 'conflict' | 'error'; files?: string[]; message?: string };

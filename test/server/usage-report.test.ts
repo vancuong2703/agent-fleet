@@ -22,7 +22,7 @@ const prices: ModelPrices = {
     equal: { input: 2, cachedInput: 2, output: 4 },
   },
 };
-const emptyTokens = { input: null, cached: null, output: null, total: null };
+const emptyTokens = { input: null, cached: null, output: null, total: null, uncachedInput: null };
 const report = (days = 3) => computeUsageReport(store, prices, days, now);
 
 beforeEach(() => {
@@ -69,7 +69,7 @@ test('multiple models use usage identity, retain routes/providers, and count dis
   usage(c, 'api', { provider: 'p2' });
   const result = report();
   expect(result.totals).toEqual({
-    tokens: { input: 5000, cached: 2500, output: 500, total: 5500 },
+    tokens: { input: 5000, cached: 2500, output: 500, total: 5500, uncachedInput: 2500 },
     cost: { marketUsd: .0095, pricedEntries: 5, totalEntries: 5 }, runs: 3,
   });
   expect(result.byAgent.find(a => a.agent === 'codex')?.runs).toBe(2);
@@ -104,7 +104,7 @@ test('fallback uses endedAt then startedAt, skips untimed/future runs and preser
   run({ endedAt: now + 1000 });
   run({ endedAt: new Date(2026, 10, 10, 23, 59).getTime() });
   const result = report();
-  expect(result.totals).toEqual({ tokens: { input: 2000, cached: null, output: 200, total: 2200 }, cost: { marketUsd: .0024, pricedEntries: 1, totalEntries: 3 }, runs: 3 });
+  expect(result.totals).toEqual({ tokens: { input: 2000, cached: null, output: 200, total: 2200, uncachedInput: null }, cost: { marketUsd: .0024, pricedEntries: 1, totalEntries: 3 }, runs: 3, incompleteInputEntries: 3 });
   expect(result.byModel.find(m => m.model === 'unknown')).toMatchObject({ provider: null, tokens: emptyTokens });
   expect(result.daily.map(d => d.runs)).toEqual([1, 1, 1]);
 });
@@ -116,7 +116,7 @@ test('prices each entry before summing; partial cache cannot borrow a breakdown 
   const result = report();
   expect(result.totals.cost).toEqual({ marketUsd: .0019, pricedEntries: 1, totalEntries: 3 });
   expect(result.byModel.find(m => m.model === 'api')?.cost).toEqual({ marketUsd: .0019, pricedEntries: 1, totalEntries: 2 });
-  expect(result.totals.tokens).toEqual({ input: 2000, cached: 500, output: 205, total: 2200 });
+  expect(result.totals.tokens).toEqual({ input: 2000, cached: 500, output: 205, total: 2200, uncachedInput: 500 });
 });
 
 test('known zero differs from unknown entries and empty days', () => {
@@ -126,6 +126,18 @@ test('known zero differs from unknown entries and empty days', () => {
   expect(result.totals).toMatchObject({ tokens: { input: 0, cached: null, output: 0, total: 0 }, cost: { marketUsd: 0, pricedEntries: 1, totalEntries: 2 } });
   expect(result.daily[0].cost.marketUsd).toBeNull();
   expect(result.byModel.find(m => m.model === 'missing')?.cost.marketUsd).toBeNull();
+});
+
+test('uncached input is split per entry and incomplete history cannot borrow cache', () => {
+  usage(run(), 'api', { inputTokens: 1000, cachedInputTokens: 800 });
+  usage(run(), 'api', { inputTokens: 100, cachedInputTokens: 900 });
+  usage(run(), 'api', { inputTokens: 300, cachedInputTokens: null });
+  const result = report();
+  expect(result.totals.tokens).toMatchObject({ input: 1400, cached: 1700, uncachedInput: 200 });
+  expect(result.totals.incompleteInputEntries).toBe(2);
+  expect(result.totals.cost.pricedEntries).toBe(1);
+  expect(result.byAgent[0].tokens.uncachedInput).toBe(200);
+  expect(result.daily.at(-1)?.tokens.uncachedInput).toBe(200);
 });
 
 test('reviews and benchmarks never multiply usage or inject models', () => {

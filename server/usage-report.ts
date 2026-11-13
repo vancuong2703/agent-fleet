@@ -9,15 +9,20 @@ interface Entry {
 }
 interface Aggregate {
   tokens: EvalTokens; runs: Set<string>; marketSum: number; pricedEntries: number; totalEntries: number;
+  uncachedInput: number | null; incompleteInputEntries: number;
 }
 const emptyTokens = (): EvalTokens => ({ input: null, cached: null, output: null, total: null });
-const aggregate = (): Aggregate => ({ tokens: emptyTokens(), runs: new Set(), marketSum: 0, pricedEntries: 0, totalEntries: 0 });
+const aggregate = (): Aggregate => ({ tokens: emptyTokens(), runs: new Set(), marketSum: 0, pricedEntries: 0, totalEntries: 0, uncachedInput: null, incompleteInputEntries: 0 });
 const tokensOf = (input: number | null, cached: number | null, output: number | null): EvalTokens => ({
   input, cached, output, total: input !== null && output !== null ? input + output : null,
 });
 const addKnown = (a: number | null, b: number | null): number | null => a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 
 function accumulate(agg: Aggregate, entry: Entry, marketUsd: number | null): void {
+  const { input, cached } = entry.tokens;
+  const uncached = input === 0 && cached === null ? 0 : input !== null && cached !== null && cached >= 0 && cached <= input ? input - cached : null;
+  agg.uncachedInput = addKnown(agg.uncachedInput, uncached);
+  if (uncached === null) agg.incompleteInputEntries += 1;
   for (const key of ['input', 'cached', 'output', 'total'] as const) agg.tokens[key] = addKnown(agg.tokens[key], entry.tokens[key]);
   agg.runs.add(entry.runId);
   agg.totalEntries += 1;
@@ -25,7 +30,8 @@ function accumulate(agg: Aggregate, entry: Entry, marketUsd: number | null): voi
 }
 function metrics(agg: Aggregate): UsageReportMetrics {
   return {
-    tokens: agg.tokens, runs: agg.runs.size,
+    tokens: { ...agg.tokens, uncachedInput: agg.uncachedInput }, runs: agg.runs.size,
+    ...(agg.incompleteInputEntries > 0 ? { incompleteInputEntries: agg.incompleteInputEntries } : {}),
     cost: { marketUsd: agg.pricedEntries > 0 ? agg.marketSum : null, pricedEntries: agg.pricedEntries, totalEntries: agg.totalEntries },
   };
 }
@@ -49,8 +55,8 @@ export function computeUsageReport(store: Store, prices: ModelPrices, days: numb
     const day = daily.get(entry.day);
     if (!day) return;
     // Price before aggregation: missing cache in one entry cannot borrow another's breakdown.
-    const marketUsd = estimateMarketCost(entry.tokens, entry.model, prices);
-    const model = canonicalModel(entry.model, prices);
+    const marketUsd = estimateMarketCost(entry.tokens, entry.model, prices, entry.agent);
+    const model = canonicalModel(entry.model, prices, entry.agent);
     let agent = byAgent.get(entry.agent);
     if (!agent) { agent = aggregate(); byAgent.set(entry.agent, agent); }
     const key = evalIdentity(entry.agent, entry.provider, model);

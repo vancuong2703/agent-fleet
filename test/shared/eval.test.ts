@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { canonicalModel, estimateCost, evalIdentity, median, rankScore, tokensPerSecond, type ModelPrices } from '../../shared/eval.js';
+import {
+  canonicalModel, estimateCost, estimateMarketCost, evalIdentity, hasConfiguredPrice, isGenericModelName,
+  median, rankScore, resolveMarketPrice, tokensPerSecond, type ModelPrices,
+} from '../../shared/eval.js';
 
 describe('evaluation contract', () => {
   test('cached input is charged once and absent rates remain unknown', () => {
@@ -32,5 +35,53 @@ describe('evaluation contract', () => {
     expect(canonicalModel('route/concrete', prices)).toBe('concrete');
     expect(canonicalModel('qmodel_latest', prices)).toBe('qmodel_latest');
     expect(evalIdentity('opencode', null, 'concrete')).not.toBe(evalIdentity('dsh', null, 'concrete'));
+  });
+  test('agent-scoped aliases resolve generic placeholders per agent without affecting others', () => {
+    const prices: ModelPrices = {
+      currency: 'USD',
+      models: {
+        'gpt-5': { input: 2, cachedInput: 0.5, output: 8, aliases: ['codex:unknown'] },
+        'dsh:dsh-profile': { input: 1, cachedInput: 0.25, output: 4 },
+        unknown: { input: 99, cachedInput: 99, output: 99 },
+      },
+      credits: {},
+      rankWeights: { review: .5, success: .25, speed: .15, cost: .1 },
+    };
+    expect(canonicalModel('unknown', prices, 'codex')).toBe('gpt-5');
+    expect(canonicalModel('unknown', prices, 'dsh')).toBe('unknown');
+    expect(canonicalModel('unknown', prices)).toBe('unknown');
+    expect(canonicalModel('dsh-profile', prices, 'dsh')).toBe('dsh:dsh-profile');
+    expect(resolveMarketPrice('unknown', prices, 'codex')?.output).toBe(8);
+    expect(resolveMarketPrice('unknown', prices, 'dsh')?.output).toBe(99);
+    const tokens = { input: 1_000_000, cached: 0, output: 0, total: 1_000_000 };
+    expect(estimateMarketCost(tokens, 'unknown', prices, 'codex')).toBeCloseTo(2);
+    expect(estimateMarketCost(tokens, 'unknown', prices, 'dsh')).toBeCloseTo(99);
+  });
+  test('isGenericModelName detects generic placeholder names', () => {
+    expect(isGenericModelName('unknown')).toBe(true);
+    expect(isGenericModelName(' AUTO ')).toBe(true);
+    expect(isGenericModelName('dsh-profile')).toBe(true);
+    expect(isGenericModelName('qmodel_38max')).toBe(true);
+    expect(isGenericModelName('gpt-5')).toBe(false);
+    expect(isGenericModelName('dsh')).toBe(false);
+  });
+  test('stray unpriced generic entries do not hijack canonicalModel alias resolution', () => {
+    const prices: ModelPrices = {
+      currency: 'USD',
+      models: {
+        unknown: { input: null, cachedInput: null, output: null },
+        'gpt-5': { input: 2, cachedInput: 0.5, output: 8, aliases: ['codex:unknown'] },
+        'dsh-profile': { input: null, cachedInput: null, output: null },
+        'deepseek-v4': { input: 0.3, cachedInput: 0.006, output: 1.2, aliases: ['dsh-profile'] },
+      },
+      credits: {},
+      rankWeights: { review: .5, success: .25, speed: .15, cost: .1 },
+    };
+    expect(canonicalModel('unknown', prices, 'codex')).toBe('gpt-5');
+    expect(canonicalModel('unknown', prices, 'opencode')).toBe('unknown');
+    expect(canonicalModel('dsh-profile', prices, 'dsh')).toBe('deepseek-v4');
+    expect(hasConfiguredPrice(prices.models.unknown)).toBe(false);
+    expect(hasConfiguredPrice({ input: null, cachedInput: null, output: null, userScore: 80 })).toBe(true);
+    expect(hasConfiguredPrice({ input: null, cachedInput: null, output: null, equivalentOf: 'gpt-5' })).toBe(true);
   });
 });

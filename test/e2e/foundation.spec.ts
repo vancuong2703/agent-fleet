@@ -42,8 +42,13 @@ for (const theme of ['light', 'dark'] as const) for (const width of [375, 768, 1
       await page.keyboard.press('Escape');
       await expect(toggle).toBeFocused();
     }
-    await expect(page.getByRole('button', { name: 'VI', exact: true })).toBeInViewport();
-    await expect(page.getByRole('button', { name: 'Giao diện', exact: true })).toBeInViewport();
+    const settingsModal = page.locator('.appearance-popover');
+    await page.locator('.appearance-trigger').click();
+    await expect(settingsModal).toBeVisible();
+    await expect(settingsModal.getByRole('button', { name: 'VI', exact: true })).toBeInViewport();
+    await expect(settingsModal.getByRole('button', { name: 'Giao diện', exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(settingsModal).toBeHidden();
     await page.screenshot({ path: info.outputPath(`foundation-${width}-${theme}.png`), animations: 'disabled' });
   });
 }

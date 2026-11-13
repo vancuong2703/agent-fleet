@@ -4,9 +4,9 @@
    ========================================================================= */
 
 /* KPI row */
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 12px; }
-.kpis .panel { padding: 12px 14px; }
-.ksub { margin-top: 7px; font: 450 0.75rem/1.4 var(--sans); color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 10px; }
+.kpis .panel { padding: 10px 14px; }
+.ksub { margin-top: 5px; font: 450 0.72rem/1.35 var(--sans); color: var(--muted); }
 .chartpanel { margin-bottom: 12px; padding: 14px 18px; }
 .usage { padding: 14px 18px; }
 .usage td { padding: 8px 6px; font-size: 0.8125rem; }

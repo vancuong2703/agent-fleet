@@ -58,6 +58,40 @@ test('applyModelArg null keeps args', () => {
   const args = ['--model=a', '--x'];
   expect(applyModelArg(args, null)).toBe(args);
 });
+
+test('thinking survives create/retry/continue, resets with a different model, and reaches the CLI', async () => {
+  const h = await harness();
+  cliOutput('provider/sample\nprovider/sample#high\nprovider/sample#low\nprovider/second\nprovider/second#low');
+  try {
+    const response = await h.post('/api/tasks', { ...h.input, model: 'provider/sample', reasoningEffort: 'high' });
+    expect(response.statusCode).toBe(200);
+    const id = response.json().id;
+    const prepare = () => {
+      h.store.updateTask(id, { status: 'done', worktreePath: root });
+      h.store.updateRun(h.store.latestRun(id)!.id, { status: 'done' });
+    };
+    expect(h.store.getRun(h.store.latestRun(id)!.id)?.reasoningEffort).toBe('high');
+    prepare();
+    const retry = await h.post(`/api/tasks/${id}/retry`, { note: 'retry' });
+    expect(retry.json()).toMatchObject({ model: 'provider/sample', reasoningEffort: 'high' });
+    prepare();
+    const continued = await h.post(`/api/tasks/${id}/continue`, { note: 'continue' });
+    expect(continued.json()).toMatchObject({ reasoningEffort: 'high' });
+    prepare();
+    expect((await h.post(`/api/tasks/${id}/retry`, { note: '', model: 'provider/second', reasoningEffort: 'high' })).statusCode).toBe(400);
+    const changed = await h.post(`/api/tasks/${id}/retry`, { note: '', model: 'provider/second' });
+    expect(changed.json()).toMatchObject({ model: 'provider/second', reasoningEffort: null });
+    prepare();
+    await h.post(`/api/tasks/${id}/retry`, { note: '', model: 'provider/sample', reasoningEffort: 'high' });
+    h.config.maxParallelTotal = 1;
+    h.service.recover();
+    await vi.waitFor(() => expect(h.store.latestRun(id)?.status).toBe('done'));
+    expect(h.headless.mock.calls.at(-1)![0].extraArgs).toEqual(['--model', 'provider/sample#high']);
+    prepare();
+    const cleared = await h.post(`/api/tasks/${id}/retry`, { note: '', reasoningEffort: null });
+    expect(cleared.json().reasoningEffort).toBeNull();
+  } finally { await h.close(); }
+});
 test.each(['-rf', '--x', 'a b', 'a;b', '', 'a\nb', 'a\n', 'a\r', 'a"b', 'a'.repeat(201)])('isValidModelId rejects %j', id => {
   expect(isValidModelId(id)).toBe(false);
   expect(() => applyModelArg([], id)).toThrow();

@@ -10,8 +10,9 @@ import { opencodeNoMcpEnv } from './adapters/opencode.js';
 import { dataDir, files } from './paths.js';
 import { cleanupProcessTree } from './process.js';
 import { Store } from './store.js';
+import { dshChatLaunch } from './dsh-chat.js';
 
-interface ModelList { ids: { id: string; label: string }[]; verified: boolean; fetchedAt: number | null }
+interface ModelList { ids: { id: string; label: string; reasoningLevels?: string[] }[]; verified: boolean; fetchedAt: number | null }
 const cache = new Map<string, ModelList>();
 const inFlight = new Map<string, Promise<ModelList>>();
 const CACHE_MS = 24 * 60 * 60_000;
@@ -53,7 +54,7 @@ export async function codexCachedModels(): Promise<{ id: string; label: string }
 
 export async function listAgentModels(agent: DashboardAgent, bin: string, opts: { refresh?: boolean; now?: number } = {}): Promise<ModelList> {
   const now = opts.now ?? Date.now();
-  const key = JSON.stringify([dataDir(), agent, bin, agent === 'codex' ? process.env.CODEX_HOME ?? process.env.USERPROFILE ?? homedir() : '']);
+  const key = JSON.stringify([dataDir(), agent, bin, agent === 'codex' ? process.env.CODEX_HOME ?? process.env.USERPROFILE ?? homedir() : agent === 'dsh' ? process.env.DSH_HOME ?? process.env.USERPROFILE ?? homedir() : '']);
   const previous = cache.get(key);
   if (!opts.refresh && previous?.verified && previous.fetchedAt !== null && now >= previous.fetchedAt && now - previous.fetchedAt < CACHE_MS) return structuredClone(previous);
   const pending = inFlight.get(key);
@@ -74,13 +75,14 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
           finally { store.close(); }
         }
       } else {
-        const args = agent === 'qodercli' ? ['--list-models'] : ['models'];
-        const env = agent === 'opencode' ? opencodeNoMcpEnv() : undefined;
+        const launch = agent === 'dsh' ? dshChatLaunch(bin) : { cmd: bin, args: [] };
+        const args = agent === 'dsh' ? [launch.args[0]!, 'models', ...launch.args.slice(1), '--json'] : agent === 'qodercli' ? ['--list-models'] : ['models'];
+        const env = agent === 'opencode' ? opencodeNoMcpEnv() : agent === 'dsh' ? { DSH_CHAT_FLEET: '1' } : undefined;
         const startedAt = Date.now();
         let pid: number | undefined;
         const stdout = await new Promise<string>((resolve, reject) => {
           if (!bin) { reject(new Error('Missing executable')); return; }
-          const child = execFile(bin, args, { timeout: 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
+          const child = execFile(launch.cmd, args, { timeout: agent === 'dsh' ? 50_000 : 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
             ...(env ? { env: { ...process.env, ...env } } : {}),
           }, (error, stdout) => {
             if (error) reject(error); else resolve(String(stdout));
@@ -89,7 +91,20 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
         }).finally(async () => {
           if (agent === 'opencode' && pid !== undefined) await cleanupProcessTree(pid, startedAt);
         });
-        for (const raw of stripVTControlCharacters(stdout).split(/\r?\n/)) {
+        if (agent === 'dsh') {
+          const result = JSON.parse(stdout) as { items?: { id?: unknown; label?: unknown; reasoningLevels?: unknown }[]; warning?: unknown };
+          if (!Array.isArray(result.items)) throw new Error('Invalid DSH model catalog');
+          for (const row of result.items) if (typeof row.id === 'string') {
+            add(row.id, typeof row.label === 'string' ? row.label : row.id);
+            const added = ids.find(item => item.id === row.id);
+            if (added && Array.isArray(row.reasoningLevels)) added.reasoningLevels = row.reasoningLevels.filter((level): level is string => typeof level === 'string' && /^[a-z]+$/.test(level));
+          }
+          // Partial provider failures must not make an incomplete list authoritative.
+          if (result.warning) {
+            const partial = { ids, verified: false, fetchedAt: now };
+            cache.set(key, partial); return partial;
+          }
+        } else for (const raw of stripVTControlCharacters(stdout).split(/\r?\n/)) {
           const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim();
           if (!line) continue;
           const [id, ...label] = line.split('\t');

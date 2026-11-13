@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { EvalRow } from '../../shared/eval.js';
-import { benchAgeDays, DASH, DEFAULT_SORT, isBenchStale, num, pct, score, sortEvalRows, tok, tps, usd, validatePrices } from '../../web/src/ui/Eval.js';
+import type { EvalRow, ModelPrices } from '../../shared/eval.js';
+import { benchAgeDays, DASH, DEFAULT_SORT, isBenchStale, mergeEvalRowsByModel, num, pct, score, sortEvalRows, tok, tps, usd, validatePrices } from '../../web/src/ui/Eval.js';
 
 function row(id: string, overrides: Partial<EvalRow> = {}): EvalRow {
   return {
@@ -28,10 +28,10 @@ describe('formatters keep unknown apart from a real zero', () => {
 
 describe('sortEvalRows is stable and sinks unknown values', () => {
   const rows = [
-    row('a', { rank: 2, review: { count: 1, scored: 1, avgScore: 8, defects: 0, pass: 1, partial: 0, fail: 0 } }),
-    row('b', { rank: null, review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 } }),
-    row('c', { rank: 1, review: { count: 1, scored: 1, avgScore: 4, defects: 3, pass: 0, partial: 0, fail: 1 } }),
-    row('d', { rank: null, review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 } }),
+    row('a', { rank: 2, userScore: 80, review: { count: 1, scored: 1, avgScore: 8, defects: 0, pass: 1, partial: 0, fail: 0 } }),
+    row('b', { rank: null, userScore: null, review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 } }),
+    row('c', { rank: 1, userScore: 40, review: { count: 1, scored: 1, avgScore: 4, defects: 3, pass: 0, partial: 0, fail: 1 } }),
+    row('d', { rank: null, userScore: null, review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 } }),
   ];
   test('rank ascending keeps the provisional rows last', () => {
     expect(sortEvalRows(rows, { key: 'rank', dir: 'asc' }).map(item => item.id)).toEqual(['c', 'a', 'b', 'd']);
@@ -75,5 +75,54 @@ describe('validatePrices rejects a partial or malformed file before PUT', () => 
     expect(() => validatePrices({ ...valid, rankWeights: { review: 0.5 } })).toThrow();
     expect(() => validatePrices({ ...valid, models: { 'a/b': { input: 'free', cachedInput: 0, output: 1 } } })).toThrow();
     expect(() => validatePrices('not json')).toThrow();
+  });
+});
+
+describe('mergeEvalRowsByModel unifies shared non-generic models and preserves generic placeholders', () => {
+  test('merges opencode and dsh rows for the same canonical model while keeping unknown and dsh-profile distinct', () => {
+    const prices: ModelPrices = {
+      currency: 'USD',
+      models: {
+        'deepseek-flash': { input: 0.3, cachedInput: 0.006, output: 1.2, aliases: ['opencode/deepseek-flash'], userScore: 92 },
+      },
+      credits: {},
+      rankWeights: { review: 0.5, success: 0.25, speed: 0.15, cost: 0.1 },
+    };
+    const input: EvalRow[] = [
+      row('opencode-ds', {
+        agent: 'opencode',
+        model: 'opencode/deepseek-flash',
+        runs: 2,
+        tokens: { input: 1000, cached: 200, output: 300, total: 1300 },
+        review: { count: 1, scored: 1, avgScore: 8, defects: 1, pass: 1, partial: 0, fail: 0 },
+        cost: { usd: 0.5, equivalentUsd: 0.5, basis: 'price', perRunUsd: 0.25, coverage: 2, totalRuns: 2 },
+        rank: 2,
+      }),
+      row('dsh-ds', {
+        agent: 'dsh',
+        model: 'deepseek-flash',
+        runs: 4,
+        tokens: { input: 2000, cached: 500, output: 700, total: 2700 },
+        review: { count: 2, scored: 2, avgScore: 9.5, defects: 0, pass: 2, partial: 0, fail: 0 },
+        cost: { usd: 1.0, equivalentUsd: 1.0, basis: 'price', perRunUsd: 0.25, coverage: 4, totalRuns: 4 },
+        rank: 1,
+      }),
+      row('codex-unknown', { agent: 'codex', model: 'unknown', runs: 3 }),
+      row('dsh-profile', { agent: 'dsh', model: 'dsh-profile', runs: 1 }),
+    ];
+
+    const merged = mergeEvalRowsByModel(input, prices);
+    expect(merged).toHaveLength(3);
+    const ds = merged.find(item => item.model === 'deepseek-flash')!;
+    expect(ds.agents).toEqual(['opencode', 'dsh']);
+    expect(ds.runs).toBe(6);
+    expect(ds.tokens).toEqual({ input: 3000, cached: 700, output: 1000, total: 4000 });
+    expect(ds.review.avgScore).toBeCloseTo((8 * 1 + 9.5 * 2) / 3, 6);
+    expect(ds.cost.usd).toBeCloseTo(1.5, 6);
+    expect(ds.userScore).toBe(92);
+    expect(ds.rank).toBe(1);
+
+    expect(merged.some(item => item.agent === 'codex' && item.model === 'unknown')).toBe(true);
+    expect(merged.some(item => item.agent === 'dsh' && item.model === 'dsh-profile')).toBe(true);
   });
 });

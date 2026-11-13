@@ -11,11 +11,13 @@ import { dataDir, files } from './paths.js';
 import { isAlive, killTree, processImage } from './process.js';
 import { runAttempt, type RunOutcome } from './runner.js';
 import type { Store } from './store.js';
-import { applyModelArg, isValidModelId } from './adapters/metadata.js';
-import { listAgentModels } from './model-list.js';
+import { applyModelArg, isValidModelId, configuredModel } from './adapters/metadata.js';
+import { listAgentModels, codexDefaultModel } from './model-list.js';
+import { applyReasoningArg, reasoningOptions } from './reasoning.js';
+import { isReasoningLevel } from '../shared/reasoning.js';
+import { codexStatus } from './codex-status.js';
 import type { QuotaWindow } from '../shared/dashboard.js';
 import { buildDashboardCheck } from './dashboard.js';
-import { terminalStatus } from './terminal-status.js';
 import { agyQuotaSnapshot, buildQuotaSamples, readCodexRollout, type QuotaWindowInput } from './quota-sampler.js';
 import { createUsageRecorder } from './usage-recorder.js';
 import {
@@ -95,7 +97,7 @@ export class TaskService {
     return plan;
   }
 
-  async run(i: { planId: string; agent: AgentId; title: string; brief: string; checkCmd?: string; model?: string } & CommandOptions): Promise<Task & { verified?: boolean }> {
+  async run(i: { planId: string; agent: AgentId; title: string; brief: string; checkCmd?: string; model?: string; reasoningEffort?: string | null } & CommandOptions): Promise<Task & { verified?: boolean }> {
     this.assertOpen();
     this.assertModelId(i.model);
     try { validateCommandOptions(i); } catch (error) { throw new FleetError('bad_request', String(error)); }
@@ -104,6 +106,7 @@ export class TaskService {
     }
     const plan = this.plan(i.planId);
     const verified = await this.verifyModel(i.agent, i.model ?? null);
+    await this.verifyReasoning(i.agent, i.model ?? null, i.reasoningEffort);
     await this.available(i.agent);
     this.assertOpen();
     let id = newId('t');
@@ -117,12 +120,12 @@ export class TaskService {
     await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch, path: worktreePath });
     const task = this.store.createTask({ id, planId: plan.id, agent: i.agent, title: i.title, branch, worktreePath, checkCmd: i.checkCmd ?? null });
     this.bus.emit({ type: 'task', task });
-    this.createRun({ taskId: id, agent: i.agent, model: i.model ?? null, brief: i.brief, note: null, commandPolicy: i.commandPolicy, allowedCommands: i.allowedCommands });
+    this.createRun({ taskId: id, agent: i.agent, model: i.model ?? null, reasoningEffort: i.reasoningEffort ?? null, brief: i.brief, note: null, commandPolicy: i.commandPolicy, allowedCommands: i.allowedCommands });
     this.schedule();
     return { ...this.task(id), ...(i.model !== undefined ? { verified } : {}) };
   }
 
-  retry(taskId: string, i: { agent?: AgentId; note: string; resumeSession?: boolean; model?: string } & CommandOptions): Promise<Run & { verified?: boolean }> {
+  retry(taskId: string, i: { agent?: AgentId; note: string; resumeSession?: boolean; model?: string; reasoningEffort?: string | null } & CommandOptions): Promise<Run & { verified?: boolean }> {
     try { this.assertModelId(i.model); validateCommandOptions(i); } catch (error) { return Promise.reject(new FleetError('bad_request', String(error))); }
     return this.withTask(taskId, async () => {
       this.assertOpen();
@@ -134,6 +137,8 @@ export class TaskService {
       const model = i.model ?? (previous.agent === agent ? previous.model : null);
       this.assertModelId(model ?? undefined);
       const verified = await this.verifyModel(agent, model, i.model === undefined);
+      const reasoningEffort = i.reasoningEffort !== undefined ? i.reasoningEffort : previous.agent === agent && model === previous.model ? previous.reasoningEffort ?? null : null;
+      await this.verifyReasoning(agent, model, reasoningEffort, i.reasoningEffort === undefined && previous.agent === agent && model === previous.model);
       await this.prepareWorktree(taskId);
       if (!existsSync(task.worktreePath)) {
         const plan = this.plan(task.planId);
@@ -147,7 +152,7 @@ export class TaskService {
       if (!original) throw new FleetError('invalid_state', 'Task has no original run');
       const attempt = this.latest(taskId).attempt + 1;
       const sessionId = i.resumeSession !== false && previous.agent === agent ? previous.sessionId : null;
-      const run = this.createRun({ taskId, agent, model, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
+      const run = this.createRun({ taskId, agent, model, reasoningEffort, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
         commandPolicy: i.commandPolicy ?? (previous.agent === agent ? previous.commandPolicy : 'ask'),
         allowedCommands: i.allowedCommands ?? (previous.agent === agent ? previous.allowedCommands : []),
         sessionId });
@@ -296,7 +301,7 @@ export class TaskService {
     let before: Promise<{ at: number; windows: QuotaWindow[] } | null> = Promise.resolve(null);
     let outcome: RunOutcome;
     try {
-      const args = applyModelArg(cfg.extraArgs, run.model);
+      const args = applyReasoningArg(run.agent, applyModelArg(cfg.extraArgs, run.model), run.reasoningEffort, run.model);
       const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath) : { args, rules: [] };
       if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
       if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
@@ -359,7 +364,7 @@ export class TaskService {
     try {
       const windows = run.agent === 'agy'
         ? await agyQuotaSnapshot(bin, at)
-        : buildDashboardCheck('codex', true, [await terminalStatus('codex', bin, dataDir())], at).quotaWindows ?? [];
+        : buildDashboardCheck('codex', true, [await codexStatus(bin)], at).quotaWindows ?? [];
       if (!windows.length) {
         console.warn(`Quota snapshot unavailable for run ${run.id}; skipping quota sample`);
         return null;
@@ -449,7 +454,7 @@ export class TaskService {
     return stored;
   }
 
-  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null }): Run {
+  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null; reasoningEffort?: string | null }): Run {
     const run = this.store.createRun(input);
     this.bus.emit({ type: 'run', run });
     return run;
@@ -490,14 +495,22 @@ export class TaskService {
   }
 
   private async verifyModel(agent: AgentId, model: string | null, inherited = false): Promise<boolean> {
-    if (agent === 'dsh' && model !== null) {
-      throw new FleetError('bad_request', 'DeepSeek Harness chọn model trong profile ~/.dsh/profiles/headless; không hỗ trợ --model');
-    }
     if (model === null || agent === 'fake') return false;
     const list = await listAgentModels(agent, getAdapterConfig(agent, this.config).bin ?? '');
-    const verified = list.verified && list.ids.some(row => row.id === model);
+    const route = agent === 'dsh' || agent === 'opencode' ? model.split('#')[0] : model;
+    const verified = list.verified && list.ids.some(row => row.id === route || row.id === model);
     if (list.verified && !verified && !inherited) throw new FleetError('bad_request', 'Model is not in the verified list');
     return verified;
+  }
+
+  private async verifyReasoning(agent: AgentId, model: string | null, effort: string | null | undefined, inherited = false): Promise<void> {
+    if (effort == null) return;
+    if (!isReasoningLevel(effort)) throw new FleetError('bad_request', 'Invalid thinking level');
+    const cfg = getAdapterConfig(agent, this.config);
+    const selected = model ?? configuredModel(cfg.extraArgs) ?? (agent === 'codex' ? await codexDefaultModel() : null);
+    const options = await reasoningOptions(agent, cfg.bin ?? '', selected);
+    if (inherited && !options.levels.length) return;
+    if (!options.levels.includes(effort)) throw new FleetError('bad_request', 'Thinking level is not supported by the selected model');
   }
 
   private async available(id: AgentId): Promise<AgentAdapter> {
@@ -511,7 +524,9 @@ export class TaskService {
 
   private ownsPid(run: Run): boolean {
     const bin = getAdapterConfig(run.agent, this.config).bin;
-    return bin !== null && processImage(run.pid!) === path.win32.basename(bin).toLowerCase();
+    const image = processImage(run.pid!);
+    return bin !== null && (image === path.win32.basename(bin).toLowerCase()
+      || (run.agent === 'dsh' && image === path.win32.basename(process.execPath).toLowerCase()));
   }
 
   private requireState(task: Task, allowed: ReadonlySet<string>): void {

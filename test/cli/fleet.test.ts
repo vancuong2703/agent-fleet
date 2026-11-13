@@ -76,7 +76,7 @@ beforeEach(async () => {
   repo = await makeTempRepo();
   port = await freePort();
   await writeFile(path.join(dataDir, 'fleet.config.json'), JSON.stringify({
-    port, agents: Object.fromEntries(['codex', 'qodercli', 'agy', 'opencode'].map((id) => [id, { bin: null }])),
+    port, agents: Object.fromEntries(['codex', 'qodercli', 'agy', 'opencode', 'dsh'].map((id) => [id, { bin: null }])),
   }));
 }, 10_000);
 

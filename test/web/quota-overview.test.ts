@@ -64,8 +64,29 @@ describe('QuotaOverview renders one tile per agent', () => {
       tool('dsh', null),
     ];
     const markup = renderToStaticMarkup(createElement(QuotaOverview, { tools, onOpen: () => {} }));
-    expect(markup.match(/quota-tile/g)).toHaveLength(5);
+    expect(markup.match(/class="quota-tile/g)).toHaveLength(5);
     expect(markup).toContain('Codex 22% còn lại, mở Agent CLI');
     expect(markup).toContain('1.240');
+    expect(markup).toContain('is-empty-quota');
+    expect(markup).toContain('quota-meta');
+    expect(markup).toContain('↻ 20:30 hôm nay');
+  });
+
+  test('empty quota tile uses neutral dot plain when agent health is ok', () => {
+    const okNoQuota: DashboardCheck = {
+      checkedAt: 1,
+      status: 'ready',
+      version: '1.0.0',
+      account: { state: 'unknown', label: null, source: 'fixture', reason: null },
+      quota: { remaining: null, unit: null, resetAt: null, source: 'fixture', reason: null },
+      credits: { remaining: null, unit: null, resetAt: null, source: 'fixture', reason: null },
+      quotaWindows: [],
+      probes: [],
+    };
+    const markup = renderToStaticMarkup(
+      createElement(QuotaOverview, { tools: [tool('dsh', okNoQuota)], onOpen: () => {} }),
+    );
+    expect(markup).toContain('is-empty-quota');
+    expect(markup).toContain('dot plain');
   });
 });

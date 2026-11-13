@@ -215,8 +215,13 @@ test.describe('Dashboard Daily Token Usage Chart', () => {
     await page.screenshot({ path: 'docs/images/redesign/dashboard-1280-light.png' });
 
     // Switch to dark mode and capture 1280x640 dark screenshot
-    const themeBtn = page.getByRole('button', { name: /Theme|Giao diện/i }).first();
+    await page.locator('.appearance-trigger').click();
+    const modal = page.locator('.appearance-popover');
+    await expect(modal).toBeVisible();
+    const themeBtn = modal.getByRole('button', { name: /Theme|Giao diện/i }).first();
     await themeBtn.click();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: 'docs/images/redesign/dashboard-1280-dark.png' });

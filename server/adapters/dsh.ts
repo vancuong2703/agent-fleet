@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
+import { dshChatLaunch } from '../dsh-chat.js';
 
 /** dsh tool names that write a file to `input.file_path`. */
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
@@ -68,6 +69,7 @@ function errorCategory(code: string | undefined, text: string): 'system' | 'agen
  */
 export function createDshParser(model: string = readHeadlessModel()): LineParser {
   const seenSessions = new Set<string>();
+  const seenSteps = new Set<string>();
   /** `final.text` repeats the last `text` event; only emit it when it adds something. */
   let lastText: string | undefined;
 
@@ -86,7 +88,7 @@ export function createDshParser(model: string = readHeadlessModel()): LineParser
       case 'tool_call': {
         const tool = asString(record.tool);
         if (tool !== undefined) {
-          const input = asRecord(record.input);
+          const input = asRecord(record.input) ?? (typeof record.arguments === 'string' ? parseJsonRecord(record.arguments) : asRecord(record.arguments));
           const filePath = input
             ? (asString(input.file_path) ?? asString(input.filePath))
             : undefined;
@@ -114,7 +116,7 @@ export function createDshParser(model: string = readHeadlessModel()): LineParser
         if (asString(record.phase) !== 'step_end') break;
         const usage = asRecord(record.usage);
         if (usage) {
-          const event = usageFrom(usage, { input: 'inputTokens', output: 'outputTokens', cached: 'cacheReadTokens' });
+          const event = usageFrom(usage, { input: 'inputTokens', output: 'outputTokens', cached: 'cacheReadTokens', inputExcludesCache: true });
           // Real token counts: they must add to the run totals, so never `attributionOnly`
           // (the runner skips those). The model comes from the headless profile.
           event.model = model;
@@ -124,9 +126,27 @@ export function createDshParser(model: string = readHeadlessModel()): LineParser
         }
         break;
       }
+      case 'step_end': {
+        const usage = asRecord(record.usage);
+        const stepId = asString(record.stepId);
+        if (!usage || !stepId || seenSteps.has(stepId)) break;
+        seenSteps.add(stepId);
+        const event = usageFrom(usage, { input: 'inputTokens', output: 'outputTokens', cached: 'cacheReadTokens', reasoning: 'reasoningTokens', inputExcludesCache: true });
+        event.model = asString(record.model) ?? model;
+        event.usageScope = 'delta'; event.usageId = stepId;
+        events.push(event);
+        break;
+      }
+      case 'interaction_required':
+        events.push({ kind: 'error', category: 'agent', text: `DSH requires an interactive ${asString(record.kind) ?? 'answer'}. Open this task in the DSH terminal.` });
+        break;
       case 'final': {
+        const finish = asString(record.finishReason);
         const reason = asRecord(record.reason);
-        if (reason && asString(reason.kind) === 'error') {
+        if (finish && finish !== 'completed') {
+          const text = asString(record.error) ?? `DeepSeek Harness ended: ${finish}`;
+          events.push({ kind: 'error', text, category: errorCategory(asString(record.errorCode), text) });
+        } else if (reason && asString(reason.kind) === 'error') {
           const error = asRecord(reason.error);
           const code = error ? asString(error.code) : undefined;
           const text = (error ? asString(error.message) : undefined) ?? 'DeepSeek Harness error';
@@ -156,19 +176,18 @@ export const dshAdapter: AgentAdapter = {
   },
 
   headless(i) {
+    const launch = dshChatLaunch(i.bin);
     return {
-      cmd: i.bin,
+      cmd: launch.cmd,
       args: [
-        ...dshCliArgs(i.bin),
-        '--profile', 'headless',
-        '--json',
-        '--permission-mode', 'workspace-write',
-        '--approval-policy', 'never',
-        ...(i.sessionId ? ['--session-id', i.sessionId] : []),
+        launch.args[0]!, 'run', ...launch.args.slice(1),
         ...i.extraArgs,
+        '--json',
+        '--permission', 'workspace-write', '--cwd', i.cwd,
+        ...(i.sessionId ? ['--session', i.sessionId] : []),
         '-',
       ],
-      env: { ...RUN_AS_NODE },
+      env: { DSH_CHAT_FLEET: '1' },
       stdin: i.brief,
     };
   },
@@ -180,6 +199,8 @@ export const dshAdapter: AgentAdapter = {
   finalMessage: defaultFinalMessage,
 
   interactive(i): { cmd: string; args: string[] } {
-    return { cmd: i.bin, args: [] };
+    const launch = dshChatLaunch(i.bin);
+    return { cmd: launch.cmd, args: [...launch.args, '--cwd', i.cwd,
+      ...(i.sessionId ? ['--session', i.sessionId] : []), ...(i.model ? ['--model', i.model] : [])] };
   },
 };

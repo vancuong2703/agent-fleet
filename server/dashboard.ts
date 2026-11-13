@@ -14,11 +14,15 @@ import type {
 } from '../shared/dashboard.js';
 import { getAdapter } from './adapters/index.js';
 import { dshCliArgs } from './adapters/dsh.js';
+import { opencodeNoMcpEnv } from './adapters/opencode.js';
 import { loadConfig, type FleetConfig } from './config.js';
 import { dataDir } from './paths.js';
+import { cleanupProcessTree } from './process.js';
 import type { PtySession, PtyTarget } from './pty.js';
 import { FleetError } from './service.js';
 import { terminalStatus } from './terminal-status.js';
+import { agyStatusReports } from './agy-status.js';
+import { codexStatus } from './codex-status.js';
 import { parseCliStatus, enrichDashboardStatus } from './dashboard-status.js';
 import type { Store } from './store.js';
 
@@ -140,6 +144,10 @@ const SUGGESTIONS: Record<DashboardAgent, DashboardCommand[]> = {
     shell('opencode', 'help', 'Trợ giúp OpenCode', 'opencode --help', 'Liệt kê lệnh OpenCode CLI hỗ trợ.'),
   ],
   dsh: [
+    stop('dsh'),
+    interactive('dsh', 'model', 'Đổi model', '/models', 'Mở menu model có tìm kiếm trong DSH Chat; F2 cũng mở menu này.'),
+    interactive('dsh', 'sessions', 'Mở hội thoại cũ', '/sessions', 'Chọn session đã lưu trong profile DSH.'),
+    interactive('dsh', 'commands', 'Bảng lệnh', '/commands', 'Các lệnh và phím tắt của DSH Chat.'),
     shell('dsh', 'version', 'Kiểm tra version', 'dsh -V', 'Đọc version DeepSeek Harness (lệnh đọc, không tốn quota).'),
     shell('dsh', 'app', 'Mở app DeepSeek Harness', 'start "" "%LOCALAPPDATA%\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe"', 'Mở ứng dụng desktop; model và tài khoản nằm trong profile của app.'),
     resources('dsh', 'DeepSeek Harness.exe'),
@@ -172,10 +180,12 @@ function capOutput(text: string): string {
   return text.length > PROBE_MAX_OUTPUT ? text.slice(0, PROBE_MAX_OUTPUT) : text;
 }
 
-function runCommand(bin: string, spec: ProbeSpec, env?: Record<string, string>): Promise<CommandProbeResult> {
+async function runCommand(bin: string, spec: ProbeSpec, env?: Record<string, string>, reap = false): Promise<CommandProbeResult> {
   const command = `${path.basename(bin)} ${spec.args.join(' ')}`.trim();
-  return new Promise((resolve) => {
-    execFile(
+  const startedAt = Date.now();
+  let pid: number | undefined;
+  const result = await new Promise<CommandProbeResult>((resolve) => {
+    const child = execFile(
       bin,
       spec.args,
       {
@@ -188,15 +198,26 @@ function runCommand(bin: string, spec: ProbeSpec, env?: Record<string, string>):
         resolve({ command, kind: spec.kind, ok: !error, exitCode, stdout: capOutput(String(stdout ?? '')), stderr: capOutput(String(stderr ?? '')) });
       },
     );
+    pid = child.pid;
   });
+  if (reap && pid !== undefined) {
+    try { await cleanupProcessTree(pid, startedAt); }
+    catch (error) { return { ...result, ok: false, stderr: `${result.stderr}\nOpenCode process cleanup failed: ${(error as Error).message}`.trim() }; }
+  }
+  return result;
 }
 
 export const defaultDashboardProbe: DashboardProbe = async (agent, bin) => {
   // dsh runs its bundled CLI through the Electron exe as Node; only the version probe is free.
   const specs: ProbeSpec[] = agent === 'dsh' ? [{ args: [...dshCliArgs(bin), '-V'], kind: 'version' }] : PROBE_SPECS[agent];
-  const env = agent === 'dsh' ? { ELECTRON_RUN_AS_NODE: '1' } : undefined;
-  const results = await Promise.all(specs.map((spec) => runCommand(bin, spec, env)));
-  if (agent !== 'opencode' && agent !== 'dsh') results.push(await terminalStatus(agent, bin, dataDir()));
+  const env = agent === 'dsh' ? { ELECTRON_RUN_AS_NODE: '1' } : agent === 'opencode' ? opencodeNoMcpEnv() : undefined;
+  const results = await Promise.all(specs.map((spec) => runCommand(bin, spec, env, agent === 'opencode')));
+  if (agent === 'agy') {
+    const versionProbe = results.find(row => row.kind === 'version' && row.ok);
+    const version = versionProbe?.stdout || versionProbe?.stderr || '';
+    results.push(...await agyStatusReports(bin, dataDir(), version));
+  } else if (agent === 'codex') results.push(await codexStatus(bin));
+  else if (agent !== 'opencode' && agent !== 'dsh') results.push(await terminalStatus(agent, bin, dataDir()));
   return results;
 };
 
@@ -245,6 +266,7 @@ export function buildDashboardCheck(agent: DashboardAgent, installed: boolean, r
   let status: DashboardCheck['status'];
   if (!installed) status = 'unavailable';
   else if (account.state === 'unauthenticated') status = 'needs-login';
+  else if (agent === 'agy' && results.some(row => row.kind === 'status' && !row.ok)) status = 'error';
   else if (version !== null || account.state === 'authenticated') status = 'ready';
   else if (results.length > 0 && results.every((result) => !result.ok)) status = 'error';
   else status = 'unknown';

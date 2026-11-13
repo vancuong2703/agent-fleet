@@ -218,7 +218,12 @@ test.describe('Dashboard card overflow and overlap', () => {
       ['en', 'Dashboard'],
       ['vi', 'Bảng điều khiển'],
     ] as const) {
-      await page.getByRole('button', { name: lang.toUpperCase(), exact: true }).click();
+      await page.locator('.appearance-trigger').click();
+      const modal = page.locator('.appearance-popover');
+      await expect(modal).toBeVisible();
+      await modal.getByRole('button', { name: lang.toUpperCase(), exact: true }).click();
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeHidden();
       await openDashboard(page);
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await expectCardsHealthy(page, `1024x625/${lang}`);

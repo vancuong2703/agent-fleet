@@ -226,3 +226,13 @@ html[data-motion="reduced"] .job-files-count.bump { animation: none; }
 .job-group-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .job-group-time { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .rows tr.job-row.grouped td:first-child { border-left: 3px solid var(--job-group-color, transparent); }
+
+@media (min-width: 1600px) {
+  .split:not(.zoom) { grid-template-columns: minmax(680px, 1.24fr) minmax(0, 1fr); }
+  .split.zoom { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
+  .list { padding: 14px 16px; }
+  .detail { padding: 18px 22px; }
+  table.jobs td { padding: 10px 8px; }
+  .rows tr.job-group td { padding: 16px 8px 6px; }
+  .job-group-name { max-width: 52%; }
+}

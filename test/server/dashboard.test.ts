@@ -288,6 +288,16 @@ describe('terminal sessions', () => {
     expect(target?.cwd).toBe(info.cwd);
   });
 
+  test('DSH terminal opens the bundled chat frontend instead of the desktop GUI', async () => {
+    const { terminals, pty } = newTerminals();
+    const info = await terminals.create({ agent: 'dsh' });
+    const target = pty.targets.get(info.id)!;
+    expect(target.cmd).toBe(process.execPath);
+    expect(target.args[0]).toMatch(/plugins[\\/]dsh-chat[\\/]bin[\\/]dsh-chat\.mjs$/);
+    expect(target.args).toEqual(expect.arrayContaining(['--install', '--cwd', info.cwd]));
+    await terminals.close(info.id);
+  });
+
   test('two sessions get distinct server ids and the count is capped', async () => {
     const { terminals } = newTerminals({ maxSessions: 2 });
     const first = await terminals.create({ agent: 'codex' });

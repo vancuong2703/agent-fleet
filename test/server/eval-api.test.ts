@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildServer } from '../../server/api.js';
+import { validateModelPrices } from '../../server/model-prices.js';
 import { Store } from '../../server/store.js';
 import { TaskService } from '../../server/service.js';
 import { Bus } from '../../server/bus.js';
@@ -72,6 +73,35 @@ const getEval = async (query = ''): Promise<EvalResponse> => {
 };
 const postReview = (taskId: string, payload: object, tool?: string) => app.inject({
   method: 'POST', url: `/api/tasks/${taskId}/review`, headers: json(tool ? { 'x-fleet-client-tool': tool } : {}), payload,
+});
+
+test('entered model prices override a CLI-reported zero or nonzero charge', async () => {
+  for (const costUsd of [0, 9]) {
+    const { run } = makeRun({ agent: 'opencode', model: 'free-m', costUsd });
+    usage(run, 'free-m', { input: 1000000, cached: 500000, output: 100000 });
+  }
+  await putPrices({ ...prices, models: { ...prices.models, 'free-m': { input: .3, cachedInput: .0015, output: .6, billing: 'api', equivalentOf: 'm-a' } } });
+  const row = (await getEval()).rows.find(row => row.model === 'free-m')!;
+  expect(row.cost.usd).toBeCloseTo(.4215);
+  expect(row.cost).toMatchObject({ basis: 'price', coverage: 2, totalRuns: 2 });
+  const stored = store.listRuns();
+  expect(stored.map(run => run.costUsd).sort()).toEqual([0, 9]);
+});
+
+test('unpriced usage never becomes free from a reported zero; incomplete usage keeps a labelled subtotal', async () => {
+  const unknown = makeRun({ model: 'unpriced', costUsd: 0 }); usage(unknown.run, 'unpriced');
+  const valid = makeRun({ model: 'm-a', costUsd: 0 }); usage(valid.run, 'm-a');
+  const invalid = makeRun({ model: 'm-a', costUsd: 0 }); usage(invalid.run, 'm-a', { input: 100, cached: 1000 });
+  await putPrices();
+  const rows = (await getEval()).rows;
+  expect(rows.find(row => row.model === 'unpriced')!.cost).toMatchObject({ usd: null, basis: 'none', coverage: 0 });
+  const row = rows.find(row => row.model === 'm-a')!;
+  expect(row.cost.usd).toBeCloseTo(.002);
+  expect(row.cost).toMatchObject({ basis: 'price', coverage: 1, totalRuns: 2, perRunUsd: null });
+  expect(row.warnings).toContain('Cost coverage is partial');
+  expect(row.priceConfigured).toBe(true);
+  await putPrices({ ...prices, rankWeights: { review: 0, success: 0, speed: 0, cost: 1 } });
+  expect((await getEval()).rows.find(row => row.model === 'm-a')!.rankScore).toBeNull();
 });
 
 test('review POST validates run ownership, score, defects and verdict; CRUD works', async () => {
@@ -290,7 +320,7 @@ test('quota/auth failures leave the success denominator; null tokens differ from
   expect(b.cost.coverage).toBe(0);
 });
 
-test('cost bases: reported, credit, free with equivalent, and partial coverage stays null', async () => {
+test('cost uses market rates before charges/credits, values free routes, and labels partial coverage', async () => {
   const reported = makeRun({ agent: 'codex', model: 'm-a', costUsd: 2 });
   usage(reported.run, 'm-a');
   const credited = makeRun({ agent: 'qodercli', model: 'm-b' });
@@ -304,15 +334,15 @@ test('cost bases: reported, credit, free with equivalent, and partial coverage s
   await putPrices();
   const response = await getEval();
   const byAgent = (agent: string, model: string) => response.rows.find(r => r.agent === agent && r.model === model)!;
-  expect(byAgent('codex', 'm-a').cost).toMatchObject({ usd: 2, basis: 'reported', coverage: 1, totalRuns: 1 });
+  expect(byAgent('codex', 'm-a').cost).toMatchObject({ usd: .002, basis: 'price', coverage: 1, totalRuns: 1 });
   expect(byAgent('codex', 'm-a').cost.equivalentUsd).toBeCloseTo(0.002);
-  expect(byAgent('qodercli', 'm-b').cost).toMatchObject({ usd: 0.1, basis: 'credit' });
+  expect(byAgent('qodercli', 'm-b').cost).toMatchObject({ usd: .002, basis: 'price' });
   const freeCost = byAgent('opencode', 'free-m').cost;
-  expect(freeCost.usd).toBe(0);
-  expect(freeCost.basis).toBe('free');
+  expect(freeCost.usd).toBeCloseTo(.002);
+  expect(freeCost.basis).toBe('price');
   expect(freeCost.equivalentUsd).toBeCloseTo((1000 * 1 + 500 * 2) / 1e6);
   const partial = byAgent('dsh', 'm-a').cost;
-  expect(partial.usd).toBeNull();
+  expect(partial.usd).toBeCloseTo(.002);
   expect(partial.equivalentUsd).toBeNull();
   expect(partial.coverage).toBe(1);
   expect(partial.totalRuns).toBe(2);
@@ -424,4 +454,64 @@ test('eval query validation bounds days and all', async () => {
   expect((await app.inject({ url: '/api/eval?days=1&all=1', headers })).statusCode).toBe(200);
   expect((await app.inject({ url: '/api/eval', headers })).json().days).toBe(30);
   expect((await app.inject({ url: '/api/eval/model', headers })).statusCode).toBe(400);
+});
+
+test('agent-scoped aliases resolve codex:unknown without affecting dsh:unknown', async () => {
+  const codexRun = makeRun({ agent: 'codex', model: 'unknown' });
+  usage(codexRun.run, 'unknown', { input: 1000, cached: 0, output: 500 });
+  const dshRun = makeRun({ agent: 'dsh', model: 'unknown' });
+  usage(dshRun.run, 'unknown', { input: 1000, cached: 0, output: 500 });
+  await putPrices({
+    ...prices,
+    models: {
+      ...prices.models,
+      'm-a': { ...prices.models['m-a']!, aliases: ['codex:unknown'] },
+    },
+  });
+  const response = await getEval();
+  const codexRow = response.rows.find(r => r.agent === 'codex')!;
+  const dshRow = response.rows.find(r => r.agent === 'dsh')!;
+  expect(codexRow.model).toBe('m-a');
+  expect(codexRow.priceKey).toBe('m-a');
+  expect(codexRow.cost).toMatchObject({ basis: 'price', coverage: 1 });
+  expect(codexRow.cost.usd).toBeCloseTo(0.002);
+  expect(dshRow.model).toBe('unknown');
+  expect(dshRow.priceKey).toBe('unknown');
+  expect(dshRow.cost).toMatchObject({ basis: 'none', usd: null });
+});
+
+test('userScore validates bounds, persists via PUT /api/model-prices, and appears on GET /api/eval rows', async () => {
+  for (const valid of [0, 85.5, 100, null]) {
+    const res = await putPrices({
+      ...prices,
+      models: { ...prices.models, 'm-a': { ...prices.models['m-a']!, userScore: valid } },
+    });
+    expect(res.statusCode).toBe(200);
+  }
+  for (const invalid of [-1, 100.1, '85']) {
+    const res = await putPrices({
+      ...prices,
+      models: { ...prices.models, 'm-a': { ...prices.models['m-a']!, userScore: invalid } },
+    });
+    expect(res.statusCode).toBe(400);
+  }
+  expect(() => validateModelPrices({
+    ...prices,
+    models: { ...prices.models, 'm-a': { ...prices.models['m-a']!, userScore: Number.NaN } },
+  })).toThrow(/userScore must be between 0 and 100 or null/);
+
+  const saved = await putPrices({
+    ...prices,
+    models: { ...prices.models, 'm-a': { ...prices.models['m-a']!, userScore: 85.5 } },
+  });
+  expect(saved.statusCode).toBe(200);
+  expect((await app.inject({ url: '/api/model-prices', headers })).json().models['m-a'].userScore).toBe(85.5);
+
+  const r1 = makeRun({ agent: 'codex', model: 'm-a' });
+  usage(r1.run, 'm-a');
+  const r2 = makeRun({ agent: 'codex', model: 'm-b' });
+  usage(r2.run, 'm-b');
+  const evalRows = (await getEval()).rows;
+  expect(evalRows.find(r => r.model === 'm-a')!.userScore).toBe(85.5);
+  expect(evalRows.find(r => r.model === 'm-b')!.userScore).toBeNull();
 });

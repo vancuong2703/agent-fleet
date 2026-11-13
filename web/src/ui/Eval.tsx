@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { AgentId } from '../../../shared/types.js';
-import type { BenchInput, BenchScore, EvalDetail, EvalFilters, EvalResponse, EvalRow, ModelPrices } from '../../../shared/eval.js';
+import type { BenchInput, BenchScore, EvalDetail, EvalFilters, EvalResponse, EvalRow, EvalTokens, ModelPrices } from '../../../shared/eval.js';
+import { canonicalModel, isGenericModelName, median } from '../../../shared/eval.js';
 import { api } from '../api.js';
 import { Icon } from '../components/Icon.js';
 import { Logo, Notice, PageHead } from './Common.js';
 import { DASH, formatTps, speedConfidence } from './eval-format.js';
 import { useLanguage } from './language.js';
 import { PriceEditor, upsertModelPrice } from './PriceEditor.js';
+import { formatUsd } from './usage-report.js';
 
 export { DASH, formatTps, speedConfidence };
 const DAY = 86_400_000;
@@ -28,10 +30,7 @@ export function tok(value: number | null | undefined): string {
   return String(Math.round(value));
 }
 export function usd(value: number | null | undefined): string {
-  if (!finite(value)) return DASH;
-  if (value === 0) return '$0.00';
-  if (value < 0.01) return `$${value.toFixed(4)}`;
-  return `$${value.toFixed(2)}`;
+  return formatUsd(value);
 }
 export function tps(value: number | null | undefined): string {
   return formatTps(value);
@@ -50,7 +49,7 @@ function sortValue(row: EvalRow, key: EvalSortKey): number | string | null {
   switch (key) {
     case 'rank': return row.rank;
     case 'model': return row.model.toLocaleLowerCase();
-    case 'score': return row.review.avgScore;
+    case 'score': return finite(row.userScore) ? row.userScore : null;
     case 'defects': return row.review.count > 0 ? row.review.defects : null;
     case 'success': return row.successRate;
     case 'speed': return row.speed.outTps;
@@ -58,6 +57,143 @@ function sortValue(row: EvalRow, key: EvalSortKey): number | string | null {
     case 'cost': return row.cost.usd;
     case 'equiv': return row.cost.equivalentUsd;
   }
+}
+
+const sumKnown = (values: ReadonlyArray<number | null | undefined>): number | null => {
+  let sum = 0;
+  let any = false;
+  for (const value of values) {
+    if (finite(value)) {
+      sum += value;
+      any = true;
+    }
+  }
+  return any ? sum : null;
+};
+
+const mergeTokens = (rows: readonly EvalRow[]): EvalTokens => ({
+  input: sumKnown(rows.map(r => r.tokens.input)),
+  cached: sumKnown(rows.map(r => r.tokens.cached)),
+  output: sumKnown(rows.map(r => r.tokens.output)),
+  total: sumKnown(rows.map(r => r.tokens.total)),
+});
+
+function weightedAvg(pairs: ReadonlyArray<{ value: number | null; weight: number }>): number | null {
+  let numSum = 0;
+  let weightSum = 0;
+  const fallback: number[] = [];
+  for (const pair of pairs) {
+    if (!finite(pair.value)) continue;
+    fallback.push(pair.value);
+    if (pair.weight > 0) {
+      numSum += pair.value * pair.weight;
+      weightSum += pair.weight;
+    }
+  }
+  if (weightSum > 0) return numSum / weightSum;
+  return fallback.length > 0 ? median(fallback) : null;
+}
+
+/**
+ * Unify non-generic rows sharing the same canonical model across agents into one row,
+ * while keeping generic placeholders (unknown, dsh-profile, auto) distinct per agent.
+ */
+export function mergeEvalRowsByModel(rows: readonly EvalRow[], prices?: ModelPrices | null): EvalRow[] {
+  const groups = new Map<string, { canonical: string; rows: EvalRow[] }>();
+  for (const row of rows) {
+    const generic = isGenericModelName(row.model);
+    const canonical = generic
+      ? row.model
+      : (prices ? canonicalModel(row.model, prices, row.agent) : row.model);
+    const groupKey = generic
+      ? `generic:${row.agent ?? 'none'}:${row.provider ?? ''}:${row.model}`
+      : `model:${canonical}`;
+    const existing = groups.get(groupKey);
+    if (existing) existing.rows.push(row);
+    else groups.set(groupKey, { canonical, rows: [row] });
+  }
+
+  const merged: EvalRow[] = [];
+  for (const { canonical, rows: group } of groups.values()) {
+    const agents = [...new Set(group.flatMap(r => r.agents?.length ? r.agents : r.agent ? [r.agent] : []))] as AgentId[];
+    if (group.length === 1) {
+      const single = group[0]!;
+      merged.push({
+        ...single,
+        agents: agents.length > 0 ? agents : single.agents,
+      });
+      continue;
+    }
+
+    const first = group[0]!;
+    const runs = group.reduce((sum, r) => sum + r.runs, 0);
+    const reviewCount = group.reduce((sum, r) => sum + r.review.count, 0);
+    const scored = group.reduce((sum, r) => sum + r.review.scored, 0);
+    const scoreWeighted = group.reduce((sum, r) => sum + (finite(r.review.avgScore) && r.review.scored > 0 ? r.review.avgScore * r.review.scored : 0), 0);
+    const defects = group.reduce((sum, r) => sum + r.review.defects, 0);
+    const pass = group.reduce((sum, r) => sum + r.review.pass, 0);
+    const partial = group.reduce((sum, r) => sum + r.review.partial, 0);
+    const fail = group.reduce((sum, r) => sum + r.review.fail, 0);
+
+    const benchMap = new Map<string, BenchScore>();
+    for (const r of group) for (const b of r.bench) if (!benchMap.has(b.id)) benchMap.set(b.id, b);
+
+    const usdTotal = sumKnown(group.map(r => r.cost.usd));
+    const equivTotal = sumKnown(group.map(r => r.cost.equivalentUsd));
+    const coverage = group.reduce((sum, r) => sum + r.cost.coverage, 0);
+    const totalRuns = group.reduce((sum, r) => sum + r.cost.totalRuns, 0);
+    const bases = [...new Set(group.map(r => r.cost.basis).filter(b => b !== 'none'))];
+    const basis = bases.length === 0 ? 'none' : bases.length === 1 ? bases[0]! : bases.includes('reported') ? 'reported' : 'price';
+
+    const ranks = group.map(r => r.rank).filter(finite);
+    const rankScores = group.map(r => r.rankScore).filter(finite);
+    const userScoreFromCatalog = prices?.models[canonical]?.userScore;
+    const userScore = userScoreFromCatalog !== undefined ? userScoreFromCatalog : (group.find(r => finite(r.userScore))?.userScore ?? null);
+
+    merged.push({
+      id: group.map(r => r.id).slice().sort()[0] ?? first.id,
+      model: canonical,
+      agent: agents.length === 1 ? agents[0]! : first.agent,
+      provider: first.provider,
+      agents,
+      identityVerified: group.every(r => r.identityVerified),
+      runs,
+      successRate: weightedAvg(group.map(r => ({ value: r.successRate, weight: r.runs }))),
+      avgDurationMs: weightedAvg(group.map(r => ({ value: r.avgDurationMs, weight: r.runs }))),
+      tokens: mergeTokens(group),
+      speed: {
+        outTps: weightedAvg(group.map(r => ({ value: r.speed.outTps, weight: r.speed.samples }))),
+        totalTps: weightedAvg(group.map(r => ({ value: r.speed.totalTps, weight: r.speed.samples }))),
+        samples: group.reduce((sum, r) => sum + r.speed.samples, 0),
+      },
+      review: {
+        count: reviewCount,
+        scored,
+        avgScore: scored > 0 ? scoreWeighted / scored : null,
+        defects,
+        pass,
+        partial,
+        fail,
+      },
+      bench: [...benchMap.values()],
+      cost: {
+        usd: usdTotal,
+        equivalentUsd: equivTotal,
+        basis,
+        perRunUsd: usdTotal !== null && totalRuns > 0 && coverage === totalRuns ? usdTotal / totalRuns : null,
+        coverage,
+        totalRuns,
+      },
+      userScore,
+      rank: ranks.length > 0 ? Math.min(...ranks) : null,
+      rankScore: rankScores.length > 0 ? Math.max(...rankScores) : null,
+      provisional: group.every(r => r.provisional),
+      warnings: [...new Set(group.flatMap(r => r.warnings))],
+      priceKey: canonical,
+      priceConfigured: group.some(r => Boolean(r.priceConfigured)),
+    });
+  }
+  return merged;
 }
 
 /** Sort by a column; unknown values always sink to the bottom, ties stay stable by identity. */
@@ -143,9 +279,20 @@ function Overlay({ label, onClose, children, className = '' }: { label: string; 
 
 function AgentCell({ row, language }: { row: EvalRow; language: string }) {
   const names: Record<string, string> = { codex: 'Codex', qodercli: 'Qoder', agy: 'Antigravity', opencode: 'OpenCode', fake: 'Test agent', dsh: 'DSH' };
+  const agentList = row.agents?.length ? row.agents : row.agent ? [row.agent] : [];
+  const runsLabel = row.runs > 0 ? `${row.runs} ${language === 'vi' ? 'lượt' : row.runs === 1 ? 'run' : 'runs'}` : null;
   return <span className="eval-model">
-    {row.agent ? <Logo agent={row.agent as AgentId} small /> : <span className="eval-agent badge plain">{language === 'vi' ? 'Chỉ bench' : 'Bench only'}</span>}
-    <span className="eval-model-text"><b title={row.model}>{row.model}</b><small>{[row.agent ? names[row.agent] ?? row.agent : null, row.provider, row.identityVerified ? null : (language === 'vi' ? 'chưa xác minh' : 'unverified')].filter(Boolean).join(' · ')}</small></span>
+    {agentList.length > 0
+      ? <span className="eval-agent-logos">{agentList.map(agent => <Logo key={agent} agent={agent} small />)}</span>
+      : <span className="eval-agent badge plain">{language === 'vi' ? 'Chỉ bench' : 'Bench only'}</span>}
+    <span className="eval-model-text">
+      <b title={row.model}>{row.model}</b>
+      <small>{[
+        agentList.length > 0 ? agentList.map(agent => names[agent] ?? agent).join(' · ') : null,
+        row.provider,
+        runsLabel,
+      ].filter(Boolean).join(' · ')}</small>
+    </span>
   </span>;
 }
 
@@ -178,13 +325,12 @@ function SpeedCell({ row, language }: { row: EvalRow; language: string }) {
     : `${DASH} · ${reason}. ${effective}`;
   return <td className={`num eval-speed-cell${low ? ' is-low' : ''}`} title={title} data-label={vi ? 'tok/s' : 'tok/s'}>
     <span className="eval-tps-value">{formatTps(row.speed.outTps)}{known ? <small> tok/s</small> : null}</span>
-    {known ? <small className="eval-tps-samples">n={row.speed.samples}</small> : null}
   </td>;
 }
 
-function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, onEditPrice, compact }: {
+function RankRows({ rows, sort, onSort, onSelect, language, onEditPrice, compact }: {
   rows: EvalRow[]; sort: EvalSort; onSort: (key: EvalSortKey) => void; onSelect: (row: EvalRow) => void;
-  language: string; onSelectTask?: (taskId: string) => void; onEditPrice?: (key: string) => void; compact?: boolean;
+  language: string; onSelectTask?: (taskId: string) => void; onEditPrice?: (key: string, generic?: boolean) => void; compact?: boolean;
 }) {
   return <div className="eval-table-wrap">
     <table className={`table eval-table${compact ? ' compact' : ''}`} aria-label={language === 'vi' ? 'Bảng xếp hạng model' : 'Model ranking'}>
@@ -192,19 +338,38 @@ function RankRows({ rows, sort, onSort, onSelect, language, onSelectTask, onEdit
         <button type="button" className="eval-sort" onClick={() => onSort(column.key)}>{column.en === column.vi ? column.en : (language === 'vi' ? column.vi : column.en)}{sort.key === column.key ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button>
       </th>)}</tr></thead>
       <tbody>
-        {rows.map(row => <tr key={row.id} className="eval-row" tabIndex={0} onClick={() => onSelect(row)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(row); } }}>
-          <td className="num" data-label={language === 'vi' ? '#' : '#'}>{row.rank === null ? <span className="badge warn" title={row.warnings.join(' · ') || (language === 'vi' ? 'Chưa đủ mẫu để xếp hạng chính thức' : 'Not enough samples for an official rank')}>{language === 'vi' ? 'tạm thời' : 'provisional'}</span> : <b>{row.rank}</b>}</td>
-          <td data-label={language === 'vi' ? 'Agent / model' : 'Agent / model'}><AgentCell row={row} language={language} /></td>
-          <td className="num" data-label={language === 'vi' ? 'Điểm' : 'Score'}><span className="eval-score" title={`${row.review.scored} ${language === 'vi' ? 'lượt chấm' : 'scored reviews'}`}>{score(row.review.avgScore)}{row.review.count > 0 ? ` · ${row.review.count}` : ''}</span></td>
-          <td className="num" data-label={language === 'vi' ? 'Lỗi' : 'Defects'}>{row.review.count > 0 ? row.review.defects : DASH}</td>
-          <td className="num" data-label={language === 'vi' ? 'Thành công' : 'Success'}>{pct(row.successRate)}</td>
-          <SpeedCell row={row} language={language} />
-          <td className="num" data-label={language === 'vi' ? 'Token' : 'Tokens'}>{tok(row.tokens.total)}</td>
-          <td className="num" data-label={language === 'vi' ? 'Chi phí' : 'Cost'}>{usd(row.cost.usd)}{row.cost.basis === 'none'
-            ? onEditPrice ? <button type="button" className="eval-link eval-price-action" onClick={event => { event.stopPropagation(); onEditPrice(row.priceKey ?? row.model); }}>{language === 'vi' ? 'Đặt giá' : 'Set price'}</button> : null
-            : <small> · {row.cost.basis}</small>}</td>
-          <td className="num" data-label={language === 'vi' ? 'Tương đương API' : 'API equivalent'}>{usd(row.cost.equivalentUsd)}</td>
-        </tr>)}
+        {rows.map(row => {
+          const rawUserScore = row.userScore;
+          const hasUserScore = finite(rawUserScore);
+          const displayScore = hasUserScore
+            ? (Number.isInteger(rawUserScore) ? String(rawUserScore) : String(Math.round(rawUserScore * 10) / 10))
+            : DASH;
+          const rowIsGeneric = isGenericModelName(row.model) && (!row.priceKey || isGenericModelName(row.priceKey));
+          const editTargetKey = rowIsGeneric
+            ? (row.agent ? `${row.agent}:${row.model}` : row.model)
+            : (row.priceKey ?? row.model);
+          return <tr key={row.id} className="eval-row" tabIndex={0} onClick={() => onSelect(row)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(row); } }}>
+            <td className="num eval-rank-cell" data-label={language === 'vi' ? '#' : '#'}>{row.rank === null
+              ? <span className="badge warn eval-provisional" title={row.warnings.join(' · ') || (language === 'vi' ? 'Chưa đủ mẫu để xếp hạng chính thức' : 'Not enough samples for an official rank')}>{language === 'vi' ? 'tạm thời' : 'provisional'}</span>
+              : <b className={`eval-rank-pill${row.rank <= 3 ? ` is-top-${row.rank}` : ''}`}>{row.rank}</b>}</td>
+            <td data-label={language === 'vi' ? 'Agent / model' : 'Agent / model'}><AgentCell row={row} language={language} /></td>
+            <td className={`num ${hasUserScore ? 'eval-metric' : 'eval-metric-muted'}`} data-label={language === 'vi' ? 'Điểm' : 'Score'} title={language === 'vi' ? 'Điểm sức mạnh model tự đánh giá (chỉnh trong Sửa giá)' : 'Self-rated model strength score (edit in Edit prices)'}>{displayScore}</td>
+            <td className={`num${row.review.count > 0 ? ' eval-metric' : ' eval-metric-muted'}`} data-label={language === 'vi' ? 'Lỗi' : 'Defects'}>{row.review.count > 0 ? row.review.defects : DASH}</td>
+            <td className="num eval-metric" data-label={language === 'vi' ? 'Thành công' : 'Success'}>{pct(row.successRate)}</td>
+            <SpeedCell row={row} language={language} />
+            <td className="num eval-metric" data-label={language === 'vi' ? 'Token' : 'Tokens'} title={finite(row.tokens.total) ? `In: ${tok(row.tokens.input)} · Cache: ${tok(row.tokens.cached)} · Out: ${tok(row.tokens.output)}` : undefined}>{tok(row.tokens.total)}</td>
+            <td className="num" data-label={language === 'vi' ? 'Chi phí' : 'Cost'} title={language === 'vi' ? `Chi phí theo đơn giá (${row.cost.basis}) · đã tính ${row.cost.coverage}/${row.cost.totalRuns} lượt. Lượt thiếu hoặc sai dữ liệu input/cache/output chưa được tính.` : `Cost at configured rates (${row.cost.basis}) · ${row.cost.coverage}/${row.cost.totalRuns} runs priced. Missing or inconsistent input/cache/output is excluded.`}>
+              <span className="eval-metric">{usd(row.cost.usd)}</span>
+              {row.cost.basis === 'none'
+                ? <>{row.priceConfigured && <small className="eval-cost-sub">{language === 'vi' ? 'Chưa đủ dữ liệu token' : 'Usage incomplete'}</small>}{onEditPrice ? <button type="button" className="eval-price-link eval-price-action" onClick={event => { event.stopPropagation(); onEditPrice(editTargetKey, rowIsGeneric); }}>{row.priceConfigured ? language === 'vi' ? 'Sửa giá' : 'Edit price' : language === 'vi' ? 'Đặt giá' : 'Set price'}</button> : null}</>
+                : row.cost.basis !== 'price'
+                  ? <small className="eval-cost-sub">{row.cost.basis}</small>
+                  : null}
+              {row.cost.coverage > 0 && row.cost.coverage < row.cost.totalRuns && <small className="eval-cost-partial">{language === 'vi' ? `Chưa đầy đủ · ${row.cost.coverage}/${row.cost.totalRuns} lượt` : `Partial · ${row.cost.coverage}/${row.cost.totalRuns} runs`}</small>}
+            </td>
+            <td className="num eval-metric" data-label={language === 'vi' ? 'Tương đương API' : 'API equivalent'}>{usd(row.cost.equivalentUsd)}</td>
+          </tr>;
+        })}
       </tbody>
     </table>
     {rows.length === 0 && <p className="eval-empty-row">{language === 'vi' ? 'Không có model nào khớp bộ lọc.' : 'No model matches these filters.'}</p>}
@@ -258,7 +423,7 @@ function SpeedPanel({ rows, language }: { rows: EvalRow[]; language: string }) {
     <h4>{language === 'vi' ? 'Tốc độ (tok/s)' : 'Speed (tok/s)'}</h4>
     {measured.length === 0
       ? <p className="tablenote">{language === 'vi' ? 'Chưa có mẫu tối thiểu 5 giây.' : 'No run of at least 5 seconds yet.'}</p>
-      : <div className="eval-bars">{measured.map(row => <div className={`eval-bar-row${speedConfidence(row.speed.samples) === 'low' ? ' is-low' : ''}`} key={row.id} title={`${row.model} · n=${row.speed.samples}`}>
+      : <div className="eval-bars">{measured.map(row => <div className={`eval-bar-row${speedConfidence(row.speed.samples) === 'low' ? ' is-low' : ''}`} key={row.id} title={`${row.model} · ${row.speed.samples} ${language === 'vi' ? 'lượt' : 'runs'}`}>
         <span className="eval-bar-label">{row.model}</span>
         <span className="eval-bar-track"><i style={{ width: `${max > 0 ? row.speed.outTps! / max * 100 : 0}%` }} /></span>
         <b className="eval-bar-value">{formatTps(row.speed.outTps)}</b>
@@ -370,7 +535,9 @@ export function validatePrices(value: unknown): ModelPrices {
   return prices as ModelPrices;
 }
 
-function PricesDialog({ initialKey, onClose, onSaved, language }: { initialKey?: string | null; onClose: () => void; onSaved: () => void; language: string }) {
+function PricesDialog({ initialKey, initialGeneric, evalRows, onClose, onSaved, language }: {
+  initialKey?: string | null; initialGeneric?: boolean; evalRows: EvalRow[]; onClose: () => void; onSaved: (savedPrices: ModelPrices) => void; language: string;
+}) {
   const vi = language === 'vi';
   const [prices, setPrices] = useState<ModelPrices | null>(null);
   const [text, setText] = useState('');
@@ -386,8 +553,10 @@ function PricesDialog({ initialKey, onClose, onSaved, language }: { initialKey?:
     void api.modelPrices().then(
       result => {
         if (cancelled) return;
-        // A row without a price opens the form on its own key, pre-created so saving is one step.
-        const next = initialKey && !Object.hasOwn(result.models, initialKey)
+        const tail = initialKey?.includes(':') ? initialKey.split(':').slice(1).join(':') : initialKey;
+        const isGeneric = Boolean(initialGeneric) || (tail ? isGenericModelName(tail) : false);
+        // Named rows without a price open pre-created so saving is one step; generic placeholders stay unmapped.
+        const next = initialKey && !isGeneric && !Object.hasOwn(result.models, initialKey)
           ? upsertModelPrice(result, initialKey, { input: null, cachedInput: null, output: null })
           : result;
         setPrices(next); setText(JSON.stringify(next, null, 2)); setLoaded(true);
@@ -419,14 +588,14 @@ function PricesDialog({ initialKey, onClose, onSaved, language }: { initialKey?:
     setBusy(true);
     try {
       const result = await api.saveModelPrices(body);
-      setPrices(result); setText(JSON.stringify(result, null, 2)); setSaved(true); onSaved();
+      setPrices(result); setText(JSON.stringify(result, null, 2)); setSaved(true); onSaved(result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally { setBusy(false); }
   };
   return <Overlay label={vi ? 'Sửa giá model' : 'Edit model prices'} onClose={onClose} className="eval-prices-modal">
     <header className="eval-modal-head">
-      <div><h3>{vi ? 'Giá model' : 'Model prices'}</h3><p className="eval-muted">{vi ? 'USD trên 1 triệu token · mỗi khóa provider/model một dòng' : 'USD per million tokens · one row per provider/model key'}</p></div>
+      <div><h3>{vi ? 'Giá model' : 'Model prices'}</h3><p className="eval-muted">{vi ? 'USD trên 1 triệu token · gộp chung theo tên model, không phân biệt nguồn' : 'USD per million tokens · unified by model name across all sources'}</p></div>
       <div className="eval-prices-head-actions">
         <button type="button" className="eval-link" aria-pressed={advanced} onClick={toggleAdvanced}>{advanced ? (vi ? 'Quay lại form' : 'Back to form') : (vi ? 'Sửa JSON nâng cao' : 'Advanced JSON')}</button>
         <button type="button" className="btn ghost" onClick={onClose} aria-label={vi ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button>
@@ -436,7 +605,7 @@ function PricesDialog({ initialKey, onClose, onSaved, language }: { initialKey?:
     {error && !prices && <Notice message={error} error />}
     {prices && (advanced
       ? <textarea className="eval-json" aria-label={vi ? 'JSON giá model' : 'Model prices JSON'} value={text} onChange={event => setText(event.target.value)} spellCheck={false} />
-      : <PriceEditor key={editorKey} value={prices} onChange={next => { setPrices(next); setText(JSON.stringify(next, null, 2)); }} focusKey={initialKey ?? null} language={language} onValidityChange={setValid} />)}
+      : <PriceEditor key={editorKey} value={prices} onChange={next => { setPrices(next); setText(JSON.stringify(next, null, 2)); }} focusKey={initialKey ?? null} language={language} onValidityChange={setValid} evalRows={evalRows} />)}
     {error && prices && <p className="eval-error" role="alert">{error}</p>}
     {saved && <p className="eval-success" role="status">{vi ? 'Đã lưu giá.' : 'Prices saved.'}</p>}
     <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{vi ? 'Đóng' : 'Close'}</button><button type="button" className="btn" disabled={!prices || busy || (!advanced && !valid)} onClick={save}>{busy ? '...' : vi ? 'Lưu giá' : 'Save prices'}</button></div>
@@ -459,11 +628,22 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
   const [benchForm, setBenchForm] = useState(false);
   const [prices, setPrices] = useState(false);
   const [priceKey, setPriceKey] = useState<string | null>(null);
+  const [priceGeneric, setPriceGeneric] = useState(false);
+  const [loadedPrices, setLoadedPrices] = useState<ModelPrices | null>(null);
   const [benchVersion, setBenchVersion] = useState(0);
-  const openPrices = (key: string | null = null): void => { setPriceKey(key); setPrices(true); };
+  const openPrices = (key: string | null = null, generic = false): void => { setPriceKey(key); setPriceGeneric(generic); setPrices(true); };
+  useEffect(() => {
+    let cancelled = false;
+    void api.modelPrices().then(
+      data => { if (!cancelled) setLoadedPrices(data); },
+      () => {},
+    );
+    return () => { cancelled = true; };
+  }, []);
   const filters = { days, category: category || undefined, all: all ? 1 : undefined };
   const result = useEval(filters);
-  const rows = useMemo(() => sortEvalRows(result.data?.rows ?? [], sort), [result.data, sort]);
+  const rawRows = result.data?.rows ?? [];
+  const rows = useMemo(() => sortEvalRows(mergeEvalRowsByModel(rawRows, loadedPrices), sort), [rawRows, loadedPrices, sort]);
   const detail = useEvalDetail(selected, { days, category: category || undefined }, detailNonce);
   const categories = result.data?.categories ?? [];
   const shown = expanded ? rows : rows.slice(0, 8);
@@ -494,8 +674,8 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
           <h4 title={formula}>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
           <RankRows rows={shown} sort={sort} onSort={onSort} onSelect={setSelected} language={language} onSelectTask={onSelectTask} onEditPrice={openPrices} />
           <p className="tablenote">{language === 'vi'
-            ? 'Xếp hạng chính thức cần ≥3 run, có điểm review và model đã xác minh; dưới ngưỡng đó là “tạm thời”. Thiếu thành phần nào thì chia lại trọng số.'
-            : 'An official rank needs ≥3 runs, a reviewed score and a verified model; below that a row is “provisional”. Missing components redistribute their weight.'}</p>
+            ? 'Xếp hạng chính thức cần ≥3 run và có điểm đánh giá; dưới ngưỡng đó là “tạm thời”. Thiếu thành phần nào thì chia lại trọng số.'
+            : 'An official rank needs ≥3 runs and a reviewed score; below that a row is “provisional”. Missing components redistribute their weight.'}</p>
         </section>
         <aside className="eval-side">
           <BenchPanel rows={rows} all={all} onToggleAll={() => setAll(value => !value)} onAdd={() => setBenchForm(true)} language={language} onSelectTask={onSelectTask} onOpenPrices={() => openPrices()} key={benchVersion} />
@@ -509,6 +689,6 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
     </Overlay>}
     <DetailPanel state={detail} language={language} onSelectTask={onSelectTask} onClose={() => setSelected(null)} onRetry={() => setDetailNonce(value => value + 1)} />
     {benchForm && <BenchForm rows={rows} language={language} onClose={() => setBenchForm(false)} onSaved={() => { setBenchVersion(value => value + 1); result.retry(); }} />}
-    {prices && <PricesDialog initialKey={priceKey} language={language} onClose={() => setPrices(false)} onSaved={() => { result.retry(); setDetailNonce(value => value + 1); }} />}
+    {prices && <PricesDialog initialKey={priceKey} initialGeneric={priceGeneric} evalRows={rawRows} language={language} onClose={() => setPrices(false)} onSaved={savedPrices => { setLoadedPrices(savedPrices); result.retry(); setDetailNonce(value => value + 1); }} />}
   </div>;
 }

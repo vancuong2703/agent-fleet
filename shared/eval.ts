@@ -23,6 +23,7 @@ export interface ModelPrice {
   /** USD per million tokens; input includes cache, so subtract cached before charging. */
   input: number | null; cachedInput: number | null; output: number | null;
   billing?: 'api' | 'free' | 'included'; equivalentOf?: string; aliases?: string[];
+  userScore?: number | null;
   source?: string; updatedAt?: string | null; note?: string;
 }
 export interface CreditPrice { usdPerCredit: number | null; source?: string; updatedAt?: string | null; note?: string }
@@ -40,13 +41,17 @@ export interface EvalCost {
 export interface EvalRow {
   /** JSON.stringify([agent, provider, canonicalModel]); never collapse distinct runners. */
   id: string; model: string; agent: AgentId | null; provider: string | null;
+  agents?: AgentId[];
   identityVerified: boolean; runs: number; successRate: number | null; avgDurationMs: number | null;
   tokens: EvalTokens; speed: { outTps: number | null; totalTps: number | null; samples: number };
   review: { count: number; scored: number; avgScore: number | null; defects: number; pass: number; partial: number; fail: number };
   bench: BenchScore[]; cost: EvalCost;
+  userScore?: number | null;
   rank: number | null; rankScore: number | null; provisional: boolean; warnings: string[];
   /** Key in ModelPrices.models to edit for this row (canonical model, or the raw model when unpriced). Filled by server/eval.ts. */
   priceKey?: string | null;
+  /** A price exists but incomplete usage may still prevent a full estimate. */
+  priceConfigured?: boolean;
 }
 export interface EvalFilters { days?: number; category?: string; all?: number }
 export interface EvalResponse {
@@ -57,14 +62,32 @@ export interface EvalDaily { day: string; tokens: EvalTokens; costUsd: number | 
 /** GET /api/eval/model?agent=&provider=&model=&days=&category=; day is usage attribution day, not precise hourly billing. */
 export interface EvalDetail { row: EvalRow; reviews: TaskReview[]; daily: EvalDaily[] }
 
-export function canonicalModel(model: string, prices: ModelPrices): string {
-  if (Object.hasOwn(prices.models, model)) return model;
-  return Object.entries(prices.models).find(([, price]) => price.aliases?.includes(model))?.[0] ?? model;
+export function isGenericModelName(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return m === 'unknown' || m === 'auto' || m === 'dsh-profile' || m.startsWith('qmodel_');
+}
+const finite = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+export function hasConfiguredPrice(price: ModelPrice | undefined): boolean {
+  if (!price) return false;
+  return finite(price.input) || finite(price.cachedInput) || finite(price.output) || finite(price.userScore) || Boolean(price.equivalentOf?.trim());
+}
+export function canonicalModel(model: string, prices: ModelPrices, agent?: AgentId | null): string {
+  if (agent) {
+    const scoped = `${agent}:${model}`;
+    if (Object.hasOwn(prices.models, scoped)) return scoped;
+    const scopedAlias = Object.entries(prices.models).find(([, price]) => price.aliases?.includes(scoped))?.[0];
+    if (scopedAlias !== undefined) return scopedAlias;
+  }
+  const bareAlias = Object.entries(prices.models).find(([, price]) => price.aliases?.includes(model))?.[0];
+  if (bareAlias !== undefined) return bareAlias;
+  if (Object.hasOwn(prices.models, model) && (!isGenericModelName(model) || hasConfiguredPrice(prices.models[model]))) {
+    return model;
+  }
+  return model;
 }
 export function evalIdentity(agent: AgentId | null, provider: string | null, model: string): string {
   return JSON.stringify([agent, provider, model]);
 }
-const finite = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 export function median(values: readonly number[]): number | null {
   const sorted = values.filter(finite).slice().sort((a, b) => a - b);
   if (!sorted.length) return null;
@@ -88,24 +111,30 @@ export function estimateCost(tokens: EvalTokens, price: ModelPrice | undefined):
   if (parts.some(([count, rate]) => count > 0 && !finite(rate))) return null;
   return parts.reduce((sum, [count, rate]) => sum + count * (rate ?? 0), 0) / 1_000_000;
 }
-/** Public API replacement value, independent of reported charges or plan credits. */
-export function estimateMarketCost(tokens: EvalTokens, model: string, prices: ModelPrices): number | null {
-  if (tokens.cached !== null && !finite(tokens.cached)) return null;
+/** Explicit rates win; an equivalent is only a fallback for legacy/unpriced routes. */
+export function resolveMarketPrice(model: string, prices: ModelPrices, agent?: AgentId | null): ModelPrice | undefined {
   const seen = new Set<string>();
-  let current = canonicalModel(model, prices);
+  let current = canonicalModel(model, prices, agent);
   while (Object.hasOwn(prices.models, current)) {
-    if (seen.has(current)) return null;
+    if (seen.has(current)) return undefined;
     seen.add(current);
     const price = prices.models[current];
+    const legacy = price.billing === 'free' || price.billing === 'included';
+    const rates = [price.input, price.cachedInput, price.output];
+    if (rates.some(rate => finite(rate) && rate > 0) || !legacy && rates.some(finite)) return price;
     if (price.equivalentOf !== undefined) {
-      current = canonicalModel(price.equivalentOf, prices);
+      current = canonicalModel(price.equivalentOf, prices, agent);
       continue;
     }
-    // A free/included charge alone gives no public per-token replacement price.
-    if (price.billing === 'free' || price.billing === 'included') return null;
-    return estimateCost(tokens, price);
+    return legacy ? undefined : price;
   }
-  return null;
+  return undefined;
+}
+/** Market value never becomes free because of a CLI charge or legacy billing flag. */
+export function estimateMarketCost(tokens: EvalTokens, model: string, prices: ModelPrices, agent?: AgentId | null): number | null {
+  if (tokens.cached !== null && !finite(tokens.cached)) return null;
+  const price = resolveMarketPrice(model, prices, agent);
+  return price ? estimateCost(tokens, { ...price, billing: 'api' }) : null;
 }
 /** Components are already normalized to [0,1]. Missing components redistribute weights. */
 export function rankScore(components: Partial<Record<keyof RankWeights, number | null>>, weights: RankWeights = DEFAULT_RANK_WEIGHTS): number | null {

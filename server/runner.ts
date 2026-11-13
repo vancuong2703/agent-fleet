@@ -5,9 +5,8 @@ import type { Readable } from 'node:stream';
 import type { ErrorCategory, FleetEvent } from '../shared/types.js';
 import type { AgentAdapter, HeadlessSpec } from './adapters/types.js';
 import { configuredModel, withMetadata } from './adapters/metadata.js';
-import { killTree } from './process.js';
+import { killTree, cleanupProcessTree } from './process.js';
 import { codexDefaultModel } from './model-list.js';
-import { createQoderMeter } from './token-meter.js';
 import { parseJsonRecord } from './adapters/util.js';
 
 export interface RunOutcome {
@@ -158,6 +157,7 @@ export async function runAttempt(o: {
     verbatimArguments = false,
   ): Promise<{ code: number | null; error: Error | null }> {
     let childError: Error | null = null;
+    const startedAt = Date.now();
     const child = spawn(spec.cmd, spec.args, {
       cwd: path.win32.resolve(o.cwd),
       // Some CLIs (opencode) take PWD over the real cwd; the server's own PWD would point elsewhere.
@@ -243,6 +243,12 @@ export async function runAttempt(o: {
       flushStderr();
     }
     await killing;
+    // OpenCode's launcher can exit before its local server/MCP children do.
+    // Reap only descendants born in this attempt, before a check or done status.
+    if (reportSpawn && o.adapter.id === 'opencode' && child.pid !== undefined) {
+      try { await cleanupProcessTree(child.pid, startedAt); }
+      catch (error) { childError ??= new Error(`OpenCode process cleanup failed: ${(error as Error).message}`); }
+    }
     return { code: childError ? null : code, error: childError };
   }
 
@@ -268,7 +274,7 @@ export async function runAttempt(o: {
       throw new Error(`Brief quá dài cho dòng lệnh của ${o.adapter.id} (giới hạn ~32k ký tự trên Windows)`);
     }
     const parse = withMetadata(o.adapter.createParser(), o.adapter.id);
-    const meter = o.adapter.id === 'qodercli' ? createQoderMeter(o.brief) : null;
+    const meter = o.adapter.id === 'qodercli' ? (await import('./token-meter.js')).createQoderMeter(o.brief) : null;
     const result = await execute(spec, (line, stream) => {
       // Qoder's result is a run aggregate, not another per-model delta.
       const aggregate = o.adapter.id === 'qodercli' && parseJsonRecord(line)?.type === 'result';

@@ -45,6 +45,23 @@ test('sorts by column and sends the day window and category to the API', async (
   await expect.poll(() => stub.calls?.at(-1)?.get('category')).toBe('ui');
 });
 
+test('shows the self-rated score as a plain single number and hides unverified tags', async ({ page }) => {
+  const row = evalRow(0, { userScore: 85, identityVerified: false, review: { ...evalRow(0).review, count: 3, scored: 1, avgScore: 9, defects: 0 } });
+  const unrated = evalRow(1, { userScore: null, identityVerified: false });
+  await stubEval(page, { list: [row, unrated] });
+  await openEvaluate(page);
+  const firstRow = page.locator('.eval-table tbody tr').first();
+  const scoreCell = firstRow.locator('td').nth(2);
+  await expect(scoreCell).toHaveText('85');
+  await expect(scoreCell.locator('.eval-score-pill, .eval-score-bar')).toHaveCount(0);
+  await expect(firstRow).not.toContainText(/chưa xác minh|unverified/i);
+  await expect(page.locator('.eval-table tbody tr').nth(1).locator('td').nth(2)).toHaveText('—');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width: 1920, height: 1010 }); await setTheme(page, theme);
+    await page.screenshot({ path: `.tmp/usage-layout-qa/score-1920-${theme}.png`, fullPage: true });
+  }
+});
+
 test('unused bench-only models are hidden by default and shown on request', async ({ page }) => {
   const stub: EvalStub = {};
   await stubEval(page, stub);
@@ -106,7 +123,7 @@ test('edits model prices as JSON and reports a validation error before saving', 
   await expect.poll(() => stub.calls!.length).toBeGreaterThan(readsBeforeSave);
 });
 
-test('a single measured run reads as weak speed with its sample count', async ({ page }) => {
+test('a single measured run reads as weak speed without n=x clutter', async ({ page }) => {
   const list = rows();
   list[0] = evalRow(0, { speed: { outTps: 63.04, totalTps: 100, samples: 1 } });
   await stubEval(page, { list });
@@ -114,7 +131,8 @@ test('a single measured run reads as weak speed with its sample count', async ({
   const cell = page.locator('.eval-table tbody tr').first().locator('.eval-speed-cell');
   await expect(cell).toHaveClass(/is-low/);
   await expect(cell).toContainText('63 tok/s');
-  await expect(cell).toContainText('n=1');
+  await expect(cell).not.toContainText('n=');
+  await expect(cell).toHaveAttribute('title', /1 lần chạy|1 measured run/);
 });
 
 test('enters a per-model price in the form and turns the blank cost cell into a priced estimate', async ({ page }) => {
@@ -141,7 +159,7 @@ test('enters a per-model price in the form and turns the blank cost cell into a 
   const body = stub.pricePuts![0] as { models: Record<string, unknown> };
   expect(body.models[key]).toMatchObject({ input: 0.3, cachedInput: 0.006, output: 1.2, billing: 'api' });
   await expect(costCell).toContainText('$0.27');
-  await expect(costCell).toContainText('price');
+  await expect(costCell).not.toContainText('Đặt giá');
   for (const [width, theme] of [[375, 'light'], [1440, 'dark']] as const) {
     await page.setViewportSize({ width, height: 900 });
     await setTheme(page, theme);
@@ -181,7 +199,7 @@ test('offers helpful commands when there is no evaluation data yet', async ({ pa
 test('fits one window on desktop and never scrolls sideways on mobile', async ({ page }) => {
   await stubEval(page);
   await openEvaluate(page);
-  for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
+  for (const [width, height] of [[1920, 1010], [1440, 900], [1280, 720]] as const) {
     await page.setViewportSize({ width, height });
     const overflow = await page.locator('.compare-page').evaluate(el => el.scrollHeight - el.clientHeight);
     expect(overflow, `page scroll at ${width}x${height}`).toBeLessThanOrEqual(1);

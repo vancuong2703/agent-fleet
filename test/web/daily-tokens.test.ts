@@ -284,5 +284,8 @@ describe('DailyTokenChart component rendering', () => {
     expect(html).toContain('is-today');
     expect(html).toContain('Tổng 7 ngày');
     expect(html).toContain('Xem dữ liệu');
+    expect(html).not.toContain('token-today-badge');
+    expect(html).toContain('token-today-breakdown');
+    expect(html).toContain('Hôm nay: 12K vào · 3K ra');
   });
 });

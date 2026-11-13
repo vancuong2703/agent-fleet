@@ -125,5 +125,6 @@ test('Evaluate ranks the models returned by the eval API', async ({ page }) => {
   await page.getByRole('button', { name: 'Đánh giá', exact: true }).click();
   const row = page.locator('.eval-table tbody tr').first();
   await expect(row).toContainText('gpt-6.1-sol');
-  await expect(row).toContainText('8.0');
+  // The evaluation fixture and shipped score column use the 0–100 scale.
+  await expect(row).toContainText('85');
 });

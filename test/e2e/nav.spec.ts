@@ -62,10 +62,19 @@ test('navigation marks exactly one current page and switches language consistent
   await openJobs(page);
   await expect(nav.getByRole('button', { name: 'Công việc', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-  await page.getByRole('button', { name: 'EN', exact: true }).click();
+  const modal = page.locator('.appearance-popover');
+  await page.locator('.appearance-trigger').click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'EN', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Jobs', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('group', { name: 'Job status' }).getByRole('button', { name: 'Review', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'VI', exact: true }).click();
+  await page.locator('.appearance-trigger').click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'VI', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Công việc', exact: true })).toBeVisible();
 });
 
@@ -102,7 +111,7 @@ test('job tabs are keyboard operated, wrap arrows and ignore shortcuts in an inp
 });
 
 test('palette opens, filters, navigates and Escape restores the prior focused control', async ({ page }) => {
-  await page.getByRole('button', { name: 'VI', exact: true }).focus();
+  await page.locator('.appearance-trigger').focus();
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Ô lệnh nhanh' });
   const input = palette.getByRole('combobox', { name: 'Tìm lệnh' });
@@ -111,10 +120,10 @@ test('palette opens, filters, navigates and Escape restores the prior focused co
   await page.keyboard.press('Enter');
   await expect(palette).toBeHidden();
   await expect(page.getByRole('button', { name: 'Đánh giá', exact: true })).toHaveAttribute('aria-current', 'page');
-  await page.getByRole('button', { name: 'VI', exact: true }).focus();
+  await page.locator('.appearance-trigger').focus();
   await page.keyboard.press('Control+k'); await expect(palette).toBeVisible();
   await page.keyboard.press('Escape'); await expect(palette).toBeHidden();
-  await expect(page.getByRole('button', { name: 'VI', exact: true })).toBeFocused();
+  await expect(page.locator('.appearance-trigger')).toBeFocused();
 });
 
 test('palette jumps to a job and lists an action for each real CLI', async ({ page }) => {

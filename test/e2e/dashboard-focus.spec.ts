@@ -96,7 +96,12 @@ test.describe('Agent CLI Card Separation and Spotlight Focus', () => {
   test('focusing any card (including Antigravity CLI in EN and VI) causes zero layout shift on all cards', async ({ page }) => {
     const pages: Array<[string, (page: Page) => Promise<void>]> = [['.agents-page', openAgents], ['.dashboard-page', openDashboard]];
     for (const lang of ['en', 'vi'] as const) {
-      await page.getByRole('button', { name: lang.toUpperCase(), exact: true }).click();
+      await page.locator('.appearance-trigger').click();
+      const modal = page.locator('.appearance-popover');
+      await expect(modal).toBeVisible();
+      await modal.getByRole('button', { name: lang.toUpperCase(), exact: true }).click();
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeHidden();
       for (const [scope, open] of pages) {
         await open(page);
         // Ensure no card is focused initially

@@ -101,10 +101,12 @@ interface RunInfo {
   ledger: ModelUsageLedger;
   /** Historical raw JSON is parsed at most once per run to seed missing metadata. */
   rawSeeded: boolean;
+  hasModel: boolean;
+  hasUsage: boolean;
 }
 
 function emptyInfo(): RunInfo {
-  return { lastSeq: 0, activity: 'Chờ agent', lastEventAt: null, ledger: new ModelUsageLedger(), rawSeeded: false };
+  return { lastSeq: 0, activity: 'Chờ agent', lastEventAt: null, ledger: new ModelUsageLedger(), rawSeeded: false, hasModel: false, hasUsage: false };
 }
 
 function trackModel(info: RunInfo, event: Extract<FleetEvent, { kind: 'model' }>): void {
@@ -116,8 +118,8 @@ function applyEvent(info: RunInfo, stored: StoredEvent): void {
   info.lastSeq = stored.seq;
   const event = stored.event;
   info.lastEventAt = stored.ts;
-  if (event.kind === 'model') trackModel(info, event);
-  else if (event.kind === 'usage') info.ledger.addUsage(event);
+  if (event.kind === 'model') { info.hasModel = true; trackModel(info, event); }
+  else if (event.kind === 'usage') { info.hasUsage = true; info.ledger.addUsage(event); }
   switch (event.kind) {
     case 'message': info.activity = String(event.text ?? '').slice(0, 300); break;
     case 'command': info.activity = `${event.exitCode === undefined ? 'Chạy' : 'Đã chạy'}: ${String(event.cmd ?? '')}`.slice(0, 300); break;
@@ -177,7 +179,7 @@ export class Observability {
   constructor(private readonly store: Store, private readonly bus: Bus, directory?: string) {
     this.directory = directory ?? dataDir();
     try { this.version = String(JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version); }
-    catch { this.version = '2.7.18'; }
+    catch { this.version = '2.7.33'; }
     this.restore();
   }
 
@@ -243,8 +245,12 @@ export class Observability {
     if (info) return info;
     info = emptyInfo();
     this.info.set(runId, info);
-    for (const event of this.store.readEvents(runId)) applyEvent(info, event);
+    for (const event of this.historyEvents(runId)) applyEvent(info, event);
     return info;
+  }
+
+  private historyEvents(runId: string): Iterable<StoredEvent> {
+    return this.store.iterateEvents?.(runId) ?? this.store.readEvents(runId);
   }
 
   /**
@@ -255,12 +261,11 @@ export class Observability {
   private seedRaw(info: RunInfo, run: Run): void {
     if (info.rawSeeded) return;
     info.rawSeeded = true;
-    const stored = this.store.readEvents(run.id);
-    const hasModel = stored.some((entry) => entry.event.kind === 'model');
-    const hasUsage = stored.some((entry) => entry.event.kind === 'usage');
+    const hasModel = info.hasModel;
+    const hasUsage = info.hasUsage;
     if (hasModel && hasUsage) return;
     const parse = withMetadata(getAdapter(run.agent).createParser(), run.agent);
-    for (const entry of stored) {
+    for (const entry of this.historyEvents(run.id)) {
       if (entry.event.kind !== 'raw') continue;
       for (const event of parse(entry.event.text, entry.event.stream)) {
         if (event.kind === 'model' && !hasModel) trackModel(info, event);

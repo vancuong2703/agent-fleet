@@ -70,3 +70,40 @@ test('legacy checks without structured models remain readable and do not fabrica
   await expect(codex).not.toContainText('0%');
   await expect(codex).not.toContainText('undefined');
 });
+
+test('Agent CLI fits all 5 cards on one row at 1920x1010 without clipping or vertical scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1010 });
+  const base = dashboardFixture();
+  const fiveTools: DashboardSnapshot = {
+    ...base,
+    tools: [
+      ...base.tools,
+      { agent: 'dsh', title: 'DeepSeek Harness', installed: true, configuredBin: null, suggestions: [], lastCheck: null },
+    ],
+  };
+  await stubDashboard(page, fiveTools);
+  await login(page);
+  await openAgents(page);
+  const metrics = await page.locator('.agents-page').evaluate(root => {
+    const zones = root.querySelector('.zones')!;
+    const cards = [...zones.querySelectorAll('.card')] as HTMLElement[];
+    const tops = cards.map(el => Math.round(el.getBoundingClientRect().top));
+    const clippedCards = cards.filter(el => el.scrollHeight > el.clientHeight + 1).map(el => el.getAttribute('data-tool'));
+    return {
+      columns: getComputedStyle(zones).gridTemplateColumns.split(' ').length,
+      cardCount: cards.length,
+      distinctRows: new Set(tops).size,
+      docOverflow: document.documentElement.scrollWidth - innerWidth,
+      pageScrollY: root.scrollHeight - root.clientHeight,
+      pageScrollX: root.scrollWidth - root.clientWidth,
+      clippedCards,
+    };
+  });
+  expect(metrics.cardCount).toBe(5);
+  expect(metrics.columns).toBe(5);
+  expect(metrics.distinctRows).toBe(1);
+  expect(metrics.docOverflow).toBeLessThanOrEqual(0);
+  expect(metrics.pageScrollY).toBeLessThanOrEqual(1);
+  expect(metrics.pageScrollX).toBeLessThanOrEqual(1);
+  expect(metrics.clippedCards).toEqual([]);
+});

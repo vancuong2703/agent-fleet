@@ -85,28 +85,31 @@ export function QuotaOverview({ tools, onOpen }: { tools: DashboardTool[]; onOpe
         const valueText = head.value === null
           ? t('no quota data', 'chưa có dữ liệu hạn mức')
           : head.unit === '%' ? `${Math.round(head.value)}% ${t('remaining', 'còn lại')}` : `${amount} ${t('credit', 'credit')}`;
+        const dotClass = head.value === null && health === 'ok' ? 'dot plain' : health === 'ok' ? 'dot' : `dot ${health}`;
         return (
           <button
             type="button"
             key={tool.agent}
-            className={`quota-tile ${head.tone}`}
+            className={`quota-tile ${head.tone}${head.value === null ? ' is-empty-quota' : ''}`}
             onClick={() => onOpen(tool.agent)}
             aria-label={`${agentNames[tool.agent]} ${valueText}, ${t('open Agent CLI', 'mở Agent CLI')}`}
           >
             <span className="quota-head">
               <Logo agent={tool.agent} small />
               <span className="quota-name">{agentNames[tool.agent]}</span>
-              <span className={`dot ${health === 'ok' ? '' : health}`} role="img" aria-label={healthWord} title={healthWord} />
+              <span className={dotClass} role="img" aria-label={healthWord} title={healthWord} />
             </span>
             <span className="quota-figure">
               <span className="quota-value">{amount}</span>
               {head.unit === 'credits' && head.value !== null && <span className="quota-unit">{t('credit', 'credit')}</span>}
             </span>
-            <span className="quota-label" title={head.label}>{head.label}</span>
             {head.unit === '%' && head.value !== null && (
               <span className="quota-bar" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, head.value))}%` }} /></span>
             )}
-            {reset && <span className="quota-reset">↻ {reset}</span>}
+            <span className="quota-meta">
+              <span className="quota-label" title={head.label}>{head.label}</span>
+              {reset && <span className="quota-reset" title={head.resetAt ?? undefined}>↻ {reset}</span>}
+            </span>
           </button>
         );
       })}

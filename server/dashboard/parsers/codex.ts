@@ -10,6 +10,17 @@ export function parseCodexStatus(results: CommandProbeResult[], redact: (text: s
   const { result, source, add, text: raw } = createParseContext(results, redact);
   const text = stripVTControlCharacters(raw);
   result.quotaWindows = [];
+  const rpc = results.find(row => row.ok && row.command === 'codex app-server account/rateLimits/read');
+  if (rpc) {
+    try {
+      const data = JSON.parse(rpc.stdout) as { windows: NonNullable<typeof result.quotaWindows>; credits: number | null };
+      if (!Array.isArray(data.windows)) throw new Error('Unsupported quota response');
+      result.quotaWindows = data.windows;
+      const primary = data.windows.find(row => row.group === 'Codex' && row.window === '5h');
+      if (primary) result.quota = { remaining: primary.remainingPct, unit: 'percent', resetAt: primary.resetAt ?? null, source: rpc.command, reason: null };
+      if (data.credits !== null) result.credits = { remaining: data.credits, unit: 'credits', resetAt: null, source: rpc.command, reason: null };
+    } catch { /* Unsupported response stays unknown. */ }
+  }
   const { details } = result;
   let { account, quota, credits } = result;
   {

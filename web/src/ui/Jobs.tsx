@@ -63,11 +63,8 @@ function groupSummary(counts: JobGroup['counts'], t: (en: string, vi: string) =>
   }).join(' · ');
 }
 
-export function Status({ task }: { task: Task }) {
-  const { t } = useLanguage();
-  const label = task.status === 'review' ? t('Review', 'Chờ duyệt') : task.status === 'done' ? t('Done', 'Hoàn tất') : task.status === 'merged' ? t('Merged', 'Đã merge') : task.status === 'running' ? t('Running', 'Đang chạy') : task.status === 'queued' ? t('Queued', 'Đang chờ') : task.status === 'taken_over' ? t('Waiting', 'Tiếp quản') : task.status === 'failed' ? t('Failed', 'Lỗi') : task.status;
-  return <span className={`badge ${statusTone(task.status)}`}>{label}</span>;
-}
+export { Status } from './JobStatus.js';
+import { Status } from './JobStatus.js';
 
 /** Outcome of the latest run, shown beside the Review badge. */
 export function RunResultChip({ task, run }: { task: Task; run: Run | null | undefined }) {
@@ -107,6 +104,7 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = tr
   const measured = usage?.measured === true;
   const tokenText = totalTokens === null ? '—' : `${measured ? '≈' : ''}${compact(totalTokens)} token`;
   const model = latest?.model ?? usage?.model ?? '—';
+  const effort = latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || null);
   const running = entry.status === 'running';
   // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
   const assigned = assignedAt(entry.createdAt, now ?? Date.now());
@@ -117,9 +115,9 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = tr
     </td>
     <td className="job-name">
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
-      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · ${tokenText}`}>
+      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · thinking ${effort ?? t('CLI default', 'mặc định CLI')} · ${tokenText}`}>
         {/* Model first so a narrow list never clips it; the batch header already names the plan when grouped. */}
-        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-thinking" title={t("Thinking level", "Mức thinking")}> · thinking {effort ?? t("CLI default", "mặc định CLI")}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
       </span>
     </td>
     <td className="status-cell">
@@ -346,7 +344,7 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
       <div className="detail-top">
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
         <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span></p>
-        <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
+        <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code><span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
         <div className="detail-title"><h2>{task.title}</h2><Status task={task} /><RunResultChip task={task} run={latest} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
         {task.status === 'running' && <ProgressLine row={taskObservation} />}

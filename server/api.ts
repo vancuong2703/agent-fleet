@@ -24,10 +24,11 @@ import { leaderGuide } from './leader-guide.js';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-data.js';
 import { summarizeTaskUsage } from '../shared/model-data.js';
-import { configuredModel } from './adapters/metadata.js';
+import { configuredModel, applyModelArg } from './adapters/metadata.js';
 import { codexDefaultModel, listAgentModels } from './model-list.js';
 import { readModelPrefs, updateModelPref } from './model-catalog.js';
 import { calibratedRates } from './calibration.js';
+import { reasoningOptions, applyReasoningArg } from './reasoning.js';
 import { usageDay } from './usage-recorder.js';
 import { registerEvalRoutes } from './eval-api.js';
 import { registerUsageReportRoutes } from './usage-report-api.js';
@@ -38,6 +39,7 @@ const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };
 const agent = { type: 'string', enum: agentIds };
 const model = { type: 'string', minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$' };
+const reasoningEffort = { anyOf: [{ type: 'string', enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }, { type: 'null' }] };
 const nonnegativeInteger = { type: 'integer', minimum: 0 };
 const commandOptionsSchema = {
   commandPolicy: { type: 'string', enum: ['ask', 'check-only', 'auto'] },
@@ -85,7 +87,9 @@ export function createPtyResolver(store: Store): PtyResolver {
       bin: cfg.bin,
       cwd: task.worktreePath,
       sessionId: run?.sessionId ?? null,
+      model: run?.model ?? null,
     });
+    spec.args = applyReasoningArg(task.agent, applyModelArg(spec.args, run?.model ?? null), run?.reasoningEffort, run?.model ?? null);
     const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath).args : spec.args;
     return { cmd: spec.cmd, args, cwd: task.worktreePath };
   };
@@ -175,7 +179,7 @@ export function buildServer(o: {
 
   // Register routes after the websocket plugin so upgrades use its lifecycle hooks.
   app.register(async (routes) => {
-    const modelParams = objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode'] }, model }, ['id']);
+    const modelParams = objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] }, model }, ['id']);
     const modelsFor = async (id: DashboardAgent, refresh = false): Promise<AgentModelList> => {
       const cfg = getAdapterConfig(id, loadConfig());
       const list = await listAgentModels(id, cfg.bin ?? '', { refresh });
@@ -203,6 +207,13 @@ export function buildServer(o: {
     routes.get<{ Params: { id: DashboardAgent }; Querystring: { refresh?: string } }>('/api/agents/:id/models', {
       schema: { params: modelParams, querystring: objectSchema({ refresh: { type: 'string', enum: ['0', '1'] } }) },
     }, async request => modelsFor(request.params.id, request.query.refresh === '1'));
+    routes.get<{ Params: { id: DashboardAgent }; Querystring: { model?: string } }>('/api/agents/:id/reasoning', {
+      schema: { params: objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] } }, ['id']), querystring: objectSchema({ model }) },
+    }, async request => {
+      const cfg = getAdapterConfig(request.params.id, loadConfig());
+      const selected = request.query.model ?? configuredModel(cfg.extraArgs) ?? (request.params.id === 'codex' ? await codexDefaultModel() : null);
+      return reasoningOptions(request.params.id, cfg.bin ?? '', selected);
+    });
     const rates = { anyOf: [objectSchema({ credit: { type: 'number', minimum: 0 }, pct5h: { type: 'number', minimum: 0 }, pctWeek: { type: 'number', minimum: 0 } }), { type: 'null' }] };
     routes.patch<{ Params: { id: DashboardAgent; model: string }; Body: { pinned?: boolean; hidden?: boolean; rate?: ModelRates | null; rates?: ModelRates | null } }>('/api/agents/:id/models/:model', {
       preValidation: validateModelPrefBody,
@@ -265,7 +276,7 @@ export function buildServer(o: {
 
     routes.post<{ Body: Parameters<TaskService['run']>[0] }>('/api/tasks', {
       preValidation: validateModelBody,
-      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, model, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
+      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, model, reasoningEffort, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
     }, async (request) => service.run(request.body));
     routes.get<{ Querystring: { planId?: string; status?: TaskStatus } }>('/api/tasks', {
       schema: { querystring: objectSchema({ planId: nonempty, status: { type: 'string', enum: statuses } }) },
@@ -297,7 +308,7 @@ export function buildServer(o: {
     for (const action of ['retry', 'continue']) {
       routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>(`/api/tasks/:id/${action}`, {
         preValidation: validateModelBody,
-        schema: { body: objectSchema({ agent, note: text, model, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
+        schema: { body: objectSchema({ agent, note: text, model, reasoningEffort, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
       }, async (request) => service.retry(request.params.id, request.body));
     }
     for (const [action, method] of [

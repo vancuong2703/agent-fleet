@@ -17,20 +17,42 @@ async function createFakeTask(page: Page, title: string) {
   return task;
 }
 
+async function openSettings(page: Page) {
+  const modal = page.locator('.appearance-popover');
+  if (!(await modal.isVisible())) {
+    await page.locator('.appearance-trigger').click();
+    await expect(modal).toBeVisible();
+  }
+  return modal;
+}
+
+async function closeSettings(page: Page) {
+  const modal = page.locator('.appearance-popover');
+  if (await modal.isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+  }
+}
+
 test('the single theme control cycles light, dark, system and persists the preference', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const theme = page.getByRole('button', { name: 'Giao diện', exact: true });
+  let modal = await openSettings(page);
+  const theme = modal.getByRole('button', { name: 'Giao diện', exact: true });
   await expect(theme).toHaveCount(1);
   await expect(theme).toContainText('Sáng');
   await theme.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await closeSettings(page);
   await page.reload();
-  await expect(theme).toContainText('Tối');
+  modal = await openSettings(page);
+  const reloadedTheme = modal.getByRole('button', { name: 'Giao diện', exact: true });
+  await expect(reloadedTheme).toContainText('Tối');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await theme.click();
-  await expect(theme).toContainText('Hệ thống');
+  await reloadedTheme.click();
+  await expect(reloadedTheme).toContainText('Hệ thống');
+  await closeSettings(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await page.evaluate(() => localStorage.getItem('fleet.theme'))).toBe('system');
@@ -46,7 +68,9 @@ test('desktop restores its native theme and sends updated preferences to the hos
   });
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  const modal = await openSettings(page);
+  await modal.getByRole('button', { name: 'Giao diện', exact: true }).click();
+  await closeSettings(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await page.evaluate(() => (window as unknown as { nativeThemeMessages: unknown[] }).nativeThemeMessages)).toContainEqual({ type: 'fleet:set-theme', theme: 'system' });
@@ -67,7 +91,8 @@ test('dashboard is the default entry and never runs CLI checks on open', async (
 
 test('hardware toggle changes the actual widget and view style survives reload', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 940 });
-  const hardware = page.getByRole('button', { name: 'Phần cứng', exact: true });
+  const modal = await openSettings(page);
+  const hardware = modal.getByRole('button', { name: 'Phần cứng', exact: true });
   await expect(page.locator('#resStrip')).toBeVisible();
   await hardware.click();
   await expect(hardware).toHaveAttribute('aria-pressed', 'false');
@@ -75,9 +100,9 @@ test('hardware toggle changes the actual widget and view style survives reload',
   await hardware.click();
   await expect(page.locator('#resStrip')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'plain');
-  await page.getByRole('button', { name: 'Diện mạo', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Tuỳ chỉnh diện mạo' }).getByRole('button', { name: 'Giấy ấm', exact: true }).click();
+  await modal.getByRole('button', { name: 'Giấy ấm', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
+  await closeSettings(page);
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'warm');
   await setTheme(page, 'dark');

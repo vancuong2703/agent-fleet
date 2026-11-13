@@ -6,6 +6,7 @@ import type { AgentModelList } from '../../../shared/model-data.js';
 import { api, type AgentInfo } from '../api.js';
 import { appStrings } from '../strings.js';
 import { Icon } from './Icon.js';
+import { ThinkingPicker } from './ThinkingPicker.js';
 import { ModelPicker } from './ModelPicker.js';
 
 /** The composer runs as a two-step assistant: pick the project, then hand over the work. */
@@ -145,6 +146,7 @@ export function composerTaskBody(input: {
   commandPolicy?: 'ask' | 'check-only' | 'auto';
   allowedCommands?: string[];
   model?: string | null;
+  reasoningEffort?: string | null;
 }): Parameters<typeof api.createTask>[0] {
   const body: Parameters<typeof api.createTask>[0] = {
     planId: input.planId,
@@ -159,6 +161,7 @@ export function composerTaskBody(input: {
   }
   const model = input.model?.trim();
   if (model) body.model = model;
+  if (input.reasoningEffort) body.reasoningEffort = input.reasoningEffort;
   return body;
 }
 
@@ -183,6 +186,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   const [commandPolicy, setCommandPolicy] = useState<'ask' | 'check-only' | 'auto'>('auto');
   const [allowedCommands, setAllowedCommands] = useState('');
   const [model, setModel] = useState<string | null>(null);
+  const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
   const [modelList, setModelList] = useState<AgentModelList | null>(null);
   const [modelLoading, setModelLoading] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -212,6 +216,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   useEffect(() => {
     let active = true;
     setModel(null);
+    setReasoningEffort(null);
     setModelList(null);
     setModelError(null);
     setModelLoading(true);
@@ -328,7 +333,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       }
       saveComposerPrefs({ agent, planId: targetId });
       const allowed = allowedCommands.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      const task = await api.createTask(composerTaskBody({ planId: targetId, agent, title: title.trim(), brief, checkCmd: check.trim() || undefined, commandPolicy, allowedCommands: allowed, model }));
+      const task = await api.createTask(composerTaskBody({ planId: targetId, agent, title: title.trim(), brief, checkCmd: check.trim() || undefined, commandPolicy, allowedCommands: allowed, model, reasoningEffort }));
       onCreated(task);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -382,7 +387,8 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       {step === 1 ? <>
         <div className="form-row"><label className="field">{t("Project / plan", "Dự án / plan")}<select ref={planRef} aria-label={t("Project / plan", "Dự án / plan")} value={planId} onChange={(event) => cancelValidationForPlanChange(event.target.value)}>{plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}{planId !== NEW_PLAN && !plans.some((plan) => plan.id === planId) && <option value={planId}>{planName || planId}</option>}<option value={NEW_PLAN}>{t("+ Create a plan", "+ Tạo plan mới")}</option></select></label><label className="field">Agent<select aria-label="Agent" value={agent} onChange={(event) => setAgent(event.target.value as AgentId)}>{choices.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}{entry.ok ? '' : ' · chưa sẵn sàng'}</option>)}{!choices.some((entry) => entry.id === agent) && <option value={agent}>{agent}</option>}</select></label></div>
         <div className="composer-agent-check" style={rowStyle}><span className={`status-badge ${badge.className}`} role="status">{badge.label}</span><span className="small-note" style={inlineNoteStyle}>{agents.length ? t("From the latest manual check.", "Từ lần kiểm tra thủ công gần nhất.") : t("No CLI check run yet.", "Chưa chạy kiểm tra CLI.")}</span><button type="button" className="text-button" onClick={() => void detect()} disabled={detecting}>{detecting ? t("Checking…", "Đang kiểm tra...") : 'Kiểm tra agent'}</button>{selected && !selected.ok && selected.reason && <span className="small-note" style={inlineNoteStyle}>{selected.reason}</span>}</div>
-        <ModelPicker agent={agent} list={modelList} value={model} onChange={setModel} loading={modelLoading} error={modelError} onRefresh={refreshModels} />
+        <ModelPicker agent={agent} list={modelList} value={model} onChange={value => { setModel(value); setReasoningEffort(null); }} loading={modelLoading} error={modelError} onRefresh={refreshModels} />
+        <ThinkingPicker agent={agent} model={model ?? modelList?.defaultModel ?? null} value={reasoningEffort} onChange={setReasoningEffort} />
         {newPlan && <div className="new-plan-fields"><label className="field">{t("Plan name", "Tên plan")}<input required value={planName} onChange={(event) => setPlanName(event.target.value)} placeholder="Tên dự án hoặc đợt công việc" /></label><label className="field">Đường dẫn Git repository<input required value={repoPath} onChange={(event) => changeRepoPath(event.target.value)} onBlur={() => { if (planIdRef.current === NEW_PLAN) void validateRepo(); }} aria-invalid={repoValidation.status === 'invalid' ? true : undefined} aria-describedby={repoValidation.status === 'idle' ? undefined : 'composer-repo-status'} aria-busy={repoValidation.status === 'checking'} placeholder="C:\\Projects\\my-app" spellCheck={false} /></label>{/* Reserved height: revealing this line on blur must not move the buttons under the pointer and swallow a click. */}<p id="composer-repo-status" role="status" className="small-note" style={{ margin: '-9px 0 12px', minHeight: '3.2em', color: repoStatusColor(repoValidation.status) }}>{repoValidation.message}{repoValidation.status === 'failed' && <> <button type="button" className="text-button" onClick={() => void validateRepo(true)}>Thử lại</button></>}</p></div>}
         <p className="composer-note">Bước 1 chọn dự án và agent. Bước 2 mô tả công việc cần giao.</p>
       </> : <>

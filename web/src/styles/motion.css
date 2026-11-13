@@ -220,10 +220,29 @@
   }
 }
 
+@keyframes settings-modal-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
 .appearance-popover,
 .modal,
 .palette {
   animation: surface-enter var(--dur-fast) var(--ease-out);
+}
+
+.settings-backdrop {
+  animation: surface-fade-enter var(--dur-fast) var(--ease-out);
+}
+
+.appearance-popover.settings-modal {
+  animation: settings-modal-enter var(--dur-normal) var(--ease-out);
 }
 
 /* =========================================================================
@@ -246,9 +265,13 @@
     transform: none !important;
   }
 
-  :where(html:not([data-motion="off"])) :where(.appearance-popover, .modal, .palette) {
+  :where(html:not([data-motion="off"])) :where(.appearance-popover, .modal, .palette, .appearance-popover.settings-modal) {
     transform: none !important;
     animation: surface-fade-enter var(--dur-fast) var(--ease-out);
+  }
+
+  :where(html:not([data-motion="off"])) .settings-trigger .settings-gear {
+    transition: none;
   }
 }
 
@@ -267,9 +290,13 @@ html[data-motion="reduced"] :where(.zones > .card, .row3 > .panel) {
   transform: none !important;
 }
 
-html[data-motion="reduced"] :where(.appearance-popover, .modal, .palette) {
+html[data-motion="reduced"] :where(.appearance-popover, .modal, .palette, .appearance-popover.settings-modal) {
   transform: none !important;
   animation: surface-fade-enter var(--dur-fast) var(--ease-out);
+}
+
+html[data-motion="reduced"] .settings-trigger .settings-gear {
+  transition: none;
 }
 
 /* Off motion: completely disable transitions and animations */

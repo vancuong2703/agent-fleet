@@ -1,7 +1,7 @@
 import type { AgentId, Run } from '../shared/types.js';
 import type { RunModelUsage } from '../shared/model-data.js';
 import {
-  canonicalModel, evalIdentity, estimateCost, median, rankScore, tokensPerSecond,
+  canonicalModel, evalIdentity, estimateMarketCost, isGenericModelName, resolveMarketPrice, median, rankScore, tokensPerSecond,
   type BenchScore, type EvalCost, type EvalDaily, type EvalDetail, type EvalResponse,
   type EvalRow, type EvalTokens, type ModelPrices, type TaskReview,
 } from '../shared/eval.js';
@@ -42,8 +42,8 @@ const tokensOf = (input: number | null, output: number | null, cached: number | 
 
 /** Generic placeholders never prove which model actually ran. */
 function genericModel(model: string): boolean {
-  const m = model.toLowerCase();
-  return m === UNKNOWN_MODEL || m === 'auto' || m === 'dsh' || m.startsWith('qmodel');
+  const m = model.trim().toLowerCase();
+  return isGenericModelName(m) || m === 'dsh' || m.startsWith('qmodel');
 }
 
 /** Per-run model entries: usage rows win; run totals are a fallback only when no usage exists. */
@@ -51,7 +51,7 @@ function runEntries(run: Run, usage: RunModelUsage[], prices: ModelPrices): Entr
   if (usage.length === 0) {
     const model = run.model ?? UNKNOWN_MODEL;
     return [{
-      run, canonical: canonicalModel(model, prices), provider: null,
+      run, canonical: canonicalModel(model, prices, run.agent), provider: null,
       tokens: tokensOf(run.inputTokens, run.outputTokens, null), credits: null,
       // A selected model is not proof of the model that actually ran.
       reported: false, single: true, day: usageDay(run.endedAt ?? run.startedAt ?? Date.now()),
@@ -59,14 +59,14 @@ function runEntries(run: Run, usage: RunModelUsage[], prices: ModelPrices): Entr
   }
   const byCanonical = new Map<string, RunModelUsage[]>();
   for (const row of usage) {
-    const canonical = canonicalModel(row.model, prices);
+    const canonical = canonicalModel(row.model, prices, run.agent);
     const key = JSON.stringify([row.provider, canonical]);
     const list = byCanonical.get(key);
     if (list) list.push(row); else byCanonical.set(key, [row]);
   }
   const single = byCanonical.size === 1;
   return [...byCanonical.values()].map(rows => {
-    const canonical = canonicalModel(rows[0]!.model, prices);
+    const canonical = canonicalModel(rows[0]!.model, prices, run.agent);
     let tokens = emptyTokens();
     let credits: number | null = null;
     for (const row of rows) {
@@ -86,15 +86,11 @@ function entryCost(entry: Entry, prices: ModelPrices): { usd: number | null; equ
   let usd: number | null = null;
   let basis: EvalCost['basis'] = 'none';
   const creditRate = prices.credits[entry.run.agent]?.usdPerCredit;
-  if (entry.single && entry.run.costUsd !== null) { usd = entry.run.costUsd; basis = 'reported'; }
-  else if (entry.credits !== null && creditRate !== null && creditRate !== undefined) { usd = entry.credits * creditRate; basis = 'credit'; }
-  else if (price) {
-    usd = estimateCost(entry.tokens, price);
-    if (usd !== null) basis = price.billing === 'free' ? 'free' : price.billing === 'included' ? 'included' : 'price';
-  }
-  const equivalentPrice = price?.equivalentOf !== undefined ? prices.models[price.equivalentOf]
-    : price?.billing === 'free' || price?.billing === 'included' ? undefined : price;
-  const equivalent = equivalentPrice ? estimateCost(entry.tokens, equivalentPrice) : null;
+  const priced = estimateMarketCost(entry.tokens, entry.canonical, prices, entry.run.agent);
+  if (priced !== null) { usd = priced; basis = 'price'; }
+  else if (entry.credits !== null && entry.credits > 0 && creditRate !== null && creditRate !== undefined && creditRate > 0) { usd = entry.credits * creditRate; basis = 'credit'; }
+  else if (entry.single && entry.run.costUsd !== null && entry.run.costUsd > 0) { usd = entry.run.costUsd; basis = 'reported'; }
+  const equivalent = estimateMarketCost(entry.tokens, price?.equivalentOf ?? entry.canonical, prices, entry.run.agent);
   return { usd, equivalent, basis };
 }
 
@@ -149,19 +145,23 @@ function accumulate(agg: Agg, entry: Entry, review: TaskReview | undefined, pric
 
 function finalizeCost(agg: Agg): EvalCost {
   const complete = agg.runs > 0 && agg.usdKnown === agg.runs;
-  const usd = complete ? agg.usdSum : null;
+  const usd = agg.usdKnown > 0 ? agg.usdSum : null;
   const equivalent = agg.runs > 0 && agg.eqKnown === agg.runs ? agg.eqSum : null;
   const basis: EvalCost['basis'] = agg.bases.size === 0 ? 'none' : agg.bases.size === 1 ? [...agg.bases][0]! : agg.bases.has('reported') ? 'reported' : 'price';
-  return { usd, equivalentUsd: equivalent, basis, perRunUsd: usd !== null ? usd / agg.runs : null, coverage: agg.usdKnown, totalRuns: agg.runs };
+  return { usd, equivalentUsd: equivalent, basis, perRunUsd: complete && usd !== null ? usd / agg.runs : null, coverage: agg.usdKnown, totalRuns: agg.runs };
 }
 
 function toRow(agg: Agg, bench: BenchScore[], prices: ModelPrices): EvalRow {
   const warnings: string[] = [];
   if (!agg.verified) warnings.push('Model identity not verified');
   if (agg.usdKnown < agg.runs) warnings.push('Cost coverage is partial');
+  const priceKey = canonicalModel(agg.model, prices, agg.agent);
+  const resolvedPrice = resolveMarketPrice(agg.model, prices, agg.agent);
   return {
     id: evalIdentity(agg.agent, agg.provider, agg.model), model: agg.model, agent: agg.agent, provider: agg.provider,
-    priceKey: canonicalModel(agg.model, prices),
+    priceKey,
+    priceConfigured: !!resolvedPrice && [resolvedPrice.input, resolvedPrice.cachedInput, resolvedPrice.output].some(value => value !== null),
+    userScore: (prices.models[priceKey] ?? resolvedPrice)?.userScore ?? null,
     identityVerified: agg.verified, runs: agg.runs,
     successRate: agg.successDenom > 0 ? agg.successNum / agg.successDenom : null,
     avgDurationMs: agg.durations.length > 0 ? agg.durations.reduce((a, b) => a + b, 0) / agg.durations.length : null,
@@ -197,19 +197,19 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
     // upstream fallback. Token authority alone cannot verify model identity.
     const reportedModels = run.agent === 'qodercli' ? new Set(store.readEvents(run.id).flatMap(({ event }) =>
       event.kind === 'model' && event.source === 'reported' && !genericModel(event.model)
-        ? [canonicalModel(event.model, prices)] : [])) : null;
+        ? [canonicalModel(event.model, prices, run.agent)] : [])) : null;
     for (const entry of runEntries(run, usageByRun.get(run.id) ?? [], prices)) {
       if (reportedModels !== null) entry.reported = reportedModels.has(entry.canonical) && (!entry.single || reportedModels.size === 1);
       const id = evalIdentity(run.agent, entry.provider, entry.canonical);
       let agg = aggs.get(id);
       if (!agg) { agg = newAgg(run.agent, entry.provider, entry.canonical); aggs.set(id, agg); }
       const matchingReview = review && (review.model !== null
-        ? canonicalModel(review.model, prices) === entry.canonical && review.provider === entry.provider
+        ? canonicalModel(review.model, prices, run.agent) === entry.canonical && review.provider === entry.provider
         : entry.single) ? review : undefined;
       accumulate(agg, entry, matchingReview, prices);
     }
   }
-  const benches = store.listBenchScores().map(b => ({ ...b, model: canonicalModel(b.model, prices) }));
+  const benches = store.listBenchScores().map(b => ({ ...b, model: canonicalModel(b.model, prices, b.agent) }));
   const rows: EvalRow[] = [];
   const details = new Map<string, { reviews: TaskReview[]; daily: EvalDaily[] }>();
   const finishedById = new Map<string, number>();
@@ -239,9 +239,11 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
     }
     for (const [model, list] of benchOnly) {
       const id = evalIdentity(null, null, model);
+      const priceKey = canonicalModel(model, prices);
       rows.push({
         id, model, agent: null, provider: null, identityVerified: false, runs: 0, successRate: null, avgDurationMs: null,
-        priceKey: canonicalModel(model, prices),
+        priceKey,
+        userScore: (prices.models[priceKey] ?? resolveMarketPrice(model, prices))?.userScore ?? null,
         tokens: emptyTokens(), speed: { outTps: null, totalTps: null, samples: 0 },
         review: { count: 0, scored: 0, avgScore: null, defects: 0, pass: 0, partial: 0, fail: 0 },
         bench: list, cost: { usd: null, equivalentUsd: null, basis: 'none', perRunUsd: null, coverage: 0, totalRuns: 0 },
@@ -268,7 +270,7 @@ function buildEval(store: Store, prices: ModelPrices, query: EvalQuery, now: num
 
 function rankRows(rows: EvalRow[], finishedById: Map<string, number>, prices: ModelPrices): void {
   const effectiveCost = (row: EvalRow): number | null =>
-    row.cost.usd !== null && row.tokens.total !== null && row.tokens.total > 0
+    row.cost.coverage === row.cost.totalRuns && row.cost.usd !== null && row.tokens.total !== null && row.tokens.total > 0
       ? row.cost.usd / row.tokens.total * 1_000_000 : null;
   const maxOut = Math.max(0, ...rows.map(row => row.speed.outTps ?? 0));
   const costs = rows.map(effectiveCost).filter((c): c is number => c !== null);
@@ -293,7 +295,7 @@ export function computeEval(store: Store, prices: ModelPrices, query: EvalQuery,
 }
 
 export function computeEvalDetail(store: Store, prices: ModelPrices, query: EvalModelQuery, now = Date.now()): EvalDetail | null {
-  const canonical = canonicalModel(query.model, prices);
+  const canonical = canonicalModel(query.model, prices, query.agent);
   const { response, details } = buildEval(store, prices, { days: query.days, category: query.category, all: true }, now);
   const row = response.rows.find(r => r.model === canonical && r.agent === query.agent && r.provider === query.provider);
   if (!row) return null;

@@ -64,6 +64,7 @@ function createAgyParser(): LineParser {
           const usage = usageFrom(stepUsage, {
             input: 'input_tokens',
             cached: 'cache_read_tokens',
+            inputExcludesCache: true,
             output: 'output_tokens',
             reasoning: 'thinking_tokens',
           });
@@ -126,6 +127,7 @@ function createAgyParser(): LineParser {
             const usageEvent = usageFrom(usage, {
               input: 'input_tokens',
               cached: 'cache_read_tokens',
+              inputExcludesCache: true,
               output: 'output_tokens',
               reasoning: 'thinking_tokens',
             });

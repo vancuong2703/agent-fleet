@@ -8,7 +8,7 @@ import { agentNames, formatGroupName, sortOffers, formatContext, buildDailyToken
 import { activeTasks, failedLastDay, hourMinute, lastFinishedAt, latestRun, recentFinished, reviewTasks, stalledRunning, summarizeToday } from './dashboard-data.js';
 import { DailyTokenChart } from './DailyTokenChart.js';
 import { QuotaOverview } from './QuotaOverview.js';
-import { Status } from './Jobs.js';
+import { Status } from './JobStatus.js';
 import { Gauge, Logo, Meter, Notice, PageHead, Ring } from './Common.js';
 import { useLanguage } from './language.js';
 
@@ -143,7 +143,21 @@ export function Dashboard({
     return () => window.clearInterval(timer);
   }, [visible, hasRunning]);
 
-  const todayLegend = [{ status: 'running', label: t('running', 'đang chạy') }, { status: 'review', label: t('to review', 'chờ duyệt') }, { status: 'done', label: t('done', 'xong') }, { status: 'failed', label: t('failed', 'lỗi') }].map(item => ({ count: today.segs.find(seg => seg.status === item.status)!.count, label: item.label })).filter(item => item.count > 0);
+  const queuedCount = today.segs.find(s => s.status === 'queued')?.count ?? 0;
+  const todayLegend = [
+    { count: today.running, label: t('running', 'đang chạy') },
+    { count: today.review, label: t('to review', 'chờ duyệt') },
+    { count: today.done, label: t('done', 'xong') },
+    { count: today.failed, label: t('failed', 'lỗi') },
+    { count: queuedCount, label: t('queued', 'đang chờ') },
+  ].filter(item => item.count > 0);
+  const todayBuckets = [
+    { key: 'running', count: today.running, tone: 'ok' },
+    { key: 'review', count: today.review, tone: 'warn' },
+    { key: 'done', count: today.done, tone: 'ok' },
+    { key: 'failed', count: today.failed, tone: 'bad' },
+    { key: 'queued', count: queuedCount, tone: 'plain' },
+  ].filter(item => item.count > 0);
   const todayCaption = !today.total ? t('No jobs today yet', 'Chưa có việc nào hôm nay') : todayLegend.length ? todayLegend.map(item => `${item.count} ${item.label}`).join(' · ') : `${today.total} ${t('jobs', 'việc')}`;
   const attentionCount = warnings.length + failedRecent.length + stalled.length + (review.length ? 1 : 0);
 
@@ -188,9 +202,9 @@ export function Dashboard({
     setFocusedCardId(null);
   };
 
-  const renderPanel = (id: DashboardCardId, title: string, meta: ReactNode, body: ReactNode) => (
+  const renderPanel = (id: DashboardCardId, title: string, meta: ReactNode, body: ReactNode, extraClass?: string) => (
     <section
-      className={`panel${focusedCardId === id ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== id ? ' is-dimmed' : ''}`}
+      className={`panel${extraClass ? ` ${extraClass}` : ''}${focusedCardId === id ? ' is-focused' : ''}${focusedCardId !== null && focusedCardId !== id ? ' is-dimmed' : ''}`}
       data-card-id={id}
       onFocusCapture={() => {
         if (pointerDownOnFocusBtnRef.current) return;
@@ -245,24 +259,18 @@ export function Dashboard({
           <div className="dkpi"><b>{today.files === null ? '—' : today.files}</b><small>{t('files changed', 'file đã sửa')}</small></div>
         </div>
         <div className="stackbar">
-          {today.segs.map((seg) => {
-            const segTone =
-              seg.count > 0 && (seg.status === 'failed' || seg.status === 'interrupted')
-                ? 'bad'
-                : seg.count > 0 && seg.status === 'review'
-                ? 'warn'
-                : seg.count > 0 && (seg.status === 'running' || seg.status === 'merged' || seg.status === 'done')
-                ? 'ok'
-                : 'plain';
-            return (
+          {today.total === 0 || todayBuckets.length === 0 ? (
+            <span className="sg plain" style={{ flex: 1 }} />
+          ) : (
+            todayBuckets.map((item) => (
               <span
-                className={`sg ${segTone}`}
-                key={seg.status}
-                style={{ flex: today.total === 0 ? 1 : Math.max(1, seg.count) }}
-                title={`${seg.count} ${seg.status}`}
+                className={`sg ${item.tone}`}
+                key={item.key}
+                style={{ flex: item.count }}
+                title={`${item.count} ${item.key}`}
               />
-            );
-          })}
+            ))
+          )}
         </div>
         <p className="minilegend">{todayCaption}</p>
       </>)}
@@ -292,7 +300,7 @@ export function Dashboard({
           <p>{t('Nothing running right now', 'Không có việc nào đang chạy')}</p>
           {lastEnd !== null && <p className="minilegend">{t('Last run finished at', 'Lần chạy gần nhất kết thúc lúc')} {hourMinute(lastEnd)}</p>}
         </div>
-      ))}
+      ), active.length === 0 ? 'is-idle' : undefined)}
       {renderPanel('tokens', t('Tokens per day', 'Token theo ngày'), t('Last 7 days', '7 ngày gần nhất'),
         <DailyTokenChart bins={dailyBins} runsLoadState={runsLoadState} onRetry={onRetryRuns} />)}
     </div>
@@ -336,15 +344,20 @@ export function Dashboard({
             const count = fileCounts.counts[task.id];
             return (
               <button key={task.id} type="button" className="dash-task" role="listitem" onClick={() => onTask(task.id)} title={task.title}>
-                <Status task={task} />
                 <Logo agent={task.agent} small />
                 <span className="dash-task-main">
                   <span className="dash-task-title">{task.title}</span>
                   <span className="dash-task-meta">
                     {duration(run?.durationMs)}
-                    {count ? ` · ${count.files} ${t('files', 'file')} · +${count.added} −${count.removed}` : ''}
+                    {count ? (
+                      <>
+                        {` · ${count.files} ${t('files', 'file')} · `}
+                        <span className="diff-add">+{count.added}</span> <span className="diff-del">−{count.removed}</span>
+                      </>
+                    ) : ''}
                   </span>
                 </span>
+                <span className="dash-task-status"><Status task={task} /></span>
               </button>
             );
           })}
@@ -400,7 +413,7 @@ export function Dashboard({
         {attentionCount === 0 && (
           <p className="dash-all-ok"><span className="ok-check" aria-hidden="true">✓</span>{t('All clear', 'Mọi thứ ổn')}</p>
         )}
-      </>)}
+      </>, attentionCount <= 1 ? 'is-compact' : undefined)}
     </div>
   </div>;
 }

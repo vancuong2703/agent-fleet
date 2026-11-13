@@ -207,7 +207,7 @@ describe('agy parser', () => {
     const usage = ofKind(events, 'usage');
     expect(usage).toHaveLength(3);
     expect(usage.find((event) => event.usageScope === 'cumulative')).toMatchObject({
-      inputTokens: 12857,
+      inputTokens: 21326,
       outputTokens: 304,
     });
   });
@@ -225,7 +225,7 @@ describe('agy parser', () => {
       reasoningTokens: 98,
     });
     expect(deltas[1]).toMatchObject({
-      inputTokens: 2334,
+      inputTokens: 10803,
       outputTokens: 105,
       cachedInputTokens: 8469,
       reasoningTokens: 14,
@@ -234,7 +234,7 @@ describe('agy parser', () => {
     const cumulative = usage.filter((event) => event.usageScope === 'cumulative');
     expect(cumulative).toHaveLength(1);
     expect(cumulative[0]).toMatchObject({
-      inputTokens: 12857,
+      inputTokens: 21326,
       outputTokens: 304,
       cachedInputTokens: 8469,
       reasoningTokens: 112,
@@ -248,7 +248,7 @@ describe('agy parser', () => {
         : totalInput + (event.inputTokens ?? 0);
     }
     expect(totalInput).toBe(cumulative[0]?.inputTokens);
-    expect(totalInput).toBeLessThanOrEqual(12857);
+    expect(totalInput).toBeLessThanOrEqual(21326);
   });
 });
 
@@ -291,7 +291,7 @@ describe('opencode parser', () => {
   test('opencode input includes cache.read; cached equals cache.read', () => {
     const parse = getAdapter('opencode').createParser();
     const usage = ofKind(parse(JSON.stringify({ type: 'step_finish', part: { tokens: { input: 8512, cache: { read: 8832 } } } }), 'stdout'), 'usage');
-    expect(usage).toEqual([{ kind: 'usage', inputTokens: 17344, cachedInputTokens: 8832, tokenSource: 'reported' }]);
+    expect(usage).toEqual([{ kind: 'usage', inputIncludesCache: true, inputTokens: 17344, cachedInputTokens: 8832, tokenSource: 'reported' }]);
   });
 
   test.each([
@@ -302,7 +302,7 @@ describe('opencode parser', () => {
   ])('opencode input preserves available values when fields are absent (%j)', (tokens, expected) => {
     const parse = getAdapter('opencode').createParser();
     const usage = ofKind(parse(JSON.stringify({ type: 'step_finish', part: { tokens } }), 'stdout'), 'usage');
-    expect(usage).toEqual([{ kind: 'usage', ...expected }]);
+    expect(usage).toEqual([{ kind: 'usage', inputIncludesCache: true, ...expected }]);
   });
 
   test('maps a non-write tool_use to a tool event', () => {

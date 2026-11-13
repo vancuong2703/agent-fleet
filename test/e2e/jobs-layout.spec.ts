@@ -129,7 +129,14 @@ for (const theme of ['light', 'dark'] as const) {
       await mockLongJobs(page, { diffFiles: 5 });
       const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
       await page.goto(`/auth?token=${encodeURIComponent(token)}`);
-      if (theme === 'dark') await page.getByRole('button', { name: 'Theme', exact: true }).click();
+      if (theme === 'dark') {
+        await page.locator('.appearance-trigger').click();
+        const modal = page.locator('.appearance-popover');
+        await expect(modal).toBeVisible();
+        await modal.getByRole('button', { name: 'Theme', exact: true }).click();
+        await page.keyboard.press('Escape');
+        await expect(modal).toBeHidden();
+      }
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       if (width <= 900) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
       await page.getByRole('button', { name: 'Jobs', exact: true }).click();

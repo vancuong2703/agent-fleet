@@ -126,7 +126,7 @@ test('clicking a running job opens the Jobs page with that task selected', async
   await expect(page.locator('.detail-title h2')).toHaveText('Build live sync');
 });
 
-test('empty dashboard shows compact empty states and the last finished time', async ({ page }) => {
+test('empty dashboard shows compact empty states, 100% green merged bar, and the last finished time', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { tasks, runs } = seed();
   const finishedOnly = tasks.filter(task => task.id === 't-merged');
@@ -135,9 +135,18 @@ test('empty dashboard shows compact empty states and the last finished time', as
   await page.route(/\/api\/runs(?:\?.*)?$/, route => route.fulfill({ json: runs.filter(run => run.taskId === 't-merged') }));
   await login(page);
   const running = page.locator('.dashboard-page [data-card-id="running"]');
+  await expect(running).toHaveClass(/is-idle/);
   await expect(running).toContainText('Không có việc nào đang chạy');
   await expect(running).toContainText('Lần chạy gần nhất kết thúc lúc');
-  await expect(page.locator('.dashboard-page [data-card-id="attention"]')).toContainText('Mọi thứ ổn');
+  const attention = page.locator('.dashboard-page [data-card-id="attention"]');
+  await expect(attention).toHaveClass(/is-compact/);
+  await expect(attention).toContainText('Mọi thứ ổn');
+  const today = page.locator('.dashboard-page [data-card-id="today"]');
+  await expect(today.locator('.minilegend')).toContainText('1 xong');
+  await expect(today.locator('.minilegend')).not.toContainText('1 việc');
+  await expect(today.locator('.stackbar .sg.ok')).toHaveCount(1);
+  await expect(today.locator('.stackbar .sg.plain')).toHaveCount(0);
+  await expect(page.locator('.topbar .crumb')).toBeHidden();
 });
 
 for (const width of [375, 768, 1440]) {
@@ -166,3 +175,23 @@ for (const width of [375, 768, 1440]) {
     expect(gap).toBeGreaterThanOrEqual(12);
   });
 }
+
+test('desktop 1920x1010 keeps Dashboard outer page non-scrollable and scrolls only inside cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1010 });
+  await stubSeeded(page);
+  await login(page);
+  await page.evaluate(() => document.fonts.ready);
+  const metrics = await page.locator('.dashboard-page').evaluate((root) => {
+    const recent = root.querySelector('[data-card-id="recent"] .dash-scroll') as HTMLElement;
+    return {
+      overflowY: getComputedStyle(root).overflowY,
+      pageScrollY: root.scrollHeight - root.clientHeight,
+      recentOverflowY: getComputedStyle(recent).overflowY,
+      scrollbarWidth: getComputedStyle(recent).scrollbarWidth,
+    };
+  });
+  expect(metrics.overflowY).toBe('hidden');
+  expect(metrics.pageScrollY).toBeLessThanOrEqual(1);
+  expect(metrics.recentOverflowY).toBe('auto');
+  expect(metrics.scrollbarWidth).toBe('thin');
+});

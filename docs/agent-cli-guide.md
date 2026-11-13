@@ -10,7 +10,7 @@ Trước khi dùng, kiểm tra lại version: mỗi version CLI có thể đổi
 |---|---|---|---|
 | Codex | `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` | 0.166.0 | Không có `--full-auto` |
 | Qoder | `%USERPROFILE%\.qoder\bin\qodercli\qodercli.exe` | 1.1.81 | `qoder.cmd` chỉ là wrapper. Gọi `.exe` trực tiếp |
-| Antigravity | `%LOCALAPPDATA%\agy\bin\agy.exe` | 1.4.12 | |
+| Antigravity | `%LOCALAPPDATA%\agy\bin\agy.exe` | 1.5.8 | Kiểm tra lại ngày 13/11/2026 |
 | OpenCode | `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe` | 2.2.5 | **Không có trên PATH.** Gọi `opencode` theo tên sẽ thất bại |
 
 Cách resolve: đọc `agents.<id>.bin` trong config trước, sau đó `where.exe`, cuối cùng các đường dẫn ở bảng trên.
@@ -61,6 +61,7 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
   - Usage: `tokens.input` 7.731 (gần như toàn bộ là system prompt), `output` 3, `cost` 0.
   - Output JSONL gồm 3 dòng: `step_start`, `text`, `step_finish`. Usage nằm ở `step_finish`.
 - Luôn dùng `--standalone`. Thiếu cờ này, lệnh sẽ bám vào background service của app desktop và có thể treo.
+- Từ Fleet 2.7.30: sau khi launcher OpenCode thoát (thành công/lỗi), runner chờ dọn hậu duệ sinh trong lượt đó rồi mới báo xong/chạy check. Dashboard probes cũng dọn như vậy và dùng MCP overlay tạm như model discovery; không tìm/kill theo tên exe.
 - Luôn đóng stdin (`</dev/null` hoặc `-NonInteractive`). Nếu không, CLI có thể chờ input.
 - Model sau `-m` phải có dạng `provider/model`. Biến thể (variant) dùng `#`, ví dụ `provider/model#high`.
 - Thinking cho 3 model Token Harbor (`tokenharbor/*`, `harbor-pool/*`), giống DSH:
@@ -80,16 +81,24 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Hệ số giá theo model: chưa tìm thấy nguồn không tương tác nào. Xem spike ở T2.
 
 ## 5. Antigravity (agy)
+- Từ Fleet 2.7.31, check và quota sampler AGY không dùng PTY nữa. Bản 2.7.30 mới bỏ helper khi đóng terminal, chưa đủ theo phản hồi người dùng.
 - `agy models`: in mỗi dòng theo dạng `id<TAB>Tên`, gồm 13 model.
-- Hạn mức và credit chỉ có qua PTY: `/usage` và `/credits`. Lần đầu chạy cần `/help`, rồi Esc, mới gõ lệnh tiếp.
+- Với 1.5.8, dùng báo cáo local print: `agy -p /usage --output-format text --print-timeout 5s` và `agy -p /credits --output-format text --print-timeout 5s`. Không có subcommand `agy usage`, `agy credits` hay `agy status` trong help của bản này.
+- Fleet chạy các lệnh trên hidden trong thư mục riêng, đóng stdin, deadline ngoài 20 giây/lệnh từ 2.7.32 (cold startup đo được 8–10 giây, nằm ngoài `--print-timeout`). Output `/usage` là TSV `group<TAB>window<TAB>percent<TAB>reset ISO`; `/credits` có `Remaining credits<TAB>0`. Gặp yêu cầu đăng nhập thì dừng ngay, không chờ OAuth và không tiếp tục model discovery. CLI cũ chưa kiểm chứng không tự fallback PTY.
 - **Exit code 0 không có nghĩa là thành công.** Với `--mode accept-edits`, lệnh bị từ chối vẫn có thể trả 0.
   Phải đọc `errorCategory`. Lệnh check cần được allow qua `--settings {"permissions":{"allow":["command(<lệnh check>)"]}}`.
 
 ## 6. Codex
 - `codex login status`, `codex --version`, `codex doctor` là các lệnh đọc an toàn.
-- Hạn mức 5h và tuần chỉ có qua PTY `/status`. Nếu gặp "data not available yet", gửi lại `/status` tối đa 2 lần.
+- Từ Fleet 2.7.33, Dashboard và fallback sampler đọc hạn mức qua `codex app-server`: handshake `initialize` → `initialized` → `account/rateLimits/read`, rồi đóng tiến trình. Không tạo thread, không login và không cần PTY; đo thật 1,4–2,1 giây. Chỉ giữ quota/credits, bỏ account ID và reset-credit IDs. [Giao thức chính thức](https://learn.chatgpt.com/docs/app-server).
 - Model mặc định nằm trong `~/.codex/config.toml` (`model`, `model_reasoning_effort`).
 - Muốn bật mạng trong sandbox: `-c sandbox_workspace_write.network_access=true`. Adapter hiện chưa truyền cờ này.
+
+### Thinking theo từng job (Fleet 2.7.33)
+
+- Composer và retry có **Mức thinking**. API nhận `reasoningEffort`; CLI dùng `--thinking high` hoặc `--thinking default`. Retry/continue giữ mức trước khi không đổi model/agent; thay model thì đặt lại; `null` dùng mặc định CLI.
+- Codex dùng mức từ cache của đúng model; AGY dùng `/effort` chỉ đọc; OpenCode dùng variants trong config/catalog; DSH dùng metadata runtime. Qoder chỉ mở các mức có tài liệu khớp tên; model mới chưa xác minh chỉ có mặc định. Không ghi config của agent.
+- Không có một tập mức chung cho mọi model. Xem [bảng nguồn và giới hạn](superpowers/plans/2026-11-13-thinking-startup-memory.md).
 
 ## 7. harbor-key (pool key cho OpenCode)
 - Chỉ dùng các cách đọc:
@@ -143,15 +152,17 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Thống kê nằm ở `key-pool-history*.json`: mỗi chu kỳ một bản ghi, gồm output và request theo từng giờ (giờ máy).
   - Lệnh `th-key stats` / `harbor-key stats` tính giới hạn thật trung bình và tỷ lệ dùng theo 4 khung giờ.
   - Khi có từ 4 chu kỳ hết quota trở lên, lệnh ước lượng hệ số "tốn quota" của từng khung giờ (bình phương tối thiểu).
-- Agent `dsh` trong Fleet (từ 2.7.12):
+- Agent `dsh` trong Fleet (từ 2.7.29, DSH Chat 0.3.0):
   - Fleet có agent `dsh` (tên hiển thị "DeepSeek Harness"). Bin mặc định: `%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe`.
-  - Không spawn `dsh.cmd`. Fleet chạy thẳng exe như Node: `"<bin>" --expose-internals "<dir>\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" …` với env `ELECTRON_RUN_AS_NODE=1`; headless thêm `--profile headless --json --permission-mode workspace-write --approval-policy never`, brief đưa qua stdin (`-`).
+  - Không spawn `dsh.cmd`. Fleet dùng Node đi kèm để chạy `plugins/dsh-chat/bin/dsh-chat.mjs run --install "<dir chứa bin>" --json --permission workspace-write --cwd "<worktree>" ... -`; brief đưa qua stdin. Bridge sau đó nạp runtime DSH gốc với `ELECTRON_RUN_AS_NODE=1`.
   - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.1`). Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
-  - **Không hỗ trợ `--model`**: model chọn trong profile `~/.dsh/profiles/headless`; `fleet run --agent dsh --model X` trả `bad_request`.
-  - Usage (`status.step_end.usage`) được cộng vào token của run.
-    - Model ghi theo mục `agent-default-model` trong `cordis.patch.yml` của profile headless, ví dụ `tokenharbor/deepseek-v4.1-flash:free`. Đọc không được thì ghi `dsh-profile`.
+  - **Hỗ trợ model riêng cho từng run/retry/continue:** `fleet run --plan PLAN_ID --agent dsh --model tokenharbor/deepseek-v4.1-flash:free --title "Sửa lỗi" --brief-text "Nội dung"`. Dùng `#off/#high` khi route hỗ trợ effort đó. Không sửa model mặc định hoặc preferences của người dùng.
+  - Danh sách model lấy từ `dsh models --json` qua frontend đi kèm; danh sách thiếu do provider lỗi không được dùng để từ chối những route còn lại. Khi provider không xác minh được catalog, runtime DSH kiểm tra model trước khi gửi prompt.
+  - Usage (`step_end.usage`, mỗi `stepId` tính một lần) được cộng vào token của run; streaming usage, final usage và history khi resume không tính lại.
+    - Model và session lấy từ sự kiện CLI. Không chỉ định model thì giữ model của session khi resume, hoặc dùng mặc định profile headless cho session mới. Parser vẫn đọc được fixture JSONL headless cũ.
     - Trước khi sửa (2.7.12), usage bị đánh dấu `attributionOnly`, nên run `dsh` không có tổng token.
-  - Không chạy headless thật khi test (tốn quota) — chỉ dùng fixture `server/adapters/__fixtures__/dsh/basic.jsonl`.
+  - Terminal trong Fleet mở DSH Chat ở worktree tương ứng; tiếp quản task khôi phục session và model của run. App GUI vẫn mở qua `/desktop`. Không cần PATH toàn máy cho tích hợp Fleet.
+  - Test thường dùng fixture; kiểm tra native tùy chọn `npx tsx plugins/dsh-chat/test/fleet-smoke.mts` tạo home riêng với adapter cục bộ, không gọi upstream hoặc dùng quota.
 
 ## 8. Quy tắc chung khi gọi CLI
 Từ 2.7.15: hạn giờ mặc định của một lượt Fleet là **60 phút** (`idleMin` 10,

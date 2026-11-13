@@ -95,12 +95,14 @@ test.describe('Motion controls, button feedback, and check status honesty', () =
     const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
     await page.goto(`/auth?token=${encodeURIComponent(token)}`); await openAgents(page);
 
-    // Open Appearance popover and select "Off" motion
+    // Open Settings modal and select "Off" motion
     const trigger = page.locator('.appearance-trigger');
     await trigger.click();
     const popover = page.locator('.appearance-popover');
     await expect(popover).toBeVisible();
     await popover.getByRole('button', { name: /^Off$|^Tắt$/i }).click();
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
 
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-motion', 'off');

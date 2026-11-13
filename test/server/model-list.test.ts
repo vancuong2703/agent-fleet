@@ -63,6 +63,23 @@ test('other agents do not receive OpenCode environment overrides', async () => {
   expect(cleanupProcessTree).not.toHaveBeenCalled();
 });
 
+test('DSH catalog comes from the bundled CLI JSON list, not Electron GUI models', async () => {
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(null, JSON.stringify({ items: [{ id: 'local-test/code', label: 'Local Code' }] }), ''));
+    return { pid: 12345 };
+  }) as typeof execFile);
+  expect(await listAgentModels('dsh', 'C:\\bin\\DeepSeek Harness.exe', { refresh: true })).toMatchObject({ verified: true, ids: [{ id: 'local-test/code', label: 'Local Code' }] });
+  expect(execFile).toHaveBeenCalledWith(process.execPath, expect.arrayContaining(['models', '--json', '--install', 'C:\\bin']), expect.objectContaining({ shell: false, windowsHide: true }), expect.any(Function));
+});
+
+test('a partial DSH provider catalog is usable but never authoritative for rejecting another route', async () => {
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(null, JSON.stringify({ items: [{ id: 'local-test/code' }], warning: 'Another provider unavailable' }), ''));
+    return { pid: 12345 };
+  }) as typeof execFile);
+  expect(await listAgentModels('dsh', 'C:\\partial\\DeepSeek Harness.exe', { refresh: true })).toMatchObject({ verified: false, ids: [{ id: 'local-test/code' }] });
+});
+
 test('native cleanup finds a surviving child after the launcher exited and leaves unrelated processes alone', async () => {
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
   const { cleanupProcessTree: cleanup, isAlive } = await vi.importActual<typeof import('../../server/process.js')>('../../server/process.js');

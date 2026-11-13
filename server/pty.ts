@@ -50,6 +50,8 @@ class NodePtySession implements PtySession {
       cols,
       rows,
       name: 'xterm-256color',
+      // The bundled ConPTY closes without node-pty's unhidden console-list fork.
+      useConptyDll: true,
       // Some CLIs (opencode) take PWD over the real cwd; keep it on the task's worktree.
       env: { ...process.env, PWD: target.cwd, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...target.env },
     });

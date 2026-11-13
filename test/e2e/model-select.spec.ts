@@ -64,6 +64,7 @@ test('composer sends the picked model and omits it for the default', async ({ pa
   const repoPath = await repoPathFromData();
   const plan = await createPlan(page, 'Model selection plan', repoPath);
   await page.route('**/api/agents/codex/models**', (route) => route.fulfill({ json: modelList('codex') }));
+  await page.route('**/api/agents/codex/reasoning**', route => route.fulfill({ json: { levels: ['low', 'high', 'ultra'], current: 'low', source: 'fixture catalog' } }));
   const bodies: Array<Record<string, unknown>> = [];
   await page.route('**/api/tasks', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -77,13 +78,15 @@ test('composer sends the picked model and omits it for the default', async ({ pa
   await expect(dialog.getByRole('button', { name: /GPT-5\.1 Codex/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Mặc định \(theo config: gpt-5\.1-codex\)/ })).toBeVisible();
   await dialog.getByRole('button', { name: /GPT-5\.1 Codex/ }).click();
+  await expect(dialog.getByLabel('Mức thinking', { exact: true })).toBeEnabled();
+  await dialog.getByLabel('Mức thinking', { exact: true }).selectOption('ultra');
   await expect(dialog.getByRole('button', { name: /GPT-5\.1 Codex/ })).toHaveAttribute('aria-pressed', 'true');
   await dialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
   await dialog.getByLabel('Tên công việc', { exact: true }).fill('Job with a picked model');
   await dialog.getByLabel('Nội dung giao việc', { exact: true }).fill('Model smoke');
   await dialog.getByRole('button', { name: 'Giao việc', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  expect(bodies[0]).toMatchObject({ model: 'gpt-5.1-codex' });
+  expect(bodies[0]).toMatchObject({ model: 'gpt-5.1-codex', reasoningEffort: 'ultra' });
 
   // The default option leaves the model out, so the configured CLI model wins.
   dialog = await openComposer(page);
@@ -95,6 +98,7 @@ test('composer sends the picked model and omits it for the default', async ({ pa
   await dialog.getByRole('button', { name: 'Giao việc', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(bodies[1]).not.toHaveProperty('model');
+  expect(bodies[1]).not.toHaveProperty('reasoningEffort');
 });
 
 test('a model can be hidden and shown again from the tool page', async ({ page }) => {

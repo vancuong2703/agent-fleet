@@ -38,6 +38,7 @@ export interface AgentAdapter {
     bin: string;
     cwd: string;
     sessionId: string | null;
+    model?: string | null;
   }): { cmd: string; args: string[] };
 }
 

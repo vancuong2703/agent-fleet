@@ -15,11 +15,11 @@ import { updateModelPref } from '../../server/model-catalog.js';
 import { runAttempt } from '../../server/runner.js';
 import { getAdapter } from '../../server/adapters/index.js';
 import { agyQuotaSnapshot, readCodexRollout } from '../../server/quota-sampler.js';
-import { terminalStatus } from '../../server/terminal-status.js';
+import { codexStatus } from '../../server/codex-status.js';
 import type { FleetConfig } from '../../server/config.js';
 
 vi.mock('../../server/runner.js', () => ({ runAttempt: vi.fn() }));
-vi.mock('../../server/terminal-status.js', () => ({ terminalStatus: vi.fn() }));
+vi.mock('../../server/codex-status.js', () => ({ codexStatus: vi.fn() }));
 vi.mock('../../server/quota-sampler.js', async () => ({
   ...await vi.importActual<typeof import('../../server/quota-sampler.js')>('../../server/quota-sampler.js'),
   agyQuotaSnapshot: vi.fn(), readCodexRollout: vi.fn(),
@@ -37,7 +37,7 @@ beforeEach(() => {
   store = new Store(path.join(root, 'fleet.db'));
   vi.mocked(readCodexRollout).mockReturnValue(null);
   vi.mocked(agyQuotaSnapshot).mockResolvedValue([]);
-  vi.mocked(terminalStatus).mockResolvedValue({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '', stderr: '' });
+  vi.mocked(codexStatus).mockResolvedValue({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '', stderr: '' });
 });
 afterEach(async () => {
   await service?.close(); service = undefined;
@@ -282,20 +282,20 @@ test.each(['done', 'failed'] as const)('codex %s run end reads rollout and store
     { runId: run.id, model: 'a', window: '5h', tokens: 150, deltaPct: 7 },
     { runId: run.id, window: 'week', deltaPct: 2.5 },
   ]);
-  expect(terminalStatus).not.toHaveBeenCalled();
+  expect(codexStatus).not.toHaveBeenCalled();
 });
 
-test('codex missing rollout falls back to codex PTY status without calling AGY snapshot', async () => {
-  vi.mocked(terminalStatus).mockResolvedValueOnce({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '5h limit: 60% left\nWeekly limit: 40% left', stderr: '' });
+test('codex missing rollout falls back to codex quota RPC without calling AGY snapshot', async () => {
+  vi.mocked(codexStatus).mockResolvedValueOnce({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '5h limit: 60% left\nWeekly limit: 40% left', stderr: '' });
   await execute('codex');
-  expect(terminalStatus).toHaveBeenCalledWith('codex', 'stub-cli', root);
+  expect(codexStatus).toHaveBeenCalledWith('stub-cli');
   expect(agyQuotaSnapshot).not.toHaveBeenCalled();
   // A lone end snapshot has no before value: it must not fabricate a delta.
   expect(store.listQuotaSamples({ agent: 'codex', sinceMs: 0 })).toEqual([]);
 });
 
-test('codex fallback uses a recent previous PTY snapshot as its baseline', async () => {
-  vi.mocked(terminalStatus)
+test('codex fallback uses a recent previous RPC snapshot as its baseline', async () => {
+  vi.mocked(codexStatus)
     .mockResolvedValueOnce({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '5h limit: 60% left', stderr: '' })
     .mockResolvedValueOnce({ command: 'status', kind: 'status', ok: true, exitCode: 0, stdout: '5h limit: 57% left', stderr: '' });
   await execute('codex');

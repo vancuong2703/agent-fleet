@@ -107,6 +107,7 @@ function createOpencodeParser(): LineParser {
             ? usageFrom(tokens, { input: 'input', output: 'output', reasoning: 'reasoning' })
             : { kind: 'usage' };
           const cache = tokens ? asRecord(tokens.cache) : null;
+          event.inputIncludesCache = true;
           const cachedInputTokens = cache ? asNumber(cache.read) : undefined;
           if (cachedInputTokens !== undefined) {
             // OpenCode input excludes cache reads; include them to match Codex input_tokens totals.

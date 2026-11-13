@@ -16,6 +16,11 @@ const prices: ModelPrices = {
 };
 
 describe('market value is separate from billed cost', () => {
+  test.each(['api', 'free', 'included'] as const)('entered rates win over equivalentOf and legacy %s billing', billing => {
+    const p = structuredClone(prices);
+    p.models.route = { input: .3, cachedInput: .0015, output: .6, billing, equivalentOf: 'api' };
+    expect(estimateMarketCost({ input: 1000000, cached: 500000, output: 100000, total: 1100000 }, 'route', p)).toBeCloseTo(.21075);
+  });
   test.each(['api', 'provider/api', 'free', 'route/free', 'included'])('resolves %s without charging cache twice', model => {
     expect(estimateMarketCost(tokens, model, prices)).toBeCloseTo(7.8);
   });

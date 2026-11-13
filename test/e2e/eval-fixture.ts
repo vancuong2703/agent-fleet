@@ -25,6 +25,7 @@ export function evalRow(index: number, overrides: Partial<EvalRow> = {}): EvalRo
     review: { count: 2, scored: 2, avgScore: 8 - index * 0.3, defects: index % 3, pass: 2, partial: 0, fail: 0 },
     bench: index === 0 ? [bench(), bench({ id: 'b-2', benchmark: 'Local slime', source: 'local', taskId: 't-eval-bench', url: null, measuredAt: EVAL_NOW - 200 * DAY, evaluator: 'codex' })] : [],
     cost: { usd: 0.5 + index * 0.1, equivalentUsd: 0.9 + index * 0.1, basis: 'price', perRunUsd: 0.1, coverage: 1, totalRuns: 5 + index },
+    userScore: 85 - index * 3,
     rank: index + 1, rankScore: 8 - index * 0.3, provisional: false, warnings: [], ...overrides,
   };
 }

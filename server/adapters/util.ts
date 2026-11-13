@@ -28,27 +28,32 @@ export function detectCli(
     return Promise.resolve({ ok: false, reason: MISSING_REASON });
   }
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      args ?? ['--version'],
-      {
-        timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8',
-        ...(env ? { env: { ...process.env, ...env } } : {}),
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const text = firstLine(stderr) || firstLine(error.message) || 'lỗi không rõ';
-          resolve({ ok: false, reason: text });
-          return;
-        }
-        const version = firstLine(stdout);
-        resolve(
-          version
-            ? { ok: true, version }
-            : { ok: false, reason: 'không đọc được phiên bản' },
-        );
-      },
-    );
+    try {
+      execFile(
+        bin,
+        args ?? ['--version'],
+        {
+          timeout: DETECT_TIMEOUT_MS, shell: false, windowsHide: true, encoding: 'utf8',
+          ...(env ? { env: { ...process.env, ...env } } : {}),
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const text = firstLine(stderr) || firstLine(error.message) || 'lỗi không rõ';
+            resolve({ ok: false, reason: text });
+            return;
+          }
+          const version = firstLine(stdout);
+          resolve(
+            version
+              ? { ok: true, version }
+              : { ok: false, reason: 'không đọc được phiên bản' },
+          );
+        },
+      );
+    } catch (error) {
+      const text = firstLine(error instanceof Error ? error.message : String(error)) || 'lỗi không rõ';
+      resolve({ ok: false, reason: text });
+    }
   });
 }
 
@@ -89,7 +94,7 @@ export function asNumber(value: unknown): number | undefined {
  */
 export function usageFrom(
   record: Record<string, unknown>,
-  keys: { input?: string; output?: string; cost?: string; cached?: string; reasoning?: string },
+  keys: { input?: string; output?: string; cost?: string; cached?: string; reasoning?: string; inputExcludesCache?: boolean },
 ): Extract<FleetEvent, { kind: 'usage' }> {
   const event: Extract<FleetEvent, { kind: 'usage' }> = { kind: 'usage' };
   const inputTokens = keys.input === undefined ? undefined : asNumber(record[keys.input]);
@@ -99,6 +104,11 @@ export function usageFrom(
   const costUsd = keys.cost === undefined ? undefined : asNumber(record[keys.cost]);
   if (inputTokens !== undefined) event.inputTokens = inputTokens;
   if (cachedInputTokens !== undefined) event.cachedInputTokens = cachedInputTokens;
+  if (keys.inputExcludesCache) {
+    // Normalize CLI-exclusive input to Fleet's inclusive storage convention.
+    if (inputTokens !== undefined && cachedInputTokens !== undefined) event.inputTokens = inputTokens + cachedInputTokens;
+    event.inputIncludesCache = true;
+  }
   if (outputTokens !== undefined) event.outputTokens = outputTokens;
   if (reasoningTokens !== undefined) event.reasoningTokens = reasoningTokens;
   if (costUsd !== undefined) event.costUsd = costUsd;

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-vi.mock('../../server/terminal-status.js', () => ({ terminalStatus: vi.fn() }));
+vi.mock('../../server/agy-status.js', async () => ({ ...await vi.importActual<typeof import('../../server/agy-status.js')>('../../server/agy-status.js'), agyVersion: vi.fn(async () => '1.5.8'), agyStatusReports: vi.fn() }));
 
-import { terminalStatus } from '../../server/terminal-status.js';
+import { agyStatusReports } from '../../server/agy-status.js';
 import { agyQuotaSnapshot, buildQuotaSamples, readCodexRollout } from '../../server/quota-sampler.js';
 import type { QuotaSample } from '../../shared/model-data.js';
 
@@ -20,7 +20,7 @@ beforeEach(() => {
   savedDataDir = process.env.FLEET_DATA_DIR;
   dir = mkdtempSync(path.join(tmpdir(), 'fleet-quota-'));
   process.env.FLEET_DATA_DIR = dir;
-  vi.mocked(terminalStatus).mockReset();
+  vi.mocked(agyStatusReports).mockReset();
 });
 
 afterEach(() => {
@@ -115,11 +115,12 @@ describe('agyQuotaSnapshot', () => {
     stderr: '',
   };
 
-  test('maps PTY quota windows', async () => {
-    vi.mocked(terminalStatus).mockResolvedValue(agyStatus);
+  test('maps quota windows from usage-only reports', async () => {
+    vi.mocked(agyStatusReports).mockResolvedValue([agyStatus]);
 
     const windows = await agyQuotaSnapshot(path.join(dir, 'agy-snapshot.exe'), NOW);
 
+    expect(agyStatusReports).toHaveBeenCalledWith(expect.any(String), expect.any(String), '1.5.8', { usageOnly: true });
     expect(windows).toEqual([
       { group: 'GEMINI MODELS', window: '5h', remainingPct: 80, unit: 'percent', resetAt: 'Làm mới sau 2h' },
       { group: 'GEMINI MODELS', window: 'week', remainingPct: 42, unit: 'percent', resetAt: 'Làm mới sau 3d' },
@@ -127,14 +128,14 @@ describe('agyQuotaSnapshot', () => {
   });
 
   test('reuses a snapshot younger than 60 seconds', async () => {
-    vi.mocked(terminalStatus).mockResolvedValue(agyStatus);
+    vi.mocked(agyStatusReports).mockResolvedValue([agyStatus]);
     const bin = path.join(dir, 'agy-cache.exe');
 
     await agyQuotaSnapshot(bin, NOW);
     await agyQuotaSnapshot(bin, NOW + 59_000);
-    expect(terminalStatus).toHaveBeenCalledTimes(1);
+    expect(agyStatusReports).toHaveBeenCalledTimes(1);
 
     await agyQuotaSnapshot(bin, NOW + 61_000);
-    expect(terminalStatus).toHaveBeenCalledTimes(2);
+    expect(agyStatusReports).toHaveBeenCalledTimes(2);
   });
 });

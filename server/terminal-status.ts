@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from 'node:util';
 import headless from '@xterm/headless';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import type { CommandProbeResult } from './dashboard.js';
+import { agyVersion, agyStatusReports } from './agy-status.js';
 
 export function snapshotTerminal(screen: headless.Terminal): string {
   const buffer = screen.buffer.active;
@@ -15,7 +16,7 @@ export function snapshotTerminal(screen: headless.Terminal): string {
 const STATUS_COMMANDS: Record<DashboardAgent, string[]> = {
   codex: ['/status'],
   qodercli: ['/usage', '/model'],
-  agy: ['/help', '/usage', '/credits'],
+  agy: ['/usage', '/credits'],
   opencode: ['/help'],
   // The dsh desktop app has no PTY status commands; its probe is version-only.
   dsh: [],
@@ -108,6 +109,13 @@ export function collectQoderPickerScreens(
 /** Fixed local slash commands, never a user prompt. The private empty directory
  * keeps status inspection separate from the user's running CLI/worktree. */
 export async function terminalStatus(agent: DashboardAgent, bin: string, directory: string): Promise<CommandProbeResult> {
+  // Quota sampling also calls this entry point; AGY must never fall back to PTY.
+  if (agent === 'agy') {
+    const reports = await agyStatusReports(bin, directory, await agyVersion(bin));
+    return { command: reports.map(row => row.command).join(' ; '), kind: 'status',
+      ok: reports.every(row => row.ok), exitCode: reports.every(row => row.ok) ? 0 : null,
+      stdout: reports.map(row => row.stdout).join('\n'), stderr: reports.filter(row => !row.ok).map(row => row.stderr).join('\n') };
+  }
   const commands = STATUS_COMMANDS[agent];
   const command = commands[0]!;
   const cwd = path.join(directory, 'status-workspaces', agent);
@@ -115,13 +123,15 @@ export async function terminalStatus(agent: DashboardAgent, bin: string, directo
   const label = `${path.basename(bin)} → ${commands.join(' → ')}`;
   return new Promise((resolve) => {
     let terminal: ReturnType<typeof spawn>;
-    try { terminal = spawn(bin, [], { cwd, cols: 160, rows: 60, name: 'xterm-256color', env: { ...process.env, PWD: cwd, TERM: 'xterm-256color', COLORTERM: 'truecolor' } }); }
+    // OS ConPTY's cleanup forks conpty_console_list_agent without windowsHide,
+    // briefly opening a console after every check. Bundled ConPTY needs no fork.
+    try { terminal = spawn(bin, [], { cwd, cols: 160, rows: 60, name: 'xterm-256color', useConptyDll: true, env: { ...process.env, PWD: cwd, TERM: 'xterm-256color', COLORTERM: 'truecolor' } }); }
     catch (error) { resolve({ command: label, kind: 'status', ok: false, exitCode: null, stdout: '', stderr: String(error) }); return; }
     const screen = new headless.Terminal({cols:160,rows:60,scrollback:300,allowProposedApi:true});
     const replies = screen.onData(text => { if (!finished) terminal.write(text); });
     const captured: string[] = [];
     let lastScreen = '';
-    let raw = '', sent = false, trusted = false, finished = false, creditsSent = false, usageSent = false, usageRead = false, refreshing = false, refreshes = 0;
+    let raw = '', sent = false, trusted = false, finished = false, refreshing = false, refreshes = 0;
     let modelSent = false;
     const walk = createQoderPickerWalk();
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -172,23 +182,6 @@ export async function terminalStatus(agent: DashboardAgent, bin: string, directo
         refreshing = true; refreshes++;
         later(() => { terminal.write('/status'); later(() => { terminal.write('\r'); later(() => { refreshing = false; }, 1000); }, 250); }, 1700);
       }
-      if (agent === 'agy' && !usageSent && /Quick\s*Reference|Project\s*Config:/.test(text)) {
-        usageSent = true;
-        captured.push(text);
-        later(() => { terminal.write('\x1b'); later(() => { terminal.write('/usage'); later(() => terminal.write('\r'), 250); }, 250); }, 300);
-        return;
-      }
-      if (agent === 'agy' && usageSent && !usageRead && /Models\s*&\s*Quota/.test(text) && /(?:Weekly|Five\s*Hour)\s*Limit\s*Remaining/.test(text)) {
-        usageRead = true;
-        captured.push(text);
-        // The CLI uses a pager on short terminals; collect the end too.
-        later(() => { terminal.write('\x1b[6~'); later(() => {
-          captured.push(snapshotTerminal(screen));
-          creditsSent = true; terminal.write('\x1b');
-          later(() => { terminal.write('/credits'); later(() => terminal.write('\r'), 250); }, 250);
-        }, 500); }, 400);
-        return;
-      }
       // qodercli: /usage carries the credits, /model carries the per-model rates, so walk both.
       if (agent === 'qodercli' && sent && !modelSent && isQoderUsageScreen(text)) {
         modelSent = true;
@@ -208,6 +201,6 @@ export async function terminalStatus(agent: DashboardAgent, bin: string, directo
       // The usage block alone is still worth reporting; a picker that never painted is not an error.
       if (agent === 'qodercli' && captured.length > 0) { finish(true); return; }
       finish(false, 'Hết thời gian chờ lệnh trạng thái; chỉ hiển thị dữ liệu đã đọc được.');
-    }, agent === 'agy' ? 20_000 : 15_000);
+    }, 15_000);
   });
 }

@@ -1,0 +1,4 @@
+# For custom base-backed profiles. The bundled launcher adds the full overlay.
+- insert:
+    - id: fleet-terminal-chat
+      name: dsh-fleet-chat

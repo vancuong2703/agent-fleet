@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { StringDecoder } from 'node:string_decoder';
 
 import type {
   AgentId,
@@ -20,6 +21,7 @@ import type { BenchScore, TaskReview } from '../shared/eval.js';
 import { newId, slugify } from './ids.js';
 import { files } from './paths.js';
 import { backfillModelUsage } from './usage-backfill.js';
+import { repairLegacyInputTokens } from './usage-input-repair.js';
 
 /** Values `node:sqlite` accepts as bound parameters. */
 type DbValue = null | number | string;
@@ -48,6 +50,7 @@ const RUN_COLUMNS = [
   'attempt',
   'agent',
   'model',
+  'reasoningEffort',
   'brief',
   'note',
   'status',
@@ -220,6 +223,7 @@ export class Store {
     if (!runColumns.some(column => column.name === 'commandPolicy')) this.db.exec("ALTER TABLE runs ADD COLUMN commandPolicy TEXT NOT NULL DEFAULT 'ask'");
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
     if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
+    if (!runColumns.some(column => column.name === 'reasoningEffort')) this.db.exec('ALTER TABLE runs ADD COLUMN reasoningEffort TEXT');
     const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Row[];
     if (!taskColumns.some(column => column.name === 'filesSnapshot')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshot TEXT');
     if (!taskColumns.some(column => column.name === 'filesSnapshotAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshotAt INTEGER');
@@ -228,6 +232,13 @@ export class Store {
     if (version < 1) {
       backfillModelUsage(this);
       this.db.exec('PRAGMA user_version = 1');
+    }
+    if (version < 2) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        repairLegacyInputTokens(this);
+        this.db.exec('PRAGMA user_version = 2; COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     }
   }
 
@@ -345,7 +356,7 @@ export class Store {
 
   // ── runs ─────────────────────────────────────────────────────────────────
 
-  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null }): Run {
+  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null; reasoningEffort?: string | null }): Run {
     const maxRow = this.db
       .prepare('SELECT MAX(attempt) AS maxAttempt FROM runs WHERE taskId = ?')
       .get(r.taskId) as Row | undefined;
@@ -357,6 +368,7 @@ export class Store {
       attempt,
       agent: r.agent,
       model: r.model ?? null,
+      reasoningEffort: r.reasoningEffort ?? null,
       brief: r.brief,
       note: r.note,
       status: 'queued',
@@ -591,6 +603,30 @@ export class Store {
     return stored;
   }
 
+  /** Walk history without allocating a whole log file and all its parsed events. */
+  *iterateEvents(runId: string): Generator<StoredEvent> {
+    const file = files.log(runId);
+    if (!existsSync(file)) return;
+    const fd = openSync(file, 'r');
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    try {
+      for (;;) {
+        const size = readSync(fd, buffer, 0, buffer.length, null);
+        pending += size ? decoder.write(buffer.subarray(0, size)) : decoder.end();
+        let end: number;
+        while ((end = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, end);
+          pending = pending.slice(end + 1);
+          try { if (line.trim()) yield JSON.parse(line) as StoredEvent; } catch { /* Torn log entry. */ }
+        }
+        if (!size) break;
+      }
+      try { if (pending.trim()) yield JSON.parse(pending) as StoredEvent; } catch { /* Torn final line. */ }
+    } finally { closeSync(fd); }
+  }
+
   readEvents(runId: string, o?: { afterSeq?: number; tail?: number }): StoredEvent[] {
     const logPath = files.log(runId);
     if (!existsSync(logPath)) return [];
@@ -733,6 +769,7 @@ function toRun(row: Row): Run {
     attempt: Number(row.attempt),
     agent: String(row.agent) as Run['agent'],
     model: nullableString(row.model),
+    reasoningEffort: nullableString(row.reasoningEffort),
     brief: String(row.brief),
     note: nullableString(row.note),
     status: String(row.status) as RunStatus,
