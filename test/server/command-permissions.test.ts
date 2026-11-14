@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agyCommandArgs, validateCommandOptions } from '../../server/command-permissions.js';
+import { agyCommandArgs, validateAllowedReadDirs, validateCommandOptions } from '../../server/command-permissions.js';
 
 describe('AGY per-run command approval', () => {
   test('ask permits reading the plan repository without granting commands or writes', () => {
@@ -29,5 +29,49 @@ describe('AGY per-run command approval', () => {
     expect(()=>validateCommandOptions({commandPolicy:'invalid' as never})).toThrow();
     expect(()=>validateCommandOptions({allowedCommands:['node check.cjs\nother']})).toThrow();
     expect(()=>validateCommandOptions({allowedCommands:Array(65).fill('node check.cjs')})).toThrow();
+  });
+});
+
+describe('AGY allowed read directories', () => {
+  test('grants read_file rules for every extra directory next to the plan repository', () => {
+    const result = agyCommandArgs(['--settings', '{}'], {}, null, 'C:\\worktree', 'C:\\main repo', ['C:\\shared docs', 'D:\\datasets']);
+    expect(result.rules).toEqual([
+      'read_file(C:/main repo)',
+      'read_file(C:/shared docs)',
+      'read_file(D:/datasets)',
+    ]);
+    expect(JSON.parse(result.args.at(-1)!)).toEqual({ permissions: { allow: result.rules } });
+  });
+
+  test('deduplicates directories that resolve to the same POSIX path', () => {
+    const result = agyCommandArgs([], {}, null, 'C:\\worktree', 'C:\\main repo', ['C:/main repo', 'C:\\shared', 'C:\\shared']);
+    expect(result.rules).toEqual(['read_file(C:/main repo)', 'read_file(C:/shared)']);
+  });
+
+  test('reads the directories from the run options when no explicit list is passed', () => {
+    const result = agyCommandArgs(['--model', 'fast'], { allowedReadDirs: ['C:\\notes'] }, null, 'C:\\worktree');
+    expect(result.rules).toEqual(['read_file(C:/notes)']);
+    expect(JSON.parse(result.args.at(-1)!)).toEqual({ permissions: { allow: ['read_file(C:/notes)'] } });
+  });
+
+  test('adds read rules without granting commands in ask mode', () => {
+    const result = agyCommandArgs([], {}, 'npm test', 'C:\\worktree', undefined, ['C:\\shared']);
+    expect(result.rules).toEqual(['read_file(C:/shared)']);
+  });
+
+  test('validateAllowedReadDirs trims and deduplicates entries', () => {
+    expect(validateAllowedReadDirs(undefined)).toEqual([]);
+    expect(validateAllowedReadDirs([' C:\\a ', 'C:\\a', 'C:\\b'])).toEqual(['C:\\a', 'C:\\b']);
+  });
+
+  test('validateAllowedReadDirs rejects empty, control characters and rule-breaking characters', () => {
+    for (const dirs of [[''], ['   '], ['C:\\a\0b'], ['C:\\a\nb'], ['C:\\a\rb'], ['C:\\a(b)'], ['C:\\a[b]'], [42], 'C:\\a', Array(65).fill('C:\\a')]) {
+      expect(() => validateAllowedReadDirs(dirs as never), JSON.stringify(dirs)).toThrow();
+    }
+  });
+
+  test('validateCommandOptions checks allowedReadDirs too', () => {
+    expect(() => validateCommandOptions({ allowedReadDirs: ['C:\\a\nb'] })).toThrow();
+    expect(() => validateCommandOptions({ allowedReadDirs: ['C:\\fine'] })).not.toThrow();
   });
 });

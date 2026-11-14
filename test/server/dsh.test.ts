@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { FleetEvent } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
-import { createDshParser, dshCliArgs, profileModel } from '../../server/adapters/dsh.js';
+import { createDshParser, dshCliArgs, profileModel, readHeadlessModel } from '../../server/adapters/dsh.js';
 import { dshChatEntry } from '../../server/dsh-chat.js';
 
 const ENTRY = 'C:\\bin\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js';
@@ -106,6 +106,11 @@ describe('dsh fixture parsing', () => {
     expect(profileModel('- id: llm-pi-ai\n  config: {}\n')).toBeNull();
   });
 
+  test('readHeadlessModel stays exported and always resolves to a label', () => {
+    // Other modules import it to label usage when the profile cannot be read.
+    expect(readHeadlessModel()).toMatch(/\S/);
+  });
+
   test('non-JSON stderr stays raw', () => {
     const parse = getAdapter('dsh').createParser();
     expect(parse('not json', 'stderr')).toEqual([{ kind: 'raw', stream: 'stderr', text: 'not json' }]);
@@ -131,6 +136,31 @@ describe('dsh final error', () => {
     const parse = getAdapter('dsh').createParser();
     const line = JSON.stringify({ type: 'final', reason: { kind: 'error', error: { message: 'boom', code: 'TOOL' } }, text: '' });
     expect(ofKind(parse(line, 'stdout'), 'error')).toEqual([{ kind: 'error', text: 'boom', category: 'agent' }]);
+  });
+
+  test('an exhausted quota or balance is its own category, never agent/system', () => {
+    const parse = getAdapter('dsh').createParser();
+    const exhausted = JSON.stringify({
+      type: 'final',
+      reason: { kind: 'error', error: { message: '402: insufficient balance for this key', code: 'QUOTA' } },
+      text: '',
+    });
+    expect(ofKind(parse(exhausted, 'stdout'), 'error')).toEqual([
+      { kind: 'error', text: '402: insufficient balance for this key', category: 'quota' },
+    ]);
+    const limited = JSON.stringify({ type: 'final', finishReason: 'error', error: '429: rate limit reached for this key' });
+    expect(ofKind(parse(limited, 'stdout'), 'error')).toEqual([
+      { kind: 'error', text: '429: rate limit reached for this key', category: 'quota' },
+    ]);
+  });
+
+  test('a quota error carries the reset moment it names', () => {
+    const parse = getAdapter('dsh').createParser();
+    const text = 'You\u2019ve hit your usage limit. Please try again at 1:13 PM.';
+    const line = JSON.stringify({ type: 'final', reason: { kind: 'error', error: { message: text, code: 'QUOTA' } }, text: '' });
+    const [error] = ofKind(parse(line, 'stdout'), 'error');
+    expect(error).toMatchObject({ kind: 'error', text, category: 'quota', resetText: '1:13 PM' });
+    expect(error?.resetAt).toBeTypeOf('number');
   });
 });
 

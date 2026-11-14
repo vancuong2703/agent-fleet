@@ -2,26 +2,58 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CommandPolicy } from '../shared/types.js';
 
-export interface CommandOptions { commandPolicy?: CommandPolicy; allowedCommands?: string[] }
+export interface CommandOptions { commandPolicy?: CommandPolicy; allowedCommands?: string[]; allowedReadDirs?: string[] }
+
+const MAX_RULES = 64;
+const MAX_RULE_LENGTH = 2_000;
+/** Rule syntax is `read_file(<path>)`, so these characters would break the rule. */
+const FORBIDDEN_RULE_CHARS = /[\r\n\0()[\]]/;
 
 export function validateCommandOptions(options: CommandOptions): void {
   if (options.commandPolicy !== undefined && !['ask', 'check-only', 'auto'].includes(options.commandPolicy)) throw new Error('Invalid command policy');
-  if (options.allowedCommands !== undefined && (!Array.isArray(options.allowedCommands) || options.allowedCommands.length > 64
-    || options.allowedCommands.some(command => typeof command !== 'string' || !command.trim() || command.length > 2_000 || /[\r\n\0]/.test(command)))) {
+  if (options.allowedCommands !== undefined && (!Array.isArray(options.allowedCommands) || options.allowedCommands.length > MAX_RULES
+    || options.allowedCommands.some(command => typeof command !== 'string' || !command.trim() || command.length > MAX_RULE_LENGTH || /[\r\n\0]/.test(command)))) {
     throw new Error('Allowed commands must be up to 64 nonempty single-line commands');
   }
+  if (options.allowedReadDirs !== undefined) validateAllowedReadDirs(options.allowedReadDirs);
+}
+
+/**
+ * Validate the extra read-only directories an AGY run may touch and return them
+ * trimmed and deduplicated. Directory entries become `read_file(<dir>)` rules,
+ * so empty values and rule-breaking characters are rejected up front.
+ */
+export function validateAllowedReadDirs(dirs: unknown): string[] {
+  if (dirs === undefined || dirs === null) return [];
+  if (!Array.isArray(dirs)) throw new Error('Allowed read directories must be a list of paths');
+  if (dirs.length > MAX_RULES) throw new Error('Allowed read directories must be up to 64 paths');
+  const allowed: string[] = [];
+  for (const dir of dirs) {
+    if (typeof dir !== 'string' || !dir.trim() || dir.length > MAX_RULE_LENGTH || FORBIDDEN_RULE_CHARS.test(dir)) {
+      throw new Error('Allowed read directories must be up to 64 nonempty single-line paths');
+    }
+    allowed.push(dir.trim());
+  }
+  return [...new Set(allowed)];
+}
+
+/** `C:\main repo` → `C:/main repo`, the POSIX form AGY rules expect. */
+function rulePath(cwd: string, value: string): string {
+  return path.win32.resolve(cwd, value).replaceAll('\\', '/');
 }
 
 /** AGY's allow rules are session settings, never written to global settings.
  * read_file(directory) covers descendants without a glob suffix.
  * https://antigravity.google/docs/permissions?tab=cli
  */
-export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd: string | null, cwd: string, repoPath?: string): { args: string[]; rules: string[] } {
+export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd: string | null, cwd: string, repoPath?: string, allowedReadDirs?: readonly string[]): { args: string[]; rules: string[] } {
   validateCommandOptions(options);
   const policy = options.commandPolicy ?? 'ask';
   const commandRules = policy === 'ask' ? [] : policy === 'auto' ? ['command(*)'] : [...new Set([checkCmd, ...(options.allowedCommands ?? [])]
     .filter((value): value is string => Boolean(value?.trim())).map(command => `command(${command})`))];
-  const rules = [...(repoPath ? [`read_file(${path.win32.resolve(repoPath).replaceAll('\\', '/')})`] : []), ...commandRules];
+  const extraReadDirs = validateAllowedReadDirs(allowedReadDirs ?? options.allowedReadDirs ?? []);
+  const readDirRules = [...new Set([...(repoPath ? [repoPath] : []), ...extraReadDirs].map(dir => `read_file(${rulePath(cwd, dir)})`))];
+  const rules = [...readDirRules, ...commandRules];
   if (!rules.length) return { args: args.slice(), rules };
   let settings: Record<string, unknown> = {};
   const remaining: string[] = [];

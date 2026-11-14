@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { FleetEvent } from '../../shared/types.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
+import { isQuotaErrorText, parseQuotaResetHint } from './codex.js';
 import { dshChatLaunch } from '../dsh-chat.js';
 
 /** dsh tool names that write a file to `input.file_path`. */
@@ -30,7 +31,7 @@ export function profileModel(yaml: string): string | null {
 }
 
 /** Model of `~/.dsh/profiles/headless`, read once per run (the user may edit the profile between runs). */
-function readHeadlessModel(): string {
+export function readHeadlessModel(): string {
   try {
     const file = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'profiles', 'headless', 'cordis.patch.yml');
     return profileModel(readFileSync(file, 'utf8')) ?? DSH_UNKNOWN_MODEL;
@@ -57,6 +58,24 @@ function errorCategory(code: string | undefined, text: string): 'system' | 'agen
     || /\b(?:503|429)\b/.test(text)
     || /network|socket hang up|ECONNRESET|ETIMEDOUT|fetch failed/i.test(text);
   return provider ? 'system' : 'agent';
+}
+
+/**
+ * An error event: exhausted quota/balance is its own category (with the reset
+ * moment when the message names one); everything else stays system/agent.
+ */
+function errorEvent(code: string | undefined, text: string): Extract<FleetEvent, { kind: 'error' }> {
+  if (isQuotaErrorText(text)) {
+    const hint = parseQuotaResetHint(text);
+    return {
+      kind: 'error',
+      category: 'quota',
+      text,
+      ...(hint?.resetAt !== undefined ? { resetAt: hint.resetAt } : {}),
+      ...(hint?.resetText !== undefined ? { resetText: hint.resetText } : {}),
+    };
+  }
+  return { kind: 'error', text, category: errorCategory(code, text) };
 }
 
 /**
@@ -145,12 +164,12 @@ export function createDshParser(model: string = readHeadlessModel()): LineParser
         const reason = asRecord(record.reason);
         if (finish && finish !== 'completed') {
           const text = asString(record.error) ?? `DeepSeek Harness ended: ${finish}`;
-          events.push({ kind: 'error', text, category: errorCategory(asString(record.errorCode), text) });
+          events.push(errorEvent(asString(record.errorCode), text));
         } else if (reason && asString(reason.kind) === 'error') {
           const error = asRecord(reason.error);
           const code = error ? asString(error.code) : undefined;
           const text = (error ? asString(error.message) : undefined) ?? 'DeepSeek Harness error';
-          events.push({ kind: 'error', text, category: errorCategory(code, text) });
+          events.push(errorEvent(code, text));
         } else {
           const text = asString(record.text);
           if (text !== undefined && text.length > 0 && text !== lastText) events.push({ kind: 'message', text });
