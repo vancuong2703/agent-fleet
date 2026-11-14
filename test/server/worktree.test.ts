@@ -1,11 +1,14 @@
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { DepsMode } from '../../shared/types.js';
 import * as gitModule from '../../server/git.js';
 import { git, withRepoLock } from '../../server/git.js';
 import {
-  commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, removeWorktree,
+  commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, reconcileWorktreeOnFinish,
+  removeWorktree, setupWorktreeDeps, stripBom,
 } from '../../server/worktree.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
@@ -20,11 +23,45 @@ async function checkedGit(cwd: string, args: string[]): Promise<string> {
   return result.stdout.trim();
 }
 
-async function create(id = 't-0001'): Promise<{ path: string; branch: string }> {
+async function create(id = 't-0001', depsMode?: DepsMode): Promise<{ path: string; branch: string }> {
   const wt = { path: path.join(worktrees, id), branch: `fleet/test/${id}` };
-  await createWorktree({ repoPath: repo, baseBranch: 'main', ...wt });
+  await createWorktree({ repoPath: repo, baseBranch: 'main', ...wt, ...(depsMode ? { depsMode } : {}) });
   created.push(wt);
   return wt;
+}
+
+async function cleanupWorktree(wt: { path: string; branch: string }): Promise<void> {
+  await removeWorktree({ repoPath: repo, ...wt, deleteBranch: true });
+  created.splice(created.indexOf(wt), 1);
+}
+
+/** A repo layout with a workspace package and a populated primary node_modules. */
+async function addWorkspaceFixtures(): Promise<void> {
+  await mkdir(path.join(repo, 'packages', 'lib'), { recursive: true });
+  await writeFile(path.join(repo, 'package.json'), JSON.stringify({
+    name: 'fixture-root', private: true, workspaces: ['packages/*'],
+  }, null, 2));
+  await writeFile(path.join(repo, 'packages', 'lib', 'package.json'), JSON.stringify({
+    name: 'lib', version: '1.0.0',
+  }, null, 2));
+  await checkedGit(repo, ['add', '-A']);
+  await checkedGit(repo, ['commit', '-m', 'workspace layout']);
+
+  await mkdir(path.join(repo, 'node_modules', 'fake-dep'), { recursive: true });
+  await writeFile(path.join(repo, 'node_modules', 'fake-dep', 'package.json'), JSON.stringify({ name: 'fake-dep', version: '1.0.0' }));
+  await writeFile(path.join(repo, 'node_modules', 'fake-dep', 'index.js'), 'module.exports = "fake";\n');
+  await mkdir(path.join(repo, 'node_modules', '.bin'), { recursive: true });
+  await writeFile(path.join(repo, 'node_modules', '.bin', 'fake.cmd'), '@echo fake\n');
+  await mkdir(path.join(repo, 'node_modules', '@scope', 'pkg'), { recursive: true });
+  await writeFile(path.join(repo, 'node_modules', '@scope', 'pkg', 'package.json'), JSON.stringify({ name: '@scope/pkg', version: '1.0.0' }));
+  // The installed workspace copy must not win over the worktree's own package.
+  await mkdir(path.join(repo, 'node_modules', 'lib'), { recursive: true });
+  await writeFile(path.join(repo, 'node_modules', 'lib', 'package.json'), JSON.stringify({ name: 'lib', version: '0.0.0-installed' }));
+  await mkdir(path.join(repo, 'packages', 'lib', 'node_modules', 'nested-dep'), { recursive: true });
+  await writeFile(path.join(repo, 'packages', 'lib', 'node_modules', 'nested-dep', 'package.json'), JSON.stringify({ name: 'nested-dep', version: '1.0.0' }));
+  // Caches in the primary tree must never be linked.
+  await mkdir(path.join(repo, 'node_modules', '.vite'), { recursive: true });
+  await writeFile(path.join(repo, 'node_modules', '.vite', 'stale'), 'stale\n');
 }
 
 beforeEach(async () => {
@@ -215,6 +252,227 @@ describe('git worktree manager', () => {
     await expect(createWorktree({
       repoPath: repo, baseBranch: 'missing-base', branch: 'fleet/test/t-0001', path: path.join(worktrees, 'bad'),
     })).rejects.toThrow(/missing-base/);
+  });
+
+  test('stripBom removes only a leading BOM', () => {
+    expect(stripBom('\uFEFFfleet: fix')).toBe('fleet: fix');
+    expect(stripBom('fleet: fix')).toBe('fleet: fix');
+    expect(stripBom('\uFEFF\uFEFFtwo')).toBe('\uFEFFtwo');
+  });
+
+  test('commitAll strips a leading BOM from the commit message', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'bom.txt'), 'bom\n');
+    expect(await commitAll(wt.path, '\uFEFFfleet: BOM free')).toBe(true);
+    const subject = await checkedGit(wt.path, ['log', '-1', '--format=%s']);
+    expect(subject).toBe('fleet: BOM free');
+    expect(subject.charCodeAt(0)).not.toBe(0xfeff);
+  });
+
+  test('deps none creates sandbox cache dirs and excludes them once', async () => {
+    const wt = await create('t-none', 'none');
+    expect(existsSync(path.join(wt.path, 'node_modules'))).toBe(false);
+    for (const dir of ['tmp', 'npm-cache', 'vite-cache']) {
+      await expect(access(path.join(wt.path, '.fleet-tmp', dir))).resolves.toBeUndefined();
+    }
+    await writeFile(path.join(wt.path, '.fleet-tmp', 'tmp', 'scratch.txt'), 'scratch\n');
+    expect(await checkedGit(wt.path, ['status', '--porcelain', '--untracked-files=all'])).toBe('');
+
+    const exclude = path.join(repo, '.git', 'info', 'exclude');
+    const count = async (): Promise<number> => (await readFile(exclude, 'utf8'))
+      .split(/\r?\n/).filter((line) => line.trim() === '/.fleet-tmp/').length;
+    expect(await count()).toBe(1);
+    await setupWorktreeDeps({ repoPath: repo, worktreePath: wt.path, depsMode: 'none' });
+    expect(await count()).toBe(1);
+  });
+
+  test('deps copy duplicates node_modules without caches', async () => {
+    await mkdir(path.join(repo, 'node_modules', 'fake-dep'), { recursive: true });
+    await writeFile(path.join(repo, 'node_modules', 'fake-dep', 'index.js'), 'module.exports = "copied";\n');
+    await mkdir(path.join(repo, 'node_modules', '.vite'), { recursive: true });
+    await writeFile(path.join(repo, 'node_modules', '.vite', 'stale'), 'stale\n');
+
+    const wt = await create('t-copy', 'none');
+    expect(existsSync(path.join(wt.path, 'node_modules'))).toBe(false);
+    const result = await setupWorktreeDeps({ repoPath: repo, worktreePath: wt.path, depsMode: 'copy' });
+    const nm = path.join(wt.path, 'node_modules');
+    expect(result.linkedPaths).toContain(nm);
+    expect(lstatSync(nm).isSymbolicLink()).toBe(false);
+    expect(await readFile(path.join(nm, 'fake-dep', 'index.js'), 'utf8')).toContain('copied');
+    expect(existsSync(path.join(nm, '.vite'))).toBe(false);
+    expect(await checkedGit(wt.path, ['status', '--porcelain', '--untracked-files=all'])).toBe('');
+  });
+
+  test('deps link uses real node_modules dirs, local workspace targets, and writable caches', async () => {
+    await addWorkspaceFixtures();
+    const wt = await create();
+    const nm = path.join(wt.path, 'node_modules');
+
+    // A top-level junction would make Vite/Vitest write into the primary repo.
+    expect(lstatSync(nm).isSymbolicLink()).toBe(false);
+    expect(lstatSync(nm).isDirectory()).toBe(true);
+    await mkdir(path.join(nm, '.vite-temp'));
+    await writeFile(path.join(nm, '.vite-temp', 'vite.config.ts.timestamp.mjs'), 'export default {};\n');
+    await mkdir(path.join(nm, '.vitest'));
+    await writeFile(path.join(nm, '.vitest', '.vitest-secret-token'), 'token\n');
+
+    const depLink = path.join(nm, 'fake-dep');
+    expect(lstatSync(depLink).isSymbolicLink()).toBe(true);
+    expect(realpathSync(depLink)).toBe(realpathSync(path.join(repo, 'node_modules', 'fake-dep')));
+
+    const scope = path.join(nm, '@scope');
+    expect(lstatSync(scope).isSymbolicLink()).toBe(false);
+    expect(lstatSync(path.join(scope, 'pkg')).isSymbolicLink()).toBe(true);
+
+    const bin = path.join(nm, '.bin');
+    expect(lstatSync(bin).isSymbolicLink()).toBe(false);
+    expect(await readFile(path.join(bin, 'fake.cmd'), 'utf8')).toContain('fake');
+
+    // The workspace package must resolve to this worktree, not the installed copy.
+    const libLink = path.join(nm, 'lib');
+    expect(lstatSync(libLink).isSymbolicLink()).toBe(true);
+    expect(realpathSync(libLink)).toBe(realpathSync(path.join(wt.path, 'packages', 'lib')));
+
+    const nestedModules = path.join(wt.path, 'packages', 'lib', 'node_modules');
+    expect(lstatSync(nestedModules).isSymbolicLink()).toBe(false);
+    expect(lstatSync(path.join(nestedModules, 'nested-dep')).isSymbolicLink()).toBe(true);
+
+    expect(existsSync(path.join(nm, '.vite'))).toBe(false);
+    await writeFile(path.join(wt.path, '.fleet-tmp', 'vite-cache', 'probe.txt'), 'probe\n');
+    expect(await checkedGit(wt.path, ['status', '--porcelain', '--untracked-files=all'])).toBe('');
+    await cleanupWorktree(wt);
+  });
+
+  test('removeWorktree unlinks junctions without deleting the primary node_modules', async () => {
+    await addWorkspaceFixtures();
+    const wt = await create();
+    expect(lstatSync(path.join(wt.path, 'node_modules', 'fake-dep')).isSymbolicLink()).toBe(true);
+    await cleanupWorktree(wt);
+    await expect(access(wt.path)).rejects.toThrow();
+    expect(await readFile(path.join(repo, 'node_modules', 'fake-dep', 'index.js'), 'utf8')).toContain('module.exports');
+    expect(await readFile(path.join(repo, 'node_modules', 'lib', 'package.json'), 'utf8')).toContain('0.0.0-installed');
+    expect(await readFile(path.join(repo, 'packages', 'lib', 'node_modules', 'nested-dep', 'package.json'), 'utf8')).toContain('nested-dep');
+  });
+
+  test('reconcileWorktreeOnFinish moves a worker branch onto the expected Fleet branch', async () => {
+    const wt = await create();
+    await checkedGit(wt.path, ['checkout', '-b', 'worker/custom']);
+    await writeFile(path.join(wt.path, 'worker.txt'), 'worker\n');
+    expect(await commitAll(wt.path, 'fleet: worker commit')).toBe(true);
+
+    const result = await reconcileWorktreeOnFinish({
+      repoPath: repo, worktreePath: wt.path, baseBranch: 'main', expectedBranch: wt.branch, fallbackMessage: 'fleet: fallback',
+    });
+    expect(result).toMatchObject({
+      actualBranch: 'worker/custom', reconciled: true, commitsAhead: 1, commitCreated: false, commitMessage: null, warning: null,
+    });
+    expect(await currentBranch(wt.path)).toBe(wt.branch);
+    expect(await checkedGit(repo, ['rev-parse', wt.branch])).toBe(await checkedGit(wt.path, ['rev-parse', 'HEAD']));
+  });
+
+  test('reconcileWorktreeOnFinish warns without losing commits when the Fleet branch diverged', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'expected.txt'), 'expected\n');
+    await commitAll(wt.path, 'fleet: expected commit');
+    await checkedGit(wt.path, ['checkout', '-b', 'worker/diverged', 'main']);
+    await writeFile(path.join(wt.path, 'worker.txt'), 'worker\n');
+    await commitAll(wt.path, 'fleet: worker commit');
+
+    const result = await reconcileWorktreeOnFinish({
+      repoPath: repo, worktreePath: wt.path, baseBranch: 'main', expectedBranch: wt.branch, fallbackMessage: 'fleet: fallback',
+    });
+    expect(result.reconciled).toBe(false);
+    expect(result.warning).toContain('worker/diverged');
+    expect(result.warning).toContain('1 commit');
+    expect(await currentBranch(wt.path)).toBe('worker/diverged');
+    expect(await checkedGit(wt.path, ['log', '-1', '--format=%s'])).toBe('fleet: worker commit');
+    // The Fleet branch still owns its earlier commit and nothing was discarded.
+    expect(await checkedGit(repo, ['log', '-1', '--format=%s', wt.branch])).toBe('fleet: expected commit');
+  });
+
+  test('reconcileWorktreeOnFinish commits a BOM-prefixed .fleet message and removes the file', async () => {
+    const wt = await create();
+    await mkdir(path.join(wt.path, '.fleet'));
+    await writeFile(path.join(wt.path, '.fleet', 'commit-message.txt'), '\uFEFFfleet: sửa lỗi\n', 'utf8');
+    await writeFile(path.join(wt.path, 'fix.txt'), 'fix\n');
+
+    const result = await reconcileWorktreeOnFinish({
+      repoPath: repo, worktreePath: wt.path, baseBranch: 'main', expectedBranch: wt.branch, fallbackMessage: 'fleet: fallback',
+    });
+    expect(result.commitCreated).toBe(true);
+    expect(result.commitMessage).toBe('fleet: sửa lỗi');
+    expect(result.commitsAhead).toBe(1);
+    const subject = await checkedGit(wt.path, ['log', '-1', '--format=%s']);
+    expect(subject).toBe('fleet: sửa lỗi');
+    expect(subject.charCodeAt(0)).not.toBe(0xfeff);
+    expect(await checkedGit(wt.path, ['status', '--porcelain', '--untracked-files=all'])).toBe('');
+    await expect(access(path.join(wt.path, '.fleet', 'commit-message.txt'))).rejects.toThrow();
+    await expect(access(path.join(wt.path, '.fleet'))).rejects.toThrow();
+  });
+
+  test('reconcileWorktreeOnFinish prefixes a timeout commit with wip', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'partial.txt'), 'partial\n');
+    const result = await reconcileWorktreeOnFinish({
+      repoPath: repo, worktreePath: wt.path, baseBranch: 'main', expectedBranch: wt.branch,
+      wipOnTimeout: true, fallbackMessage: 'fleet: partial work',
+    });
+    expect(result.commitCreated).toBe(true);
+    expect(result.commitMessage).toBe('wip: timeout - fleet: partial work');
+    expect(await checkedGit(wt.path, ['log', '-1', '--format=%s'])).toBe('wip: timeout - fleet: partial work');
+  });
+
+  test('reconcileWorktreeOnFinish amends a BOM at the start of the newest commit message', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'bom.txt'), 'bom\n');
+    await checkedGit(wt.path, ['add', '-A']);
+    await checkedGit(wt.path, ['commit', '-m', '\uFEFFfleet: bom subject']);
+
+    const result = await reconcileWorktreeOnFinish({
+      repoPath: repo, worktreePath: wt.path, baseBranch: 'main', expectedBranch: wt.branch, fallbackMessage: 'fleet: fallback',
+    });
+    expect(result.commitCreated).toBe(false);
+    const subject = await checkedGit(wt.path, ['log', '-1', '--format=%s']);
+    expect(subject).toBe('fleet: bom subject');
+    expect(subject.charCodeAt(0)).not.toBe(0xfeff);
+  });
+
+  test('allowDirtyUnrelated merges over unrelated dirty and untracked files', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'feature.txt'), 'feature\n');
+    await commitAll(wt.path, 'fleet: feature');
+    await writeFile(path.join(repo, 'README.md'), 'local edit\n');
+    await writeFile(path.join(repo, 'notes.txt'), 'private notes\n');
+
+    expect(await mergeBranch({
+      repoPath: repo, baseBranch: 'main', branch: wt.branch, allowDirtyUnrelated: true,
+    })).toEqual({ ok: true });
+    expect(await readFile(path.join(repo, 'README.md'), 'utf8')).toBe('local edit\n');
+    expect(await readFile(path.join(repo, 'notes.txt'), 'utf8')).toBe('private notes\n');
+    expect(await readFile(path.join(repo, 'feature.txt'), 'utf8')).toBe('feature\n');
+  });
+
+  test('allowDirtyUnrelated blocks dirty files that the branch also changes', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'README.md'), 'feature change\n');
+    await commitAll(wt.path, 'fleet: change readme');
+    await writeFile(path.join(repo, 'README.md'), 'local edit\n');
+
+    const result = await mergeBranch({ repoPath: repo, baseBranch: 'main', branch: wt.branch, allowDirtyUnrelated: true });
+    expect(result).toMatchObject({ ok: false, reason: 'dirty', files: ['README.md'], overlapping: ['README.md'] });
+    expect(await readFile(path.join(repo, 'README.md'), 'utf8')).toBe('local edit\n');
+  });
+
+  test('allowDirtyUnrelated still blocks any staged index change', async () => {
+    const wt = await create();
+    await writeFile(path.join(wt.path, 'feature.txt'), 'feature\n');
+    await commitAll(wt.path, 'fleet: feature');
+    await writeFile(path.join(repo, 'staged.txt'), 'staged\n');
+    await checkedGit(repo, ['add', 'staged.txt']);
+
+    const result = await mergeBranch({ repoPath: repo, baseBranch: 'main', branch: wt.branch, allowDirtyUnrelated: true });
+    expect(result).toMatchObject({ ok: false, reason: 'dirty', files: ['staged.txt'], overlapping: [] });
+    expect(existsSync(path.join(repo, 'feature.txt'))).toBe(false);
   });
 });
 
