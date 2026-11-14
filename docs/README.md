@@ -1,5 +1,6 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet 2.7.42 — sửa lỗi sandbox DSH windows-acl, nhận fallback "auto" của Qoder và in warning trong fleet log](releases/2.7.42.md)
 - [Agent Fleet 2.7.41 — sửa 13 lỗi vận hành thật từ báo cáo 2026-11-14 (worktree, sandbox, timeout, quota, sticky port, CLI/UI)](releases/2.7.41.md)
 - [Agent Fleet 2.7.40 — renew P0-A, hợp đồng Node/Slint và phối hợp DeepSeek Harness](releases/2.7.40.md)
 - [Sổ triển khai renew theo từng đợt](renew/README.md)
