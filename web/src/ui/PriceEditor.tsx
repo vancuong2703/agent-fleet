@@ -616,13 +616,20 @@ export function PriceEditor({ value, onChange, focusKey, language, onValidityCha
     </div>
 
     <div className="eval-price-toolbar">
-      <input
-        type="search"
-        value={query}
-        onChange={event => setQuery(event.target.value)}
-        aria-label={vi ? 'Tìm model' : 'Find model'}
-        placeholder={vi ? 'Tìm model hoặc nguồn' : 'Find a model or source'}
-      />
+      <div className="eval-price-search-wrap">
+        <input
+          type="search"
+          className="eval-price-search"
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          aria-label={vi ? 'Tìm model' : 'Find model'}
+          placeholder={vi ? 'Tìm model hoặc nguồn...' : 'Find a model or source...'}
+        />
+      </div>
+      <div className="eval-price-rate-well" title={vi ? 'Đơn vị tính giá: USD trên 1 triệu token' : 'Price unit: USD per 1M tokens'}>
+        <span className="eval-rate-well-badge">USD</span>
+        <span className="eval-rate-well-text">/ 1M</span>
+      </div>
       <div className="eval-price-add">
         <input
           value={newKey}
@@ -632,7 +639,7 @@ export function PriceEditor({ value, onChange, focusKey, language, onValidityCha
           placeholder="gpt-6.1-sol / deepseek-v4.1-flash"
           spellCheck={false}
         />
-        <button type="button" className="btn" onClick={add}>{vi ? '+ Tạo model mới' : '+ Create model'}</button>
+        <button type="button" className="btn eval-price-add-btn" onClick={add}>{vi ? 'Tạo mới' : 'Create new'}</button>
       </div>
     </div>
     {errors.new && <p className="eval-error" role="alert">{errors.new}</p>}

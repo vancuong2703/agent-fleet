@@ -8,6 +8,7 @@ export function ThinkingPicker({ agent, model, value, onChange }: {
 }) {
   const { t } = useLanguage();
   const id = useId();
+  const selectId = useId();
   const key = `${agent}/${model ?? ''}`;
   const [entry, setEntry] = useState<{ key: string; options: ReasoningOptions } | null>(null);
   useEffect(() => {
@@ -22,12 +23,25 @@ export function ThinkingPicker({ agent, model, value, onChange }: {
   }, [key, agent, model]);
   const options = entry?.key === key ? entry.options : null;
   const levels = options?.levels ?? [];
-  return <label className="field">{t('Thinking level', 'Mức thinking')}
-    <select aria-label={t('Thinking level', 'Mức thinking')} aria-describedby={id} value={value ?? ''} onChange={event => onChange(event.target.value || null)} disabled={!options}>
-      <option value="">{t('CLI default', 'Mặc định CLI')}{options?.current ? ` (${options.current})` : ''}</option>
-      {value && !levels.includes(value) && <option value={value}>{value} · {t('unverified', 'chưa xác minh')}</option>}
-      {levels.map(level => <option key={level} value={level}>{level}</option>)}
-    </select>
-    <small id={id} className="small-note">{options ? levels.length ? t('Applies to this run only. Higher thinking can take longer and use more tokens.', 'Chỉ áp dụng lượt chạy này. Thinking cao có thể chậm hơn và dùng nhiều token hơn.') : options.source : t('Reading supported thinking levels…', 'Đang đọc các mức thinking hỗ trợ…')}</small>
-  </label>;
+  return (
+    <div className="field-card thinking-picker">
+      <div className="field-card-head">
+        <label htmlFor={selectId} className="field-card-label">{t('Thinking level', 'Mức thinking')}</label>
+        {options?.current && <span className="field-card-meta">{options.current}</span>}
+      </div>
+      <select
+        id={selectId}
+        aria-label={t('Thinking level', 'Mức thinking')}
+        aria-describedby={id}
+        value={value ?? ''}
+        onChange={event => onChange(event.target.value || null)}
+        disabled={!options}
+      >
+        <option value="">{t('CLI default', 'Mặc định CLI')}{options?.current ? ` (${options.current})` : ''}</option>
+        {value && !levels.includes(value) && <option value={value}>{value} · {t('unverified', 'chưa xác minh')}</option>}
+        {levels.map(level => <option key={level} value={level}>{level}</option>)}
+      </select>
+      <small id={id} className="small-note">{options ? levels.length ? t('Applies to this run only. Higher thinking can take longer and use more tokens.', 'Chỉ áp dụng lượt chạy này. Thinking cao có thể chậm hơn và dùng nhiều token hơn.') : options.source : t('Reading supported thinking levels…', 'Đang đọc các mức thinking hỗ trợ…')}</small>
+    </div>
+  );
 }

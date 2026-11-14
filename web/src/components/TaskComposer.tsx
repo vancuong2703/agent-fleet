@@ -380,29 +380,149 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   return <div className="modal-overlay" role="presentation"><section className="modal composer-modal" role="dialog" aria-modal="true" aria-labelledby="composer-title">
     <div className="composer-heading"><div><span className="eyebrow">{appStrings.eyebrows.workspace}</span><h2 id="composer-title">{t("New job", "Giao một công việc mới")}</h2></div><button className="icon-button" title={t("Close job composer", "Đóng tạo công việc")} aria-label={t("Close job composer", "Đóng tạo công việc")} onClick={onClose} disabled={busy}><Icon name="close" /></button></div>
     <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); formRef.current?.requestSubmit(); } }} data-step={step}>
-      <ol className="composer-steps" aria-label={t("Job creation steps", "Các bước giao việc")} style={stepListStyle}>
-        <li><span className="composer-step" aria-current={step === 1 ? 'step' : undefined} style={stepChipStyle(step === 1)}>{t("1. Project", "1. Dự án")}</span></li>
-        <li><span className="composer-step" aria-current={step === 2 ? 'step' : undefined} style={stepChipStyle(step === 2)}>{t("2. Request", "2. Giao việc")}</span></li>
+      <ol className="composer-steps" aria-label={t("Job creation steps", "Các bước giao việc")}>
+        <li><span className="composer-step" aria-current={step === 1 ? 'step' : undefined}>{t("1. Project", "1. Dự án")}</span></li>
+        <li><span className="composer-step" aria-current={step === 2 ? 'step' : undefined}>{t("2. Request", "2. Giao việc")}</span></li>
       </ol>
       {step === 1 ? <>
-        <div className="form-row"><label className="field">{t("Project / plan", "Dự án / plan")}<select ref={planRef} aria-label={t("Project / plan", "Dự án / plan")} value={planId} onChange={(event) => cancelValidationForPlanChange(event.target.value)}>{plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}{planId !== NEW_PLAN && !plans.some((plan) => plan.id === planId) && <option value={planId}>{planName || planId}</option>}<option value={NEW_PLAN}>{t("+ Create a plan", "+ Tạo plan mới")}</option></select></label><label className="field">Agent<select aria-label="Agent" value={agent} onChange={(event) => setAgent(event.target.value as AgentId)}>{choices.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}{entry.ok ? '' : ' · chưa sẵn sàng'}</option>)}{!choices.some((entry) => entry.id === agent) && <option value={agent}>{agent}</option>}</select></label></div>
-        <div className="composer-agent-check" style={rowStyle}><span className={`status-badge ${badge.className}`} role="status">{badge.label}</span><span className="small-note" style={inlineNoteStyle}>{agents.length ? t("From the latest manual check.", "Từ lần kiểm tra thủ công gần nhất.") : t("No CLI check run yet.", "Chưa chạy kiểm tra CLI.")}</span><button type="button" className="text-button" onClick={() => void detect()} disabled={detecting}>{detecting ? t("Checking…", "Đang kiểm tra...") : 'Kiểm tra agent'}</button>{selected && !selected.ok && selected.reason && <span className="small-note" style={inlineNoteStyle}>{selected.reason}</span>}</div>
+        <div className="form-row">
+          <div className="field-card">
+            <div className="field-card-head">
+              <label htmlFor="composer-plan-select" className="field-card-label">{t("Project / plan", "Dự án / plan")}</label>
+              <span className="field-card-meta">{newPlan ? t("New plan", "Tạo mới") : `${plans.length} plans`}</span>
+            </div>
+            <select
+              id="composer-plan-select"
+              ref={planRef}
+              aria-label={t("Project / plan", "Dự án / plan")}
+              value={planId}
+              onChange={(event) => cancelValidationForPlanChange(event.target.value)}
+            >
+              {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+              {planId !== NEW_PLAN && !plans.some((plan) => plan.id === planId) && <option value={planId}>{planName || planId}</option>}
+              <option value={NEW_PLAN}>{t("+ Create a plan", "+ Tạo plan mới")}</option>
+            </select>
+          </div>
+          <div className="field-card">
+            <div className="field-card-head">
+              <label htmlFor="composer-agent-select" className="field-card-label">Agent</label>
+              <span className="field-card-meta">{selected?.version ? `v${selected.version}` : selected?.ok ? 'Ready' : ''}</span>
+            </div>
+            <select
+              id="composer-agent-select"
+              aria-label="Agent"
+              value={agent}
+              onChange={(event) => setAgent(event.target.value as AgentId)}
+            >
+              {choices.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}{entry.ok ? '' : ' · chưa sẵn sàng'}</option>)}
+              {!choices.some((entry) => entry.id === agent) && <option value={agent}>{agent}</option>}
+            </select>
+          </div>
+        </div>
+        <div className="composer-agent-check" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className={`status-badge ${badge.className}`} role="status">{badge.label}</span>
+          <span className="small-note" style={inlineNoteStyle}>{agents.length ? t("From the latest manual check.", "Từ lần kiểm tra thủ công gần nhất.") : t("No CLI check run yet.", "Chưa chạy kiểm tra CLI.")}</span>
+          <button type="button" className="text-button" onClick={() => void detect()} disabled={detecting}>{detecting ? t("Checking…", "Đang kiểm tra...") : 'Kiểm tra agent'}</button>
+          {selected && !selected.ok && selected.reason && <span className="small-note" style={inlineNoteStyle}>{selected.reason}</span>}
+        </div>
         <ModelPicker agent={agent} list={modelList} value={model} onChange={value => { setModel(value); setReasoningEffort(null); }} loading={modelLoading} error={modelError} onRefresh={refreshModels} />
         <ThinkingPicker agent={agent} model={model ?? modelList?.defaultModel ?? null} value={reasoningEffort} onChange={setReasoningEffort} />
-        {newPlan && <div className="new-plan-fields"><label className="field">{t("Plan name", "Tên plan")}<input required value={planName} onChange={(event) => setPlanName(event.target.value)} placeholder="Tên dự án hoặc đợt công việc" /></label><label className="field">Đường dẫn Git repository<input required value={repoPath} onChange={(event) => changeRepoPath(event.target.value)} onBlur={() => { if (planIdRef.current === NEW_PLAN) void validateRepo(); }} aria-invalid={repoValidation.status === 'invalid' ? true : undefined} aria-describedby={repoValidation.status === 'idle' ? undefined : 'composer-repo-status'} aria-busy={repoValidation.status === 'checking'} placeholder="C:\\Projects\\my-app" spellCheck={false} /></label>{/* Reserved height: revealing this line on blur must not move the buttons under the pointer and swallow a click. */}<p id="composer-repo-status" role="status" className="small-note" style={{ margin: '-9px 0 12px', minHeight: '3.2em', color: repoStatusColor(repoValidation.status) }}>{repoValidation.message}{repoValidation.status === 'failed' && <> <button type="button" className="text-button" onClick={() => void validateRepo(true)}>Thử lại</button></>}</p></div>}
+        {newPlan && (
+          <div className="new-plan-fields">
+            <div className="field-card">
+              <div className="field-card-head">
+                <label htmlFor="composer-new-plan-name" className="field-card-label">{t("Plan name", "Tên plan")}</label>
+              </div>
+              <input
+                id="composer-new-plan-name"
+                aria-label={t("Plan name", "Tên plan")}
+                required
+                value={planName}
+                onChange={(event) => setPlanName(event.target.value)}
+                placeholder="Tên dự án hoặc đợt công việc"
+              />
+            </div>
+            <div className="field-card">
+              <div className="field-card-head">
+                <label htmlFor="composer-new-repo-path" className="field-card-label">Đường dẫn Git repository</label>
+                <span className="field-card-meta">{repoValidation.status !== 'idle' ? repoValidation.status : ''}</span>
+              </div>
+              <input
+                id="composer-new-repo-path"
+                aria-label="Đường dẫn Git repository"
+                required
+                value={repoPath}
+                onChange={(event) => changeRepoPath(event.target.value)}
+                onBlur={() => { if (planIdRef.current === NEW_PLAN) void validateRepo(); }}
+                aria-invalid={repoValidation.status === 'invalid' ? true : undefined}
+                aria-describedby={repoValidation.status === 'idle' ? undefined : 'composer-repo-status'}
+                aria-busy={repoValidation.status === 'checking'}
+                placeholder="C:\\Projects\\my-app"
+                spellCheck={false}
+              />
+            </div>
+            {/* Reserved height: revealing this line on blur must not move the buttons under the pointer and swallow a click. */}
+            <p id="composer-repo-status" role="status" className="small-note" style={{ margin: '-4px 0 12px', minHeight: '3.2em', color: repoStatusColor(repoValidation.status) }}>
+              {repoValidation.message}
+              {repoValidation.status === 'failed' && <> <button type="button" className="text-button" onClick={() => void validateRepo(true)}>Thử lại</button></>}
+            </p>
+          </div>
+        )}
         <p className="composer-note">Bước 1 chọn dự án và agent. Bước 2 mô tả công việc cần giao.</p>
       </> : <>
         <p className="composer-project-summary small-note" style={{ margin: '0 0 14px' }}>Dự án: <strong>{projectLabel}</strong> · Agent: <strong>{agent}</strong></p>
-        <label className="field">Tên công việc<input ref={titleRef} required maxLength={240} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ví dụ: Hoàn thiện màn hình cài đặt" /></label>
-        <label className="field">Nội dung giao việc<textarea required rows={6} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="Mục tiêu, phạm vi thay đổi và tiêu chí hoàn thành..." /></label>
-        <label className="field">{t("Check command ", "Lệnh kiểm tra ")}<span className="muted">(tuỳ chọn)</span><input value={check} onChange={(event) => setCheck(event.target.value)} placeholder="npm test" spellCheck={false} /></label>
-        {agent === 'agy' && <fieldset className="command-policy"><legend>Quyền lệnh AGY cho lần chạy này</legend><label className="check-field"><input type="checkbox" checked={commandPolicy === 'auto'} onChange={(event) => setCommandPolicy(event.target.checked ? 'auto' : 'ask')} />Tự duyệt lệnh terminal (công việc này)</label><p className="small-note">Quyền chỉ áp dụng lần chạy này; ghi nhật ký. Agent có thể chạy lệnh trong worktree để hoàn thành công việc.</p>{commandPolicy !== 'auto' && <label className="field">Phạm vi cho phép<select aria-label="Phạm vi quyền AGY" value={commandPolicy} onChange={(event) => setCommandPolicy(event.target.value as 'ask' | 'check-only')}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option></select></label>}{commandPolicy === 'check-only' && <label className="field">Lệnh được cho phép thêm<textarea rows={3} value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></label>}</fieldset>}
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="composer-task-title" className="field-card-label">Tên công việc</label>
+            <span className="field-card-meta">{title.length}/240</span>
+          </div>
+          <input
+            id="composer-task-title"
+            ref={titleRef}
+            aria-label="Tên công việc"
+            required
+            maxLength={240}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Ví dụ: Hoàn thiện màn hình cài đặt"
+          />
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="composer-task-brief" className="field-card-label">Nội dung giao việc</label>
+            <span className="field-card-meta">{brief.split(/\s+/).filter(Boolean).length} words</span>
+          </div>
+          <textarea
+            id="composer-task-brief"
+            aria-label="Nội dung giao việc"
+            required
+            rows={6}
+            value={brief}
+            onChange={(event) => setBrief(event.target.value)}
+            placeholder="Mục tiêu, phạm vi thay đổi và tiêu chí hoàn thành..."
+          />
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="composer-task-check" className="field-card-label">{t("Check command ", "Lệnh kiểm tra ")}</label>
+            <span className="field-card-meta">({t("optional", "tuỳ chọn")})</span>
+          </div>
+          <input
+            id="composer-task-check"
+            aria-label={t("Check command (optional)", "Lệnh kiểm tra (tuỳ chọn)")}
+            value={check}
+            onChange={(event) => setCheck(event.target.value)}
+            placeholder="npm test"
+            spellCheck={false}
+          />
+        </div>
+        {agent === 'agy' && <fieldset className="command-policy"><legend>Quyền lệnh AGY cho lần chạy này</legend><label className="check-field"><input type="checkbox" checked={commandPolicy === 'auto'} onChange={(event) => setCommandPolicy(event.target.checked ? 'auto' : 'ask')} />Tự duyệt lệnh terminal (công việc này)</label><p className="small-note">Quyền chỉ áp dụng lần chạy này; ghi nhật ký. Agent có thể chạy lệnh trong worktree để hoàn thành công việc.</p>{commandPolicy !== 'auto' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-policy-select" className="field-card-label">Phạm vi cho phép</label></div><select id="composer-policy-select" aria-label="Phạm vi quyền AGY" value={commandPolicy} onChange={(event) => setCommandPolicy(event.target.value as 'ask' | 'check-only')}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option></select></div>}{commandPolicy === 'check-only' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label></div><textarea id="composer-allowed-cmds" rows={3} value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></div>}</fieldset>}
         <p className="composer-note">Agent làm việc trong Git worktree riêng. Bạn xem thay đổi và duyệt Merge khi hoàn tất. Nhấn Ctrl+Enter để giao việc.</p>
       </>}
       {detectionError && <p className="muted">{detectionError}</p>}{error && <p className="banner banner-error" role="alert">{error}</p>}
       <div className="modal-actions">{step === 2 && <button className="action-btn" type="button" onClick={() => { setError(null); setStep(1); }} disabled={busy}>{t("Back", "Quay lại")}</button>}<button className="action-btn" type="button" onClick={onClose} disabled={busy}>{t("Cancel", "Huỷ")}</button>{step === 1
-        ? <button className="action-btn action-primary" type="submit" disabled={busy}>{t("Continue", "Tiếp tục")}<Icon name="arrow" size={16} /></button>
-        : <button className="action-btn action-primary" type="submit" disabled={busy}>{busy ? t("Preparing…", "Đang chuẩn bị...") : t("Dispatch job", "Giao việc")}<Icon name="arrow" size={16} /></button>}</div>
+        ? <button className="action-btn action-primary" type="submit" disabled={busy} aria-label={t("Continue", "Tiếp tục")}>{t("Continue", "Tiếp tục")}<Icon name="arrow" size={16} /></button>
+        : <button className="action-btn action-primary" type="submit" disabled={busy} aria-label={busy ? t("Preparing…", "Đang chuẩn bị...") : t("Dispatch job", "Giao việc")}>{busy ? t("Preparing…", "Đang chuẩn bị...") : t("Dispatch job", "Giao việc")}<Icon name="arrow" size={16} /></button>}</div>
     </form>
   </section></div>;
 }

@@ -493,23 +493,91 @@ function BenchForm({ rows, onClose, onSaved, language }: { rows: EvalRow[]; onCl
     finally { setBusy(false); }
   };
   return <Overlay label={language === 'vi' ? 'Thêm điểm bench' : 'Add bench score'} onClose={onClose} className="eval-form-modal">
-    <header className="eval-modal-head"><h3>{language === 'vi' ? 'Thêm điểm bench' : 'Add bench score'}</h3><button type="button" className="btn ghost" onClick={onClose} aria-label={language === 'vi' ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button></header>
+    <header className="eval-modal-head">
+      <div>
+        <h3>{language === 'vi' ? 'Thêm điểm bench' : 'Add bench score'}</h3>
+        <p className="eval-muted">{language === 'vi' ? 'Nhập điểm chuẩn benchmark cho model đánh giá' : 'Enter benchmark measurement for model evaluation'}</p>
+      </div>
+      <button type="button" className="btn ghost" onClick={onClose} aria-label={language === 'vi' ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button>
+    </header>
     <form className="eval-form" onSubmit={submit}>
-      <label>{language === 'vi' ? 'Model' : 'Model'}<input list="eval-models" value={model} onChange={event => setModel(event.target.value)} /><datalist id="eval-models">{rows.map(row => <option key={row.id} value={row.model} />)}</datalist></label>
-      <label>{language === 'vi' ? 'Benchmark' : 'Benchmark'}<input value={benchmark} onChange={event => setBenchmark(event.target.value)} placeholder="SWE-bench Verified" /></label>
       <div className="eval-form-row">
-        <label>{language === 'vi' ? 'Điểm' : 'Score'}<input inputMode="decimal" value={value} onChange={event => setValue(event.target.value)} /></label>
-        <label>{language === 'vi' ? 'Thang' : 'Scale'}<input value={scale} onChange={event => setScale(event.target.value)} placeholder="%" /></label>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-model">{language === 'vi' ? 'Model' : 'Model'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Bắt buộc' : 'Required'}</span>
+          </div>
+          <input id="bench-model" list="eval-models" value={model} onChange={event => setModel(event.target.value)} placeholder="gpt-6.1-sol" />
+          <datalist id="eval-models">{rows.map(row => <option key={row.id} value={row.model} />)}</datalist>
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-benchmark">{language === 'vi' ? 'Benchmark' : 'Benchmark'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Bắt buộc' : 'Required'}</span>
+          </div>
+          <input id="bench-benchmark" value={benchmark} onChange={event => setBenchmark(event.target.value)} placeholder="SWE-bench Verified" />
+        </div>
       </div>
       <div className="eval-form-row">
-        <label>{language === 'vi' ? 'Nguồn' : 'Source'}<select value={source} onChange={event => setSource(event.target.value as 'local' | 'web')}><option value="local">local</option><option value="web">web</option></select></label>
-        <label>{language === 'vi' ? 'Người chấm' : 'Evaluator'}<input value={evaluator} onChange={event => setEvaluator(event.target.value)} placeholder="leader" /></label>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-score">{language === 'vi' ? 'Điểm' : 'Score'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Số thực' : 'Float'}</span>
+          </div>
+          <input id="bench-score" inputMode="decimal" value={value} onChange={event => setValue(event.target.value)} placeholder="62.4" />
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-scale">{language === 'vi' ? 'Thang' : 'Scale'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Đơn vị' : 'Unit'}</span>
+          </div>
+          <input id="bench-scale" value={scale} onChange={event => setScale(event.target.value)} placeholder="%" />
+        </div>
       </div>
-      <label>URL<input type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…" /></label>
-      <label>{language === 'vi' ? 'Ngày đo' : 'Measurement date'}<input type="date" value={date} onChange={event => setDate(event.target.value)} required /></label>
-      <label>{language === 'vi' ? 'Task (tuỳ chọn)' : 'Task (optional)'}<input value={taskId} onChange={event => setTaskId(event.target.value)} placeholder="t-…" /></label>
+      <div className="eval-form-row">
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-source">{language === 'vi' ? 'Nguồn' : 'Source'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Phạm vi' : 'Scope'}</span>
+          </div>
+          <select id="bench-source" value={source} onChange={event => setSource(event.target.value as 'local' | 'web')}><option value="local">local</option><option value="web">web</option></select>
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-evaluator">{language === 'vi' ? 'Người chấm' : 'Evaluator'}</label>
+            <span className="field-card-meta">{language === 'vi' ? 'Người đo' : 'Author'}</span>
+          </div>
+          <input id="bench-evaluator" value={evaluator} onChange={event => setEvaluator(event.target.value)} placeholder="leader" />
+        </div>
+      </div>
+      <div className="eval-form-row">
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-url">URL</label>
+            <span className="field-card-meta">{source === 'web' ? (language === 'vi' ? 'Cần thiết' : 'Required') : (language === 'vi' ? 'Tuỳ chọn' : 'Optional')}</span>
+          </div>
+          <input id="bench-url" type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…" />
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="bench-date">{language === 'vi' ? 'Ngày đo' : 'Measurement date'}</label>
+            <span className="field-card-meta">YYYY-MM-DD</span>
+          </div>
+          <input id="bench-date" type="date" value={date} onChange={event => setDate(event.target.value)} required />
+        </div>
+      </div>
+      <div className="field-card">
+        <div className="field-card-head">
+          <label htmlFor="bench-task">{language === 'vi' ? 'Task (tuỳ chọn)' : 'Task (optional)'}</label>
+          <span className="field-card-meta">{language === 'vi' ? 'Mã task' : 'Task ID'}</span>
+        </div>
+        <input id="bench-task" value={taskId} onChange={event => setTaskId(event.target.value)} placeholder="t-…" />
+      </div>
       {error && <p className="eval-error" role="alert">{error}</p>}
-      <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{language === 'vi' ? 'Huỷ' : 'Cancel'}</button><button type="submit" className="btn" disabled={busy}>{busy ? '…' : language === 'vi' ? 'Lưu điểm' : 'Save score'}</button></div>
+      <div className="eval-form-actions">
+        <button type="button" className="btn ghost" onClick={onClose}>{language === 'vi' ? 'Huỷ' : 'Cancel'}</button>
+        <button type="submit" className="btn primary" disabled={busy}>{busy ? '…' : language === 'vi' ? 'Lưu điểm' : 'Save score'}</button>
+      </div>
     </form>
   </Overlay>;
 }
@@ -597,7 +665,7 @@ function PricesDialog({ initialKey, initialGeneric, evalRows, onClose, onSaved, 
     <header className="eval-modal-head">
       <div><h3>{vi ? 'Giá model' : 'Model prices'}</h3><p className="eval-muted">{vi ? 'USD trên 1 triệu token · gộp chung theo tên model, không phân biệt nguồn' : 'USD per million tokens · unified by model name across all sources'}</p></div>
       <div className="eval-prices-head-actions">
-        <button type="button" className="eval-link" aria-pressed={advanced} onClick={toggleAdvanced}>{advanced ? (vi ? 'Quay lại form' : 'Back to form') : (vi ? 'Sửa JSON nâng cao' : 'Advanced JSON')}</button>
+        <button type="button" className="eval-link" aria-pressed={advanced} onClick={toggleAdvanced}>{advanced ? (vi ? 'Quay lại form' : 'Back to form') : (vi ? 'Sửa JSON nâng cao' : 'Edit raw JSON')}</button>
         <button type="button" className="btn ghost" onClick={onClose} aria-label={vi ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button>
       </div>
     </header>
@@ -655,10 +723,10 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
     : `Score/10 × ${weights.review}; success × ${weights.success}; speed/max × ${weights.speed}; (1 − cost per 1M tokens/max) × ${weights.cost}. Missing components redistribute weights.`) : '';
 
   return <div className="wrap compare-page eval-page" data-page="compare">
-    <PageHead title="EVA" accent="LUATE" label={language === 'vi' ? 'Đánh giá' : 'Evaluate'} eyebrow={language === 'vi' ? 'Xếp hạng theo dữ liệu thật' : 'Ranked on real run data'} actions={<>
-      <div className="filters" role="group" aria-label={language === 'vi' ? 'Khoảng thời gian' : 'Time window'}>{[7, 30, 90].map(value => <button type="button" className="chip" key={value} aria-pressed={days === value} onClick={() => setDays(value)}>{value} {language === 'vi' ? 'ngày' : 'days'}</button>)}</div>
-      <select className="repo-filter" aria-label={language === 'vi' ? 'Danh mục' : 'Category'} value={category} onChange={event => setCategory(event.target.value)}><option value="">{language === 'vi' ? 'Mọi danh mục' : 'All categories'}</option>{categories.map(value => <option key={value} value={value}>{value}</option>)}</select>
-    </>} />
+    <PageHead title="EVA" accent="LUATE" label={language === 'vi' ? 'Đánh giá' : 'Evaluate'} eyebrow={language === 'vi' ? 'Xếp hạng theo dữ liệu thật' : 'Ranked on real run data'} actions={<div className="eval-toolbar">
+      <div className="filters eval-filter-strip" role="group" aria-label={language === 'vi' ? 'Khoảng thời gian' : 'Time window'}>{[7, 30, 90].map(value => <button type="button" className="chip" key={value} aria-pressed={days === value} onClick={() => setDays(value)}>{value} {language === 'vi' ? 'ngày' : 'days'}</button>)}</div>
+      <select className="repo-filter eval-category-select" aria-label={language === 'vi' ? 'Danh mục' : 'Category'} value={category} onChange={event => setCategory(event.target.value)}><option value="">{language === 'vi' ? 'Mọi danh mục' : 'All categories'}</option>{categories.map(value => <option key={value} value={value}>{value}</option>)}</select>
+    </div>} />
     {result.error && <Notice message={result.error} error onRetry={result.retry} />}
     {!result.loaded && !result.error && <div className="eval-grid" aria-busy="true"><section className="panel eval-panel eval-rank"><div className="eval-skeleton" /><div className="eval-skeleton" /><div className="eval-skeleton" /></section><aside className="eval-side"><section className="panel eval-panel"><div className="eval-skeleton" /></section></aside></div>}
     {empty && <section className="panel eval-empty">

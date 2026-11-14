@@ -210,21 +210,23 @@ export function AppearanceMenu({
           <div className="appearance-btn-group" role="group" aria-label={t('Light surface', 'Nền sáng')}>
             <button
               type="button"
-              className={`btn ${appearance.style === 'plain' ? 'active' : ''}`}
+              className={`btn appearance-option ${appearance.style === 'plain' ? 'active' : ''}`}
               aria-pressed={appearance.style === 'plain'}
               disabled={darkActive}
               onClick={() => updateAppearance({ style: 'plain' })}
             >
-              {t('White (default)', 'Trắng (mặc định)')}
+              <span className="appearance-swatch is-plain swatch-plain" aria-hidden="true" />
+              <span>{t('White (default)', 'Trắng (mặc định)')}</span>
             </button>
             <button
               type="button"
-              className={`btn ${appearance.style === 'warm' ? 'active' : ''}`}
+              className={`btn appearance-option ${appearance.style === 'warm' ? 'active' : ''}`}
               aria-pressed={appearance.style === 'warm'}
               disabled={darkActive}
               onClick={() => updateAppearance({ style: 'warm' })}
             >
-              {t('Warm paper', 'Giấy ấm')}
+              <span className="appearance-swatch is-warm swatch-warm" aria-hidden="true" />
+              <span>{t('Warm paper', 'Giấy ấm')}</span>
             </button>
           </div>
           {darkActive && (

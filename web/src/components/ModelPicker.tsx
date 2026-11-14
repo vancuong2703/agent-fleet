@@ -115,10 +115,17 @@ export function ModelPicker({ agent, list, value, onChange, loading = false, err
   };
 
   return (
-    <div className="model-picker">
-      <div className="model-picker-head">
-        <span className="model-picker-title">Model</span>
-        {onRefresh && <button type="button" className="text-button model-refresh" onClick={onRefresh} disabled={loading}>Làm mới danh sách</button>}
+    <div className="field-card model-picker">
+      <div className="field-card-head model-picker-head">
+        <span className="field-card-label model-picker-title">Model</span>
+        <span className="field-card-meta">
+          {list?.defaultModel ? `Config: ${list.defaultModel}` : ''}
+          {onRefresh && (
+            <button type="button" className="text-button model-refresh" onClick={onRefresh} disabled={loading} style={{ marginLeft: 8 }}>
+              Làm mới danh sách
+            </button>
+          )}
+        </span>
       </div>
       <button type="button" className={`model-option model-default${value === null ? ' is-active' : ''}`} aria-pressed={value === null} onClick={() => onChange(null)}>
         <span className="model-option-label">{defaultLabel}</span>

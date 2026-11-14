@@ -188,10 +188,13 @@ test('desktop 1920x1010 keeps Dashboard outer page non-scrollable and scrolls on
       pageScrollY: root.scrollHeight - root.clientHeight,
       recentOverflowY: getComputedStyle(recent).overflowY,
       scrollbarWidth: getComputedStyle(recent).scrollbarWidth,
+      customScrollbarWidth: getComputedStyle(recent, '::-webkit-scrollbar').width,
     };
   });
   expect(metrics.overflowY).toBe('hidden');
   expect(metrics.pageScrollY).toBeLessThanOrEqual(1);
   expect(metrics.recentOverflowY).toBe('auto');
-  expect(metrics.scrollbarWidth).toBe('thin');
+  // Chromium needs auto here to use the shared arrowless scrollbar renderer.
+  expect(metrics.scrollbarWidth).toBe('auto');
+  expect(metrics.customScrollbarWidth).toBe('6px');
 });

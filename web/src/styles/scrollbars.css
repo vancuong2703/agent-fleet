@@ -1,0 +1,38 @@
+/* Keep the gutter width stable while the existing scroll listener marks movement.
+   Hover alone never reveals a thumb. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*[data-scrolling="true"] {
+  scrollbar-color: color-mix(in srgb, var(--muted) 52%, transparent) transparent;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  /* Chromium/WebView2 ignores scrollbar pseudo-elements when either standard
+     property is non-auto. Reset both so button removal and rounded thumbs work. */
+  *, *[data-scrolling="true"] {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-button:single-button,
+  *::-webkit-scrollbar-button:double-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: transparent;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+    border-radius: 999px;
+    min-height: 24px;
+  }
+  *[data-scrolling="true"]::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--muted) 52%, transparent);
+  }
+}

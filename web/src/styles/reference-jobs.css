@@ -6,11 +6,42 @@
 /* ---- status filter bar ---- */
 .jbar { margin-bottom: 16px; }
 
+/* ---- jobs header & toolbar ---- */
+.jobs-head .jbar .chip,
+.jobs-head .group-toggle {
+  border-radius: var(--btn-radius, 7px);
+}
+.jobs-head .job-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--btn-radius, 10px);
+  padding: 0 10px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.jobs-head .job-search:focus-within {
+  border-color: var(--accent);
+}
+.jobs-head .job-search input {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 500 0.8125rem var(--sans);
+  height: 30px;
+}
+.jobs-head .job-search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
 /* ---- list + detail split ---- */
 .split { display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
-.split .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.list { padding: 12px 14px; }
-.list .tablewrap { flex: 1; min-height: 0; overflow: auto; }
+.split .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: var(--panel-border, 1px solid var(--border)); border-radius: var(--panel-radius, var(--r)); }
+.jobs-page .list { --list-inset: 14px; padding: 12px 2px; }
+.list .tablewrap { flex: 1; min-height: 0; overflow: auto; padding-inline: calc(var(--list-inset) - 2px); }
 
 table.jobs { table-layout: fixed; width: 100%; min-width: 0; }
 table.jobs th:nth-child(1) { width: 132px; }
@@ -93,8 +124,12 @@ table.jobs td { padding: 10px 6px; vertical-align: middle; overflow: hidden; }
   min-width: 0;
   flex: 1;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 1px;
   margin-bottom: -1px;
+}
+.jtabs .stab {
+  border-radius: var(--btn-radius, 6px);
 }
 .task-tabs-row {
   display: flex;
@@ -108,7 +143,7 @@ table.jobs td { padding: 10px 6px; vertical-align: middle; overflow: hidden; }
 
 /* ---- log zoom: narrow the list, widen the log ---- */
 .split.zoom { grid-template-columns: minmax(0, 224px) minmax(0, 1fr); }
-.split.zoom .list { padding: 10px; }
+.split.zoom .list { --list-inset: 10px; padding: 10px 2px; }
 .split.zoom table.jobs { table-layout: fixed; width: 100%; min-width: 0; height: auto; }
 .split.zoom table.jobs thead { display: none; }
 .split.zoom table.jobs th:nth-child(1), .split.zoom table.jobs td:nth-child(1),
@@ -136,6 +171,11 @@ table.jobs td { padding: 10px 6px; vertical-align: middle; overflow: hidden; }
   overflow: hidden;
 }
 .logbox .dim { color: var(--faint); }
+/* Put spacing inside the scroller so its thumb follows the box's border. */
+.jobs-page .pane.logbox { padding: 0 2px; }
+.logbox .run-selector { padding: 12px 12px 0; }
+.logbox .log-scroll { padding: 0 12px 12px; }
+.logbox .log-scroll:first-child { padding-top: 12px; }
 .req {
   margin: 0;
   padding: 12px 14px;
@@ -230,7 +270,7 @@ html[data-motion="reduced"] .job-files-count.bump { animation: none; }
 @media (min-width: 1600px) {
   .split:not(.zoom) { grid-template-columns: minmax(680px, 1.24fr) minmax(0, 1fr); }
   .split.zoom { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
-  .list { padding: 14px 16px; }
+  .jobs-page .list { --list-inset: 16px; padding: 14px 2px; }
   .detail { padding: 18px 22px; }
   table.jobs td { padding: 10px 8px; }
   .rows tr.job-group td { padding: 16px 8px 6px; }

@@ -5,22 +5,24 @@
 /* ---- picker (composer + retry) ------------------------------------------- */
 .model-picker { display:flex; flex-direction:column; gap:8px; margin:0 0 14px; min-height:0; }
 .model-picker-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-.model-picker-title { font:600 12px var(--sans); color:var(--muted); letter-spacing:.02em; text-transform:uppercase; }
-.model-picker-list { display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; padding:4px; background:var(--surface); overscroll-behavior:contain; }
+.model-picker-title { font:650 12px var(--sans); color:var(--muted); letter-spacing:.02em; text-transform:uppercase; }
+.model-picker-list { display:flex; flex-direction:column; gap:3px; max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; padding:4px; background:var(--surface); overscroll-behavior:contain; }
 .model-picker-list.is-hidden-list { margin-top:2px; }
-.model-option { display:flex; align-items:center; gap:10px; width:100%; min-height:34px; padding:6px 10px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--ink); font:600 12px var(--sans); text-align:left; cursor:pointer; }
+.model-option { display:flex; align-items:center; gap:10px; width:100%; min-height:38px; padding:6px 12px; border:1px solid transparent; border-radius:var(--input-radius, 10px); background:transparent; color:var(--ink); font:600 12px var(--sans); text-align:left; cursor:pointer; transition:background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .model-option:hover { background:var(--surface-2); }
 .model-option.is-active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
 .model-option-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .model-option-meta { display:inline-flex; align-items:center; gap:8px; flex:none; font:500 11px var(--mono); color:var(--muted); }
 .model-cost { color:var(--ink); }
 .model-tokens { color:var(--muted); }
-.model-search { display:flex; align-items:center; gap:6px; padding:6px 9px; border:1px solid var(--border); border-radius:8px; color:var(--muted); background:var(--surface); }
+.model-search { display:flex; align-items:center; gap:8px; padding:6px 12px; border:1px solid var(--border); border-radius:999px; color:var(--muted); background:var(--input-bg, var(--surface)); min-height:36px; box-sizing:border-box; }
 .model-search input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--ink); font-size:12px; }
-.model-hidden-toggle { align-self:flex-start; padding:4px 10px; border:1px solid var(--border); border-radius:99px; background:transparent; color:var(--muted); font:600 11px var(--sans); cursor:pointer; }
+.model-hidden-toggle { align-self:flex-start; padding:4px 10px; border:1px solid var(--border); border-radius:99px; background:transparent; color:var(--muted); font:600 11px var(--sans); cursor:pointer; transition:color 140ms ease, border-color 140ms ease, background-color 140ms ease; }
 .model-hidden-toggle[aria-expanded="true"] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
 .model-empty { margin:0; padding:10px; color:var(--muted); font-size:12px; }
 .model-error { margin:0; color:var(--bad); font-size:12px; }
+.model-popover { border-radius:14px; }
+.thinking-picker select { min-height:38px; border-radius:var(--input-radius, 10px); background:var(--input-bg, var(--surface)); }
 
 /* ---- manager (tool detail) ----------------------------------------------- */
 .model-manager { display:flex; flex-direction:column; gap:10px; min-height:0; min-width:0; }

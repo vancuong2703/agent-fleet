@@ -177,12 +177,15 @@ test('the option list is bounded and scrolls to the last option', async ({ page 
   const scroll = await page.evaluate(() => {
     const list = document.querySelector('.wp-list')!;
     const style = getComputedStyle(list);
-    return { scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, maxHeight: style.maxHeight, scrollbarWidth: style.scrollbarWidth, scrollbarColor: style.scrollbarColor };
+    return { scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, maxHeight: style.maxHeight, scrollbarWidth: style.scrollbarWidth, scrollbarColor: style.scrollbarColor,
+      customWidth: getComputedStyle(list, '::-webkit-scrollbar').width };
   });
   expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
   expect(scroll.maxHeight).toBe('300px');
-  expect(scroll.scrollbarWidth).toBe('thin');
-  expect(scroll.scrollbarColor).not.toBe('auto');
+  // WebView2 needs standard properties reset to honor arrowless custom scrollbars.
+  expect(scroll.scrollbarWidth).toBe('auto');
+  expect(scroll.scrollbarColor).toBe('auto');
+  expect(scroll.customWidth).toBe('6px');
   await page.keyboard.press('End');
   const scrolled = await page.evaluate(() => {
     const list = document.querySelector('.wp-list')!;

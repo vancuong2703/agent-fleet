@@ -244,7 +244,86 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
       </div>
       {actions.includes('merge') && mergeDisabledReason && <div className="task-merge-help"><span id={mergeReasonId} role="tooltip">{mergeDisabledReason}</span>{currentDiff?.failed && !busy && <button type="button" className="text-button" onClick={() => setDiffRevision(value => value + 1)}>Tải lại thay đổi</button>}</div>}
       {message !== null && <p className="action-message" role="alert">{message}</p>}
-      {retryOpen && <form className="retry-form" onSubmit={(event) => { event.preventDefault(); const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean); void invoke(async () => { await api.retry(task.id, { note: retryNote, resumeSession: run?.sessionId ? resumeSession : false, ...(retryModel ? { model: retryModel } : {}), reasoningEffort: retryEffort, ...(task.agent === 'agy' ? { commandPolicy: retryPolicy, ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}) } : {}) }); setRetryOpen(false); }); }}><label className="field">Ghi chú lần thử lại<textarea value={retryNote} required rows={2} onChange={(event) => setRetryNote(event.target.value)} /></label>{run?.sessionId && <label className="field-inline"><input type="checkbox" checked={resumeSession} onChange={(event) => setResumeSession(event.target.checked)} /><span>{t(`Keep previous session context (${run.sessionId.slice(0, 8)}…)`, `Giữ ngữ cảnh phiên trước (${run.sessionId.slice(0, 8)}…)`)}</span></label>}{task.agent === 'agy' && <div className="command-policy"><label className="field">Quyền lệnh cho lần thử này<select aria-label="Quyền lệnh AGY khi thử lại" value={retryPolicy} onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option><option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option></select></label>{retryPolicy === 'check-only' && <label className="field">Lệnh được cho phép thêm<textarea rows={3} value={retryAllowed} onChange={(event) => setRetryAllowed(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></label>}<p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p></div>}<ModelPicker agent={task.agent} list={retryModels} value={retryModel} onChange={value => { setRetryModel(value); setRetryEffort(null); }} loading={retryModelsLoading} error={retryModelsError} /><ThinkingPicker agent={task.agent} model={retryModel ?? retryModels?.defaultModel ?? null} value={retryEffort} onChange={setRetryEffort} /><button className="action-btn action-primary" disabled={busy} type="submit">Chạy lại agent</button></form>}
+      {retryOpen && (
+        <form
+          className="retry-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+            void invoke(async () => {
+              await api.retry(task.id, {
+                note: retryNote,
+                resumeSession: run?.sessionId ? resumeSession : false,
+                ...(retryModel ? { model: retryModel } : {}),
+                reasoningEffort: retryEffort,
+                ...(task.agent === 'agy' ? { commandPolicy: retryPolicy, ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}) } : {})
+              });
+              setRetryOpen(false);
+            });
+          }}
+        >
+          <div className="field-card">
+            <div className="field-card-head">
+              <label htmlFor="retry-note-input" className="field-card-label">Ghi chú lần thử lại</label>
+              <span className="field-card-meta">{task.agent}</span>
+            </div>
+            <textarea
+              id="retry-note-input"
+              aria-label="Ghi chú lần thử lại"
+              value={retryNote}
+              required
+              rows={2}
+              onChange={(event) => setRetryNote(event.target.value)}
+            />
+          </div>
+          {run?.sessionId && (
+            <label className="field-inline">
+              <input type="checkbox" checked={resumeSession} onChange={(event) => setResumeSession(event.target.checked)} />
+              <span>{t(`Keep previous session context (${run.sessionId.slice(0, 8)}…)`, `Giữ ngữ cảnh phiên trước (${run.sessionId.slice(0, 8)}…)`)}</span>
+            </label>
+          )}
+          {task.agent === 'agy' && (
+            <div className="command-policy">
+              <div className="field-card">
+                <div className="field-card-head">
+                  <label htmlFor="retry-policy-select" className="field-card-label">Quyền lệnh cho lần thử này</label>
+                </div>
+                <select
+                  id="retry-policy-select"
+                  aria-label="Quyền lệnh AGY khi thử lại"
+                  value={retryPolicy}
+                  onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}
+                >
+                  <option value="ask">Hỏi quyền theo mặc định của AGY</option>
+                  <option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option>
+                  <option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option>
+                </select>
+              </div>
+              {retryPolicy === 'check-only' && (
+                <div className="field-card">
+                  <div className="field-card-head">
+                    <label htmlFor="retry-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label>
+                  </div>
+                  <textarea
+                    id="retry-allowed-cmds"
+                    rows={3}
+                    value={retryAllowed}
+                    onChange={(event) => setRetryAllowed(event.target.value)}
+                    placeholder={'npm test\nnode check.cjs'}
+                  />
+                </div>
+              )}
+              <p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p>
+            </div>
+          )}
+          <ModelPicker agent={task.agent} list={retryModels} value={retryModel} onChange={value => { setRetryModel(value); setRetryEffort(null); }} loading={retryModelsLoading} error={retryModelsError} />
+          <ThinkingPicker agent={task.agent} model={retryModel ?? retryModels?.defaultModel ?? null} value={retryEffort} onChange={setRetryEffort} />
+          <div className="retry-actions">
+            <button type="button" className="action-btn" onClick={() => setRetryOpen(false)} disabled={busy}>{t('Cancel', 'Huỷ')}</button>
+            <button className="action-btn action-primary" disabled={busy} type="submit">Chạy lại agent</button>
+          </div>
+        </form>
+      )}
 
       {terminalOpen && (
         <Suspense fallback={<p className="small-note">Đang tải terminal…</p>}><TerminalPanel taskId={task.id} height={terminalHeight} onHeightChange={onTerminalHeight} onClose={() => setTerminalOpen(false)} /></Suspense>

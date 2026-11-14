@@ -258,4 +258,56 @@ test.describe('Appearance preferences, settings modal, and defaults', () => {
     await page.locator('.settings-backdrop').click({ position: { x: 12, y: 12 } });
     await expect(modal).toBeHidden();
   });
+
+  test('warm paper applies cream canvas, crisp white rail/cards, pill buttons, and resets cleanly in dark mode', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => {
+      localStorage.setItem('fleet.language', 'en');
+      localStorage.setItem('fleet.theme', 'light');
+    });
+    const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
+    await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+
+    const trigger = page.locator('.appearance-trigger.settings-trigger');
+    await trigger.click();
+    const modal = page.locator('.appearance-popover.settings-modal');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: /Warm paper/i }).click();
+    await page.screenshot({ path: testInfo.outputPath('warm-settings.png') });
+    await modal.locator('.settings-close').click();
+    await expect(modal).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('warm-dashboard.png') });
+
+    const warmMetrics = await page.evaluate(() => {
+      const app = document.querySelector('.app')!;
+      const main = document.querySelector('.main')!;
+      const navBtn = document.querySelector('.nav button')!;
+      const panel = document.querySelector('.panel');
+      return {
+        styleAttr: document.documentElement.getAttribute('data-style'),
+        appBg: getComputedStyle(app).backgroundColor,
+        mainBg: getComputedStyle(main).backgroundColor,
+        navTransform: getComputedStyle(navBtn).textTransform,
+        panelRadius: panel ? getComputedStyle(panel).borderRadius : null,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    expect(warmMetrics.styleAttr).toBe('warm');
+    expect(warmMetrics.appBg).toBe('rgb(255, 255, 255)');
+    expect(warmMetrics.mainBg).toBe('rgb(246, 243, 236)');
+    expect(warmMetrics.navTransform).toBe('none');
+    if (warmMetrics.panelRadius !== null) expect(warmMetrics.panelRadius).toBe('16px');
+    expect(warmMetrics.overflow).toBeLessThanOrEqual(0);
+
+    // Dark mode must override all warm tokens cleanly.
+    await trigger.click();
+    await modal.getByRole('group', { name: /Theme mode/i }).getByRole('button', { name: /^Dark$/i }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const darkMetrics = await page.evaluate(() => ({
+      mainBg: getComputedStyle(document.querySelector('.main')!).backgroundColor,
+      navTransform: getComputedStyle(document.querySelector('.nav button')!).textTransform,
+    }));
+    expect(darkMetrics.mainBg).toBe('rgb(14, 20, 32)');
+    expect(darkMetrics.navTransform).toBe('uppercase');
+  });
 });

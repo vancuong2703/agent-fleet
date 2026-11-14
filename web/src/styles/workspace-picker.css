@@ -65,12 +65,7 @@
 .wp-list {
   list-style: none; margin: 0; padding: 6px;
   max-height: 300px; overflow-y: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: var(--border-strong) var(--surface-2);
 }
-.wp-list::-webkit-scrollbar { width: 8px; }
-.wp-list::-webkit-scrollbar-track { background: var(--surface-2); border-radius: 8px; }
-.wp-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 8px; border: 2px solid var(--surface-2); }
-.wp-list::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 
 .wp-group {
   padding: 8px 10px 4px;

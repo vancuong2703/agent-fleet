@@ -1,5 +1,11 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet 2.7.35 — giao diện Giấy ấm (Warm paper) & chuẩn hoá form/modal](releases/2.7.35.md)
+- [Đặc tả giao diện Giấy ấm & chuẩn hoá form (2026-11-13)](superpowers/specs/2026-11-13-warm-ui-forms-design.md)
+- [Kế hoạch triển khai giao diện Giấy ấm & form (2026-11-13)](superpowers/plans/2026-11-13-warm-ui-forms.md)
+- [Agent Fleet 2.7.34 — thanh cuộn sát viền, không mũi tên, chỉ hiện khi cuộn](releases/2.7.34.md)
+- [Kế hoạch scrollbar sát viền](superpowers/plans/2026-11-13-scrollbar-edge-autohide.md)
+
 - [Agent Fleet 2.7.33 — thinking theo job, quota Codex qua RPC, nạp trang/tokenizer khi cần và giảm RAM đọc log](releases/2.7.33.md)
 - [Kế hoạch thinking, startup và RAM — đã triển khai trong 2.7.33](superpowers/plans/2026-11-13-thinking-startup-memory.md)
 
