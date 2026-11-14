@@ -6,6 +6,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import { isValidModelId } from './adapters/metadata.js';
+import { profileModel } from './adapters/dsh.js';
 import { opencodeNoMcpEnv } from './adapters/opencode.js';
 import { dataDir, files } from './paths.js';
 import { cleanupProcessTree } from './process.js';
@@ -50,6 +51,25 @@ export async function codexCachedModels(): Promise<{ id: string; label: string }
     }
     return rows;
   } catch { return []; }
+}
+
+/** Curated DSH routes shown only when the bundled CLI cannot list models (e.g. a clean install). */
+const DSH_FALLBACK_MODELS: { id: string; label: string }[] = [
+  { id: 'tokenharbor/deepseek-v4.1-flash:free', label: 'DeepSeek V4.1 Flash (free)' },
+  { id: 'tokenharbor/deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash 1017' },
+  { id: 'deepseek-official/deepseek-flash', label: 'DeepSeek Flash' },
+  { id: 'deepseek-account/deepseek-pro', label: 'DeepSeek Pro' },
+];
+
+/** Headless-profile default first, else the first catalog route; null only when neither exists. */
+export async function dshDefaultModel(bin?: string): Promise<string | null> {
+  try {
+    const file = path.join(process.env.DSH_HOME ?? path.join(homedir(), '.dsh'), 'profiles', 'headless', 'cordis.patch.yml');
+    const model = profileModel(await readFile(file, 'utf8'));
+    if (model) return model;
+  } catch { /* An unconfigured profile falls back to the discovered catalog. */ }
+  const list = await listAgentModels('dsh', bin ?? '');
+  return list.ids[0]?.id ?? null;
 }
 
 export async function listAgentModels(agent: DashboardAgent, bin: string, opts: { refresh?: boolean; now?: number } = {}): Promise<ModelList> {
@@ -119,7 +139,9 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
       cache.set(key, result);
       return result;
     } catch {
-      const result = { ids: previous?.ids ?? [], verified: false, fetchedAt: previous?.fetchedAt ?? null };
+      const stale = previous?.ids ?? [];
+      const ids = agent === 'dsh' && stale.length === 0 ? DSH_FALLBACK_MODELS.map(row => ({ ...row })) : stale;
+      const result = { ids, verified: false, fetchedAt: previous?.fetchedAt ?? null };
       cache.set(key, result);
       return result;
     }

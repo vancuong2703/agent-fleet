@@ -21,7 +21,7 @@ export function createUsageRecorder(
   store: Store,
   ctx: { runId: string; taskId: string; agent: AgentId; selectedModel: string | null },
   onRow: (row: RunModelUsage) => void,
-): { record(event: FleetEvent, ts: number): void; finalize(): void } {
+): { record(event: FleetEvent, ts: number): void; finalize(): void; observedReportedModels: string[] } {
   const models = new Map<string, { reported: Tokens; measured: Tokens; hasReport: boolean; hasMeasured: boolean }>();
   const seen = new Set<string>();
   const pending: { event: UsageEvent; ts: number }[] = [];
@@ -31,6 +31,14 @@ export function createUsageRecorder(
   let resultTs = 0;
   let finalized = false;
   const preferredModel = () => ctx.selectedModel ?? firstConcrete;
+  // Concrete models the CLI reported, in observation order, for run.reportedModel.
+  // Billing attribution below is unchanged; this never feeds writeUsage.
+  const observedReportedModels: string[] = [];
+  const noteObserved = (model: string) => {
+    const name = model.trim();
+    if (!name || /^(?:auto|unknown)$/i.test(name) || observedReportedModels.includes(name)) return;
+    observedReportedModels.push(name);
+  };
   function writeUsage(event: UsageEvent, ts: number) {
     const original = event.model ?? 'unknown';
     const model = ctx.agent === 'qodercli'
@@ -75,7 +83,10 @@ export function createUsageRecorder(
     for (const item of pending.splice(0)) writeUsage(item.event, item.ts);
   }
   return {
+    observedReportedModels,
     record(event, ts) {
+      if (event.kind === 'model' && event.source === 'reported') noteObserved(event.model);
+      if (event.kind === 'usage' && event.model !== undefined) noteObserved(event.model);
       if (ctx.agent === 'qodercli' && event.kind === 'model' && event.source === 'reported') observeModel(event.model);
       if (event.kind !== 'usage') return;
       if (event.usageScope === 'cumulative') {

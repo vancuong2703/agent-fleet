@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -115,4 +115,47 @@ test('OpenCode reads configured variants without spawning or exposing provider s
   expect(result.levels).toEqual(['off', 'high']);
   expect(JSON.stringify(result)).not.toContain('sk-'); expect(execFile).not.toHaveBeenCalled();
   expect((await reasoningOptions('opencode', '', null)).levels).toEqual([]);
+});
+
+test('DSH reasoning resolves the catalog default when model is null/empty/whitespace (#14)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fleet-effort-')); dirs.push(dir);
+  vi.stubEnv('FLEET_DATA_DIR', dir); vi.stubEnv('DSH_HOME', path.join(dir, 'dsh'));
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(null, JSON.stringify({ items: [
+      { id: 'provider-a/model', reasoningLevels: ['off', 'high', 'max'], reasoningDefault: 'high' },
+    ] }), ''));
+    return { stdin: new PassThrough() };
+  }) as unknown as typeof execFile);
+  for (const missing of [null, undefined, '', '   ']) {
+    expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', missing as string | null))
+      .toMatchObject({ levels: ['off', 'high', 'max'], current: 'high' });
+  }
+  expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', 'provider-a/model#off')).toMatchObject({ current: 'off' });
+});
+
+test('DSH reasoning prefers the headless profile default over the catalog (#14)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fleet-effort-')); dirs.push(dir);
+  vi.stubEnv('FLEET_DATA_DIR', dir); vi.stubEnv('DSH_HOME', path.join(dir, 'dsh'));
+  const headless = path.join(dir, 'dsh', 'profiles', 'headless');
+  mkdirSync(headless, { recursive: true });
+  writeFileSync(path.join(headless, 'cordis.patch.yml'), '- id: agent-default-model\n  provider: provider-a\n  model: model\n');
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(null, JSON.stringify({ items: [
+      { id: 'provider-a/model', reasoningLevels: ['off', 'high'], reasoningDefault: 'high' },
+    ] }), ''));
+    return { stdin: new PassThrough() };
+  }) as unknown as typeof execFile);
+  expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', null)).toMatchObject({ levels: ['off', 'high'], current: 'high' });
+});
+
+test('Codex reasoning resolves the configured default when model is null/empty (#14)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fleet-effort-')); dirs.push(dir); vi.stubEnv('CODEX_HOME', dir);
+  writeFileSync(path.join(dir, 'config.toml'), 'model = "sample-sol"\n');
+  writeFileSync(path.join(dir, 'models_cache.json'), JSON.stringify({ models: [
+    { slug: 'sample-sol', default_reasoning_level: 'low', supported_reasoning_levels: [{ effort: 'high' }, { effort: 'ultra' }] },
+  ] }));
+  for (const missing of [null, undefined, '', '  ']) {
+    expect(await reasoningOptions('codex', '', missing as string | null)).toMatchObject({ levels: ['high', 'ultra'], current: 'low' });
+  }
+  expect(execFile).not.toHaveBeenCalled();
 });
