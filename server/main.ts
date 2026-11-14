@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildServer, createPtyResolver } from './api.js';
 import { Bus } from './bus.js';
@@ -10,6 +10,8 @@ import { PtyManager } from './pty.js';
 import { TaskService } from './service.js';
 import { clearStartupReport, redact, writeStartupReport } from './startup-report.js';
 import { Store } from './store.js';
+
+export const SERVER_INFO_FILE = 'server.json';
 
 /** Last lines this process printed; they go into startup-error.json (redacted there). */
 const logTail: string[] = [];
@@ -49,6 +51,8 @@ async function startServer(): Promise<void> {
   let app: ReturnType<typeof buildServer> | undefined;
   let ptyManager: PtyManager | undefined;
   let pidFile = '';
+  let serverInfoFile = '';
+  let serverInstanceId = '';
   let shuttingDown = false;
   let wrotePid = false;
 
@@ -60,6 +64,18 @@ async function startServer(): Promise<void> {
     } finally {
       store?.close();
       if (wrotePid) rmSync(pidFile, { force: true });
+      if (serverInstanceId && serverInfoFile) {
+        try {
+          if (existsSync(serverInfoFile)) {
+            const current = JSON.parse(readFileSync(serverInfoFile, 'utf8')) as { pid?: unknown; instanceId?: unknown };
+            if (current.pid === process.pid && current.instanceId === serverInstanceId) {
+              rmSync(serverInfoFile, { force: true });
+            }
+          }
+        } catch {
+          // ignore error removing server.json
+        }
+      }
     }
   }
 
@@ -119,12 +135,29 @@ async function startServer(): Promise<void> {
     service = new TaskService({ store, bus, config, onBeforeWorktreeChange: (taskId) => manager.kill(taskId) });
     app = buildServer({ service, store, bus, token, ptyManager, port: config.port, shutdown });
     pidFile = path.win32.join(dataDir(), 'server.pid');
+    serverInfoFile = path.win32.join(dataDir(), SERVER_INFO_FILE);
     await app.listen({ port: config.port, host: '127.0.0.1' });
+    const addr = app.server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : config.port;
+    const url = `http://127.0.0.1:${port}`;
+    const healthRes = await app.inject({ method: 'GET', url: '/api/health' });
+    const healthJson = healthRes.json() as { instanceId?: string };
+    serverInstanceId = typeof healthJson.instanceId === 'string' ? healthJson.instanceId : '';
+    const serverInfo = {
+      url,
+      port,
+      instanceId: serverInstanceId,
+      pid: process.pid,
+      startedAt: Date.now(),
+    };
+    const tmpServerInfoFile = `${serverInfoFile}.${process.pid}.tmp`;
+    writeFileSync(tmpServerInfoFile, JSON.stringify(serverInfo, null, 2), 'utf8');
+    renameSync(tmpServerInfoFile, serverInfoFile);
     service.recover();
     writeFileSync(pidFile, String(process.pid), 'utf8');
     wrotePid = true;
     clearStartupReport();
-    say('log', `Agent fleet server on http://127.0.0.1:${config.port}`);
+    say('log', `Agent fleet server on ${url}`);
   } catch (error) {
     await fail(error);
     process.exitCode = 1;

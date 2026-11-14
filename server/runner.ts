@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -19,7 +20,11 @@ export interface RunOutcome {
   outputTokens: number | null;
   costUsd: number | null;
   checkPassed: boolean | null;
+  quotaResetAt?: number | null;
+  quotaResetText?: string | null;
 }
+
+export type AttemptResult = RunOutcome;
 
 /** Commands that block on the network; a started one that never reports back is treated as hung. */
 const NETWORK_COMMAND = /(?:^|[^\w.-])(?:curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|start-bitstransfer|aria2c)(?:\.exe)?(?![\w-])/i;
@@ -38,12 +43,32 @@ function startedNetworkStep(event: FleetEvent): string | null {
   return null;
 }
 
+function sandboxEnvOverrides(cwd: string): Record<string, string> {
+  const fleetTmp = path.join(cwd, '.fleet-tmp');
+  if (!existsSync(fleetTmp)) return {};
+  const tmpDir = path.join(fleetTmp, 'tmp');
+  const npmCache = path.join(fleetTmp, 'npm-cache');
+  const viteCache = path.join(fleetTmp, 'vite-cache');
+  mkdirSync(tmpDir, { recursive: true });
+  mkdirSync(npmCache, { recursive: true });
+  mkdirSync(viteCache, { recursive: true });
+  return {
+    TMP: tmpDir,
+    TEMP: tmpDir,
+    TMPDIR: tmpDir,
+    npm_config_cache: npmCache,
+    NPM_CONFIG_CACHE: npmCache,
+    VITE_CACHE_DIR: viteCache,
+  };
+}
+
 export async function runAttempt(o: {
   adapter: AgentAdapter; bin: string; extraArgs: string[]; brief: string; briefFile: string; cwd: string;
   timeouts: { totalMs: number; idleMs: number; networkMs?: number }; checkCmd: string | null;
   onEvent: (e: FleetEvent) => void; onSpawn: (pid: number) => void; signal: AbortSignal;
   sessionId?: string | null; prompt?: string;
 }): Promise<RunOutcome> {
+  const sandboxEnv = sandboxEnvOverrides(path.win32.resolve(o.cwd));
   const outcome: RunOutcome = {
     status: 'failed', exitCode: null, finalMessage: null, errorCategory: null,
     sessionId: o.sessionId ?? null, inputTokens: null, outputTokens: null, costUsd: null, checkPassed: null,
@@ -60,11 +85,15 @@ export async function runAttempt(o: {
   let totalTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let networkTimer: ReturnType<typeof setTimeout> | undefined;
+  let warnTimer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let warned = false;
 
   function clearTimers(): void {
     clearTimeout(totalTimer);
     clearTimeout(idleTimer);
     clearTimeout(networkTimer);
+    clearTimeout(warnTimer);
   }
 
   function terminate(): void {
@@ -122,7 +151,13 @@ export async function runAttempt(o: {
     events.push(event);
     watchNetwork(event);
     switch (event.kind) {
-      case 'error': lastErrorCategory = event.category ?? 'agent'; break;
+      case 'error':
+        lastErrorCategory = event.category ?? 'agent';
+        if (event.category === 'quota') {
+          outcome.quotaResetAt = event.resetAt ?? null;
+          outcome.quotaResetText = event.resetText ?? null;
+        }
+        break;
       case 'session': outcome.sessionId = event.id; break;
       case 'usage':
         if (event.attributionOnly) break;
@@ -161,7 +196,7 @@ export async function runAttempt(o: {
     const child = spawn(spec.cmd, spec.args, {
       cwd: path.win32.resolve(o.cwd),
       // Some CLIs (opencode) take PWD over the real cwd; the server's own PWD would point elsewhere.
-      env: { ...process.env, ...spec.env, PWD: path.win32.resolve(o.cwd) },
+      env: { ...process.env, ...sandboxEnv, ...spec.env, PWD: path.win32.resolve(o.cwd) },
       shell: false,
       windowsHide: true,
       windowsVerbatimArguments: verbatimArguments,
@@ -265,7 +300,26 @@ export async function runAttempt(o: {
     if (o.signal.aborted) stop('interrupted');
     if (stopped) return { ...outcome, status: stopped };
 
-    totalTimer = setTimeout(() => stop('timeout'), o.timeouts.totalMs);
+    const totalMs = o.timeouts.totalMs;
+    if (totalMs > 0) {
+      totalTimer = setTimeout(() => stop('timeout'), totalMs);
+      if (totalMs >= 100) {
+        const warnDelay = Math.floor(totalMs * 0.8);
+        if (warnDelay > 0 && warnDelay < totalMs) {
+          warnTimer = setTimeout(() => {
+            if (stopped || settled || warned) return;
+            warned = true;
+            const remainingMs = totalMs - warnDelay;
+            emit({
+              kind: 'warning',
+              code: 'timeout_approaching',
+              remainingMs,
+              text: `Cảnh báo: còn khoảng ${Math.max(1, Math.round(remainingMs / 60000))} phút (${Math.round(remainingMs / 1000)}s), hãy chạy kiểm tra và commit ngay.`,
+            });
+          }, warnDelay);
+        }
+      }
+    }
     const spec = o.adapter.headless({
       bin: o.bin, extraArgs: o.extraArgs, brief: o.prompt ?? o.brief, briefFile, cwd: path.win32.resolve(o.cwd),
       sessionId: o.sessionId ?? null,
@@ -282,6 +336,8 @@ export async function runAttempt(o: {
       for (const event of parse(line, stream)) emit(aggregate && event.kind === 'usage' ? { ...event, usageScope: 'cumulative' } : event);
       if (stream === 'stdout' && meter) for (const event of meter(line)) emit(event);
     }, undefined, true);
+    clearTimeout(warnTimer);
+    settled = true;
     outcome.exitCode = result.code;
     outcome.finalMessage = o.adapter.finalMessage(events);
     if (result.error) systemError = result.error;

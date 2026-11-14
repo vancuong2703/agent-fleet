@@ -76,8 +76,32 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
             throw new FileNotFoundException("Thiếu runtime hoặc mã ứng dụng. Giải nén đầy đủ gói AgentFleet portable trước khi chạy.");
         var configPath = Path.Combine(dataDir, "fleet.config.json");
         var config = File.Exists(configPath) ? JsonNode.Parse(await File.ReadAllTextAsync(configPath))!.AsObject() : new JsonObject();
-        using var portProbe = new TcpListener(IPAddress.Loopback, 0);
-        portProbe.Start();
+        TcpListener portProbe;
+        var savedPort = 0;
+        if (config["port"] is JsonValue pv && pv.TryGetValue<int>(out var p) && p is >= 1 and <= 65535)
+        {
+            savedPort = p;
+        }
+
+        if (savedPort > 0)
+        {
+            try
+            {
+                portProbe = new TcpListener(IPAddress.Loopback, savedPort);
+                portProbe.Start();
+            }
+            catch (SocketException)
+            {
+                portProbe = new TcpListener(IPAddress.Loopback, 0);
+                portProbe.Start();
+            }
+        }
+        else
+        {
+            portProbe = new TcpListener(IPAddress.Loopback, 0);
+            portProbe.Start();
+        }
+        using var probeDisposer = portProbe;
         var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
         config["port"] = port;
         await File.WriteAllTextAsync(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));

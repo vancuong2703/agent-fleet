@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { apiRequest, ensureServer } from '../../cli/client.js';
+import { apiRequest, ensureServer, readServerInfo } from '../../cli/client.js';
 import { spawn } from 'node:child_process';
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -56,6 +56,42 @@ test('API reads explicitly selected token file without using the redirected prof
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     // Only the unique test directory created above is removed.
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('unpinned server.json discovery connects to live server without spawning', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'fleet-conn-json-'));
+  try {
+    vi.stubEnv('FLEET_DATA_DIR', dir);
+    await writeFile(path.join(dir, 'server.json'), JSON.stringify({
+      url: 'http://127.0.0.1:49876',
+      port: 49876,
+      instanceId: 'inst-json-1',
+      pid: 12345,
+      startedAt: Date.now(),
+    }));
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true,"service":"agent-fleet","instanceId":"inst-json-1"}'));
+    expect(await ensureServer()).toBe('http://127.0.0.1:49876');
+    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:49876/api/health', expect.anything());
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  'http://malicious.com',
+  'https://127.0.0.1:4500',
+  'http://127.0.0.1:4500/path',
+  'http://user:secret@127.0.0.1:4500',
+  'http://127.0.0.1:4500/?key=secret',
+])('readServerInfo rejects non-loopback or unsafe endpoints: %s', async (url) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'fleet-conn-unsafe-'));
+  try {
+    await writeFile(path.join(dir, 'server.json'), JSON.stringify({ url, instanceId: 'inst-bad' }));
+    expect(readServerInfo(dir)).toBeNull();
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

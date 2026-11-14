@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -14,16 +14,66 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
 
 /** Explicit app connections never fall back to a different server/profile. */
+export function validateLoopbackUrl(rawUrl: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password
+    || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
+    return null;
+  }
+  return url;
+}
+
 export function pinnedServer(): string | undefined {
   const value = process.env.FLEET_SERVER_URL;
   if (!value) return undefined;
-  let url: URL;
-  try { url = new URL(value); } catch { throw new Error('FLEET_SERVER_URL must be an HTTP loopback origin'); }
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password
-    || url.pathname !== '/' || url.search || url.hash) {
+  const url = validateLoopbackUrl(value);
+  if (!url) {
     throw new Error('FLEET_SERVER_URL must be an HTTP loopback origin');
   }
   return url.origin;
+}
+
+export interface ServerInfo {
+  url: string;
+  port?: number;
+  instanceId: string;
+  pid?: number;
+  startedAt?: number;
+}
+
+export function readServerInfo(dir = dataDir()): ServerInfo | null {
+  try {
+    const file = path.win32.join(dir, 'server.json');
+    if (!existsSync(file)) return null;
+    const content = readFileSync(file, 'utf8');
+    const data = JSON.parse(content) as Record<string, unknown>;
+    if (!data || typeof data !== 'object') return null;
+    if (typeof data.url !== 'string' || typeof data.instanceId !== 'string' || !data.instanceId) return null;
+
+    const parsedUrl = validateLoopbackUrl(data.url);
+    if (!parsedUrl) return null;
+
+    const port = typeof data.port === 'number' && Number.isInteger(data.port) && data.port >= 1 && data.port <= 65535
+      ? data.port
+      : (parsedUrl.port ? Number(parsedUrl.port) : undefined);
+    const pid = typeof data.pid === 'number' && Number.isInteger(data.pid) && data.pid > 0 ? data.pid : undefined;
+    const startedAt = typeof data.startedAt === 'number' && data.startedAt > 0 ? data.startedAt : undefined;
+
+    return {
+      url: parsedUrl.origin,
+      port,
+      instanceId: data.instanceId,
+      pid,
+      startedAt,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** The server instance the app told us to talk to; unset for plain CLI use. */
@@ -66,9 +116,9 @@ async function healthy(baseUrl: string, timeoutMs: number): Promise<boolean> {
 
 export function tokenFilePath(): string { return process.env.FLEET_TOKEN_FILE || files.token(); }
 
-/** The URL commands talk to: the pinned app, else the profile's configured port. */
+/** The URL commands talk to: the pinned app, else live server.json, else the profile's configured port. */
 export function configuredServerUrl(): string {
-  return pinnedServer() ?? `http://127.0.0.1:${loadConfig().port}`;
+  return pinnedServer() ?? readServerInfo(dataDir())?.url ?? `http://127.0.0.1:${loadConfig().port}`;
 }
 
 export interface ConnectionInfo {
@@ -85,6 +135,94 @@ export async function connectionInfo(): Promise<ConnectionInfo> {
   };
 }
 
+export interface ConnectInfoResult {
+  url: string;
+  instanceId: string;
+  pid: number | null;
+  port: number;
+  dataDir: string;
+  source: 'server.json' | 'env' | 'config';
+  authenticated: boolean;
+}
+
+async function verifyTokenAuth(baseUrl: string, targetDir: string): Promise<boolean> {
+  try {
+    const tokenFile = process.env.FLEET_TOKEN_FILE || path.win32.join(targetDir, 'token');
+    if (!existsSync(tokenFile)) return false;
+    const token = (await readFile(tokenFile, 'utf8')).trim();
+    if (!token) return false;
+    const res = await fetch(`${baseUrl}/api/plans`, {
+      headers: { 'x-fleet-token': token },
+      signal: AbortSignal.timeout(3_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function connectInfo(options: { dataDir?: string } = {}): Promise<ConnectInfoResult> {
+  const targetDir = options.dataDir ?? dataDir();
+
+  // 1. Check server.json first (ignoring stale FLEET_SERVER_URL/FLEET_SERVER_INSTANCE in env)
+  const serverInfo = readServerInfo(targetDir);
+  if (serverInfo) {
+    const probe = await probeHealth(serverInfo.url, 2_000);
+    if (probe.ok && probe.instanceId) {
+      const port = serverInfo.port ?? (new URL(serverInfo.url).port ? Number(new URL(serverInfo.url).port) : 80);
+      const authenticated = await verifyTokenAuth(serverInfo.url, targetDir);
+      return {
+        url: serverInfo.url,
+        instanceId: probe.instanceId,
+        pid: serverInfo.pid ?? null,
+        port,
+        dataDir: targetDir,
+        source: 'server.json',
+        authenticated,
+      };
+    }
+  }
+
+  // 2. Check pinned FLEET_SERVER_URL in env
+  let pinned: string | undefined;
+  try { pinned = pinnedServer(); } catch {}
+  if (pinned) {
+    const probe = await probeHealth(pinned, 2_000);
+    if (probe.ok && probe.instanceId) {
+      const port = new URL(pinned).port ? Number(new URL(pinned).port) : 80;
+      const authenticated = await verifyTokenAuth(pinned, targetDir);
+      return {
+        url: pinned,
+        instanceId: probe.instanceId,
+        pid: null,
+        port,
+        dataDir: targetDir,
+        source: 'env',
+        authenticated,
+      };
+    }
+  }
+
+  // 3. Check config port
+  const configPort = loadConfig().port;
+  const configUrl = `http://127.0.0.1:${configPort}`;
+  const configProbe = await probeHealth(configUrl, 2_000);
+  if (configProbe.ok && configProbe.instanceId) {
+    const authenticated = await verifyTokenAuth(configUrl, targetDir);
+    return {
+      url: configUrl,
+      instanceId: configProbe.instanceId,
+      pid: null,
+      port: configPort,
+      dataDir: targetDir,
+      source: 'config',
+      authenticated,
+    };
+  }
+
+  throw new Error(`No live Fleet server is running. Start the Agent Fleet desktop app or run 'fleet server'.`);
+}
+
 async function startupErrorSummary(): Promise<string> {
   try {
     const raw = JSON.parse(await readFile(path.win32.join(dataDir(), 'startup-error.json'), 'utf8')) as
@@ -99,9 +237,23 @@ async function startupErrorSummary(): Promise<string> {
 
 export async function ensureServer(options: { startTimeoutMs?: number } = {}): Promise<string> {
   const pinned = pinnedServer();
-  const baseUrl = pinned ?? `http://127.0.0.1:${loadConfig().port}`;
+  if (pinned) {
+    if (await healthy(pinned, 3_000)) return pinned;
+    throw new Error(`Pinned Fleet app is unavailable at ${pinned}. Copy the current connection from the app; no second server was started. Run 'fleet connect --auto' or recopy connection from the app.`);
+  }
+
+  const serverInfo = readServerInfo(dataDir());
+  if (serverInfo) {
+    const probe = await probeHealth(serverInfo.url, 2_000);
+    if (probe.ok && (!serverInfo.instanceId || probe.instanceId === serverInfo.instanceId)) {
+      return serverInfo.url;
+    }
+    // Stale/dead server.json: clean up so subsequent tools don't try it
+    try { rmSync(path.win32.join(dataDir(), 'server.json'), { force: true }); } catch {}
+  }
+
+  const baseUrl = `http://127.0.0.1:${loadConfig().port}`;
   if (await healthy(baseUrl, 3_000)) return baseUrl;
-  if (pinned) throw new Error(`Pinned Fleet app is unavailable at ${baseUrl}. Copy the current connection from the app; no second server was started.`);
 
   const compiled = path.win32.resolve(root, 'server/main.js');
   const child = spawn(process.execPath, existsSync(compiled) ? [compiled] : [
@@ -131,7 +283,7 @@ export async function stopServer(): Promise<void> {
     const pid = Number((await readFile(pidFile, 'utf8')).trim());
     if (!Number.isInteger(pid) || pid <= 0) throw new Error(`Invalid server PID in ${pidFile}`);
   }
-  const baseUrl = pinned ?? `http://127.0.0.1:${loadConfig().port}`;
+  const baseUrl = pinned ?? readServerInfo(dataDir())?.url ?? `http://127.0.0.1:${loadConfig().port}`;
   // Verifies identity (throws on a different instance) before the token is sent.
   if (!await healthy(baseUrl, 3_000)) throw new Error(`No Fleet server is answering at ${baseUrl}`);
   await apiRequest(baseUrl, '/api/shutdown', {});
@@ -160,7 +312,7 @@ export interface TokenMismatchInfo {
   shadowFiles: string[]; realTokenPath: string; uncTokenPath: string | null; powershell: string;
 }
 
-function psQuote(value: string): string { return `'${value.replaceAll("'", "''")}'`; }
+export function psQuote(value: string): string { return `'${value.replaceAll("'", "''")}'`; }
 
 /**
  * A packaged host (MSIX) can virtualize %LOCALAPPDATA% to

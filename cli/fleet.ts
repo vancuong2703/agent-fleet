@@ -4,11 +4,11 @@ import { EOL } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Command, InvalidArgumentError, Option } from 'commander';
-import type { CommandPolicy, DiffFile, Plan, Run, StoredEvent, Task, TaskResult } from '../shared/types.js';
-import { runDiagnostic, successfulResult } from '../shared/run-diagnostics.js';
+import type { CommandPolicy, DepsMode, DiffFile, Plan, Run, StoredEvent, Task, TaskResult } from '../shared/types.js';
+import { modelDisplaySummary, parseDurationMinutes, runDiagnostic, successfulResult } from '../shared/run-diagnostics.js';
 import type { MergeResult } from '../server/worktree.js';
 import { dataDir, files } from '../server/paths.js';
-import { ApiError, apiRequest, configuredServerUrl, connectionInfo, ensureServer, probeHealth, stopServer, tokenFilePath } from './client.js';
+import { ApiError, apiRequest, configuredServerUrl, connectInfo, connectionInfo, ensureServer, probeHealth, psQuote, stopServer, tokenFilePath } from './client.js';
 import { registerEvalCommands } from './eval.js';
 
 const program = new Command().name('fleet').description('Dispatch and manage local coding agents')
@@ -52,16 +52,36 @@ function taskLine(task: Task, run: Run | null): string {
   return `${task.id}  ${task.status}  ${task.agent}  ${task.title}${details.length ? `  (${details.join(', ')})` : ''}`;
 }
 
+export function formatResult(result: TaskResult): string {
+  const lines: string[] = [taskLine(result.task, result.run)];
+  const { task, run } = result;
+  if (run) {
+    const summary = modelDisplaySummary(run);
+    if (summary.mismatch) {
+      lines.push(`model: ${summary.requested} (thật: ${summary.actual})`);
+    } else if (summary.label) {
+      lines.push(`model: ${summary.label}`);
+    }
+    if (run.quotaResetText) lines.push(`quota reset: ${run.quotaResetText}`);
+    if (run.branchWarning) lines.push(`branch warning: ${run.branchWarning}`);
+    if (run.wipCommitted) lines.push('wip: uncommitted changes preserved');
+  }
+  if (task.actualBranch) lines.push(`actual branch: ${task.actualBranch}`);
+  if (run?.finalMessage) lines.push(run.finalMessage);
+  const diagnostic = runDiagnostic(run);
+  if (diagnostic) lines.push(`${diagnostic}\nfleet log ${task.id}`);
+  if (result.files?.length) {
+    for (const file of result.files) lines.push(`${file.path}  +${file.added} -${file.removed}`);
+  }
+  return lines.join('\n');
+}
+
 function printFiles(files: DiffFile[]): void {
   for (const file of files) console.log(`${file.path}  +${file.added} -${file.removed}`);
 }
 
 function printResult(result: TaskResult): void {
-  console.log(taskLine(result.task, result.run));
-  if (result.run?.finalMessage) console.log(result.run.finalMessage);
-  const diagnostic = runDiagnostic(result.run);
-  if (diagnostic) console.log(`${diagnostic}\nfleet log ${result.task.id}`);
-  printFiles(result.files);
+  console.log(formatResult(result));
 }
 
 function printEvents(events: StoredEvent[]): void {
@@ -82,10 +102,12 @@ function printEvents(events: StoredEvent[]): void {
 
 const plan = program.command('plan').description('Manage plans');
 plan.command('create <name>').requiredOption('--repo <path>').option('--base <branch>')
-  .action(async (name: string, opts: { repo: string; base?: string }) => {
+  .addOption(new Option('--deps <mode>', 'Dependency setup mode').choices(['link', 'copy', 'install', 'none']))
+  .action(async (name: string, opts: { repo: string; base?: string; deps?: DepsMode }) => {
     const baseUrl = await ensureServer();
     const created = await apiRequest<Plan>(baseUrl, '/api/plans', {
       name, repoPath: path.win32.resolve(opts.repo), baseBranch: opts.base,
+      ...(opts.deps ? { depsMode: opts.deps } : {}),
     });
     output(created, () => console.log(created.id));
   });
@@ -103,18 +125,47 @@ program.command('run').requiredOption('--plan <id>').requiredOption('--agent <ag
   .option('--thinking <level>', 'Thinking level for this run (default uses CLI settings)')
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow for check-only policy (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
-  .action(async (opts: { plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string; model?: string; thinking?: string; commandPolicy?: CommandPolicy; allowCommand?: string[] }) => {
+  .addOption(new Option('--deps <mode>', 'Dependency setup mode').choices(['link', 'copy', 'install', 'none']))
+  .option('--timeout <duration>', 'Maximum run duration (e.g. 30m, 90s, 2h)')
+  .option('--allow-read <dir>', 'Allowed read directory (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
+  .option('--retry-on-quota', 'Automatically retry when quota resets')
+  .action(async (opts: {
+    plan: string; agent: string; title: string; brief?: string; briefText?: string; check?: string;
+    model?: string; thinking?: string; commandPolicy?: CommandPolicy; allowCommand?: string[];
+    deps?: DepsMode; timeout?: string; allowRead?: string[]; retryOnQuota?: boolean;
+  }) => {
     if (opts.brief === undefined && opts.briefText === undefined) throw new Error('Provide --brief <file> or --brief-text <text>');
     const brief = opts.brief === undefined ? opts.briefText! : await readFile(path.win32.resolve(opts.brief), 'utf8');
+    let timeoutMin: number | undefined;
+    if (opts.timeout !== undefined) {
+      const parsed = parseDurationMinutes(opts.timeout);
+      if (parsed === null || parsed <= 0) {
+        console.error(`Invalid duration: ${opts.timeout}. Use a duration such as 30m, 90s, 2h, or minutes.`);
+        process.exitCode = 1;
+        return;
+      }
+      timeoutMin = parsed;
+    }
     const task = await apiRequest<Task>(await ensureServer(), '/api/tasks', {
-      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check, model: opts.model, reasoningEffort: opts.thinking === 'default' ? null : opts.thinking, commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
+      planId: opts.plan, agent: opts.agent, title: opts.title, brief, checkCmd: opts.check,
+      model: opts.model, reasoningEffort: opts.thinking === 'default' ? null : opts.thinking,
+      commandPolicy: opts.commandPolicy, allowedCommands: opts.allowCommand,
+      ...(opts.deps ? { depsMode: opts.deps } : {}),
+      ...(timeoutMin !== undefined ? { timeoutMin } : {}),
+      ...(opts.allowRead ? { allowedReadDirs: opts.allowRead } : {}),
+      ...(opts.retryOnQuota ? { retryOnQuota: true } : {}),
     });
     output(task, () => console.log(task.id));
   });
 
 program.command('wait <ids...>').option('--timeout <duration>', 'Maximum wait', duration, 30 * 60_000)
-  .action(async (ids: string[], opts: { timeout: number }) => {
-    const results = await apiRequest<TaskResult[]>(await ensureServer(), '/api/wait', { ids, timeoutMs: opts.timeout });
+  .option('--any', 'Wait for any task to finish rather than all')
+  .action(async (ids: string[], opts: { timeout: number; any?: boolean }) => {
+    const results = await apiRequest<TaskResult[]>(await ensureServer(), '/api/wait', {
+      ids,
+      timeoutMs: opts.timeout,
+      ...(opts.any ? { any: true } : {}),
+    });
     output(results, () => { for (const result of results) printResult(result); });
     if (results.some((result) => !successfulResult(result))) process.exitCode = 1;
   });
@@ -154,7 +205,20 @@ program.command('diff <id>').option('--stat').action(async (id: string, opts: { 
   output(diff, () => { if (opts.stat) printFiles(diff.files); else process.stdout.write(diff.patch); });
 });
 
-const retryAction = async (id: string, opts: { agent?: string; note: string; model?: string; thinking?: string; commandPolicy?: CommandPolicy; allowCommand?: string[]; session?: boolean }) => {
+const retryAction = async (id: string, opts: {
+  agent?: string; note: string; model?: string; thinking?: string; commandPolicy?: CommandPolicy;
+  allowCommand?: string[]; session?: boolean; timeout?: string; allowRead?: string[]; retryOnQuota?: boolean;
+}) => {
+  let timeoutMin: number | undefined;
+  if (opts.timeout !== undefined) {
+    const parsed = parseDurationMinutes(opts.timeout);
+    if (parsed === null || parsed <= 0) {
+      console.error(`Invalid duration: ${opts.timeout}. Use a duration such as 30m, 90s, 2h, or minutes.`);
+      process.exitCode = 1;
+      return;
+    }
+    timeoutMin = parsed;
+  }
   const run = await apiRequest<Run>(await ensureServer(), `${taskRoute(id)}/retry`, {
     agent: opts.agent,
     model: opts.model,
@@ -163,6 +227,9 @@ const retryAction = async (id: string, opts: { agent?: string; note: string; mod
     commandPolicy: opts.commandPolicy,
     allowedCommands: opts.allowCommand,
     ...(opts.session === false ? { resumeSession: false } : {}),
+    ...(timeoutMin !== undefined ? { timeoutMin } : {}),
+    ...(opts.allowRead ? { allowedReadDirs: opts.allowRead } : {}),
+    ...(opts.retryOnQuota ? { retryOnQuota: true } : {}),
   });
   output(run, () => console.log(`${id}  ${run.status}  ${run.agent}  attempt ${run.attempt}  ${run.id}`));
 };
@@ -173,6 +240,9 @@ program.command('retry <id>').option('--agent <agent>').requiredOption('--note <
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')
+  .option('--timeout <duration>', 'Maximum run duration (e.g. 30m, 90s, 2h)')
+  .option('--allow-read <dir>', 'Allowed read directory (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
+  .option('--retry-on-quota', 'Automatically retry when quota resets')
   .action(retryAction);
 
 program.command('continue <id>').description('Continue a finished task in the same session to preserve context')
@@ -182,6 +252,9 @@ program.command('continue <id>').description('Continue a finished task in the sa
   .addOption(new Option('--command-policy <policy>', 'AGY command approval for this run').choices(['ask', 'check-only', 'auto']))
   .option('--allow-command <command>', 'Explicit command to allow (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
   .option('--no-session', 'Start a fresh agent session instead of resuming the previous one')
+  .option('--timeout <duration>', 'Maximum run duration (e.g. 30m, 90s, 2h)')
+  .option('--allow-read <dir>', 'Allowed read directory (repeatable)', (value: string, previous: string[] = []) => [...previous, value])
+  .option('--retry-on-quota', 'Automatically retry when quota resets')
   .action(retryAction);
 
 for (const [action, status] of [['stop', 'interrupted'], ['discard', 'discarded']] as const) {
@@ -191,11 +264,30 @@ for (const [action, status] of [['stop', 'interrupted'], ['discard', 'discarded'
   });
 }
 
-program.command('merge <id>').option('--force', 'Merge even when the run has a failed check or agent error').action(async (id: string, opts: { force?: boolean }) => {
-  const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, opts.force ? { force: true } : {});
-  output(result, () => console.log(result.ok ? `${id}  merged` : `${id}  merge refused: ${result.reason}${result.files?.length ? `  ${result.files.join(', ')}` : ''}`));
-  if (!result.ok) process.exitCode = 1;
-});
+program.command('merge <id>')
+  .option('--force', 'Merge even when the run has a failed check or agent error')
+  .option('--allow-dirty-unrelated', 'Allow merge when uncommitted changes in repo do not overlap with task diff')
+  .action(async (id: string, opts: { force?: boolean; allowDirtyUnrelated?: boolean }) => {
+    const result = await apiRequest<MergeResult>(await ensureServer(), `${taskRoute(id)}/merge`, {
+      ...(opts.force ? { force: true } : {}),
+      ...(opts.allowDirtyUnrelated ? { allowDirtyUnrelated: true } : {}),
+    });
+    output(result, () => {
+      if (result.ok) {
+        console.log(`${id}  merged`);
+      } else {
+        const details: string[] = [];
+        if (result.reason === 'dirty') {
+          if (result.overlapping?.length) details.push(`overlapping: ${result.overlapping.join(', ')}`);
+          if (result.files?.length) details.push(`files: ${result.files.join(', ')}`);
+        } else if (result.files?.length) {
+          details.push(result.files.join(', '));
+        }
+        console.log(`${id}  merge refused: ${result.reason}${details.length ? `  ${details.join('  ')}` : ''}`);
+      }
+    });
+    if (!result.ok) process.exitCode = 1;
+  });
 
 program.command('list').option('--plan <id>').option('--status <status>')
   .action(async (opts: { plan?: string; status?: string }) => {
@@ -229,6 +321,51 @@ program.command('connection').description('Show which Fleet session this CLI is 
     console.log('authenticated: ok');
   });
 });
+
+program.command('connect')
+  .description('Connect to a running Fleet server and print environment variables for this terminal')
+  .option('--auto', 'Auto-discover live server from server.json ignoring stale env')
+  .addOption(new Option('--shell <shell>', 'Shell output format').choices(['powershell', 'bash', 'cmd']).default('powershell'))
+  .action(async (opts: { auto?: boolean; shell: 'powershell' | 'bash' | 'cmd' }) => {
+    try {
+      const info = await connectInfo();
+      const psCommands = [
+        `$env:FLEET_DATA_DIR = ${psQuote(info.dataDir)}`,
+        `$env:FLEET_SERVER_URL = ${psQuote(info.url)}`,
+        `$env:FLEET_SERVER_INSTANCE = ${psQuote(info.instanceId)}`,
+      ].join('; ');
+
+      if (jsonMode()) {
+        console.log(JSON.stringify({
+          url: info.url,
+          port: info.port,
+          instanceId: info.instanceId,
+          pid: info.pid,
+          dataDir: info.dataDir,
+          authenticated: info.authenticated,
+          powershell: psCommands,
+        }, null, 2));
+        return;
+      }
+
+      if (opts.shell === 'powershell') {
+        console.log(`$env:FLEET_DATA_DIR = ${psQuote(info.dataDir)}`);
+        console.log(`$env:FLEET_SERVER_URL = ${psQuote(info.url)}`);
+        console.log(`$env:FLEET_SERVER_INSTANCE = ${psQuote(info.instanceId)}`);
+      } else if (opts.shell === 'bash') {
+        console.log(`export FLEET_DATA_DIR=${psQuote(info.dataDir)}`);
+        console.log(`export FLEET_SERVER_URL=${psQuote(info.url)}`);
+        console.log(`export FLEET_SERVER_INSTANCE=${psQuote(info.instanceId)}`);
+      } else if (opts.shell === 'cmd') {
+        console.log(`set FLEET_DATA_DIR=${info.dataDir}`);
+        console.log(`set FLEET_SERVER_URL=${info.url}`);
+        console.log(`set FLEET_SERVER_INSTANCE=${info.instanceId}`);
+      }
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
+  });
 
 const db = program.command('db').description('Check, back up or repair the local database (offline)');
 const dbPath = () => files.db();

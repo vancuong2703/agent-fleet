@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { apiRequest, detectTokenMismatch, ensureServer, stopServer } from '../../cli/client.js';
+import { apiRequest, connectInfo, detectTokenMismatch, ensureServer, stopServer } from '../../cli/client.js';
 
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(),
@@ -129,6 +129,45 @@ test('401 from the server throws a token-mismatch error naming the shadow file, 
     expect(error.message).not.toContain('test-shadow-credential');
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('connectInfo ignores stale pinned env and reads live server.json', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'fleet-conninfo-'));
+  try {
+    vi.stubEnv('FLEET_DATA_DIR', dir);
+    // Stale env variables pointing to dead server
+    vi.stubEnv('FLEET_SERVER_URL', 'http://127.0.0.1:49999');
+    vi.stubEnv('FLEET_SERVER_INSTANCE', 'stale-inst');
+    await writeFile(path.join(dir, 'token'), 'test-valid-token');
+    await writeFile(path.join(dir, 'server.json'), JSON.stringify({
+      url: 'http://127.0.0.1:48888',
+      port: 48888,
+      instanceId: 'live-inst-1',
+      pid: 54321,
+      startedAt: Date.now(),
+    }));
+    // Mock fetch for live server.json
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const urlStr = String(input);
+      if (urlStr === 'http://127.0.0.1:48888/api/health') {
+        return new Response(JSON.stringify({ ok: true, service: 'agent-fleet', instanceId: 'live-inst-1' }));
+      }
+      if (urlStr === 'http://127.0.0.1:48888/api/plans') {
+        return new Response(JSON.stringify([]));
+      }
+      return new Response('offline', { status: 503 });
+    });
+
+    const info = await connectInfo({ dataDir: dir });
+    expect(info.url).toBe('http://127.0.0.1:48888');
+    expect(info.instanceId).toBe('live-inst-1');
+    expect(info.port).toBe(48888);
+    expect(info.pid).toBe(54321);
+    expect(info.source).toBe('server.json');
+    expect(info.authenticated).toBe(true);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

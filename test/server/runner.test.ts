@@ -1,5 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -366,6 +366,127 @@ describe('runAttempt', () => {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  test('when cwd/.fleet-tmp exists, child receives sandbox temp/cache env and preserves LOCALAPPDATA', async () => {
+    const fleetTmp = path.join(cwd, '.fleet-tmp');
+    await mkdir(fleetTmp, { recursive: true });
+    const script = `
+      console.log(JSON.stringify({
+        type: 'message',
+        text: JSON.stringify({
+          TMP: process.env.TMP,
+          TEMP: process.env.TEMP,
+          TMPDIR: process.env.TMPDIR,
+          npm_config_cache: process.env.npm_config_cache,
+          NPM_CONFIG_CACHE: process.env.NPM_CONFIG_CACHE,
+          VITE_CACHE_DIR: process.env.VITE_CACHE_DIR,
+          LOCALAPPDATA: process.env.LOCALAPPDATA,
+        })
+      }));
+    `;
+    const outcome = await attempt('sandbox probe', { adapter: scriptAdapter(script) });
+    expect(outcome.status).toBe('done');
+    const envProbe = JSON.parse(outcome.finalMessage!);
+    const expectedTmp = path.join(fleetTmp, 'tmp');
+    const expectedNpm = path.join(fleetTmp, 'npm-cache');
+    const expectedVite = path.join(fleetTmp, 'vite-cache');
+
+    expect(envProbe.TMP).toBe(expectedTmp);
+    expect(envProbe.TEMP).toBe(expectedTmp);
+    expect(envProbe.TMPDIR).toBe(expectedTmp);
+    expect(envProbe.npm_config_cache).toBe(expectedNpm);
+    expect(envProbe.NPM_CONFIG_CACHE).toBe(expectedNpm);
+    expect(envProbe.VITE_CACHE_DIR).toBe(expectedVite);
+    expect(envProbe.LOCALAPPDATA).toBe(process.env.LOCALAPPDATA);
+    expect(existsSync(expectedTmp)).toBe(true);
+    expect(existsSync(expectedNpm)).toBe(true);
+    expect(existsSync(expectedVite)).toBe(true);
+  });
+
+  test('spec.env takes precedence over sandbox temp env', async () => {
+    const fleetTmp = path.join(cwd, '.fleet-tmp');
+    await mkdir(fleetTmp, { recursive: true });
+    const customTmp = path.join(cwd, 'custom-tmp');
+    const adapter: AgentAdapter = {
+      ...getAdapter('fake'),
+      headless: () => ({
+        cmd: process.execPath,
+        args: ['-e', 'console.log(JSON.stringify({ type: "message", text: process.env.TMP }))'],
+        env: { TMP: customTmp },
+      }),
+    };
+    const outcome = await attempt('', { adapter });
+    expect(outcome.finalMessage).toBe(customTmp);
+  });
+
+  test('at ~80% of totalMs before timeout triggers, a timeout_approaching warning is emitted once without leaking timers on early completion', async () => {
+    const hangScript = 'setInterval(() => {}, 1000);';
+    const outcomeHang = await attempt('', {
+      adapter: scriptAdapter(hangScript),
+      timeouts: { totalMs: 500, idleMs: 5_000 },
+    });
+    expect(outcomeHang.status).toBe('timeout');
+    const warnEvents = events.filter((e) => e.kind === 'warning' && e.code === 'timeout_approaching');
+    expect(warnEvents).toHaveLength(1);
+    expect(warnEvents[0]).toMatchObject({
+      kind: 'warning',
+      code: 'timeout_approaching',
+      remainingMs: 100,
+      text: expect.stringContaining('Cảnh báo: còn khoảng'),
+    });
+
+    events.length = 0;
+    const fastScript = 'console.log(JSON.stringify({ type: "message", text: "quick" }));';
+    const outcomeFast = await attempt('', {
+      adapter: scriptAdapter(fastScript),
+      timeouts: { totalMs: 500, idleMs: 5_000 },
+    });
+    expect(outcomeFast.status).toBe('done');
+    expect(events.filter((e) => e.kind === 'warning' && e.code === 'timeout_approaching')).toHaveLength(0);
+  });
+
+  test('quota error events with resetAt / resetText propagate quotaResetAt and quotaResetText on the attempt result', async () => {
+    const resetTime = 1731600000000;
+    const resetMsg = '5h limit reached; resets at 17:00';
+    const errorEvent: FleetEvent = {
+      kind: 'error',
+      category: 'quota',
+      text: 'Rate limit exceeded',
+      resetAt: resetTime,
+      resetText: resetMsg,
+    };
+    const adapter: AgentAdapter = {
+      ...scriptAdapter('console.log("trigger"); process.exit(1);'),
+      createParser: () => () => [errorEvent],
+    };
+    const outcome = await attempt('', { adapter });
+    expect(outcome.status).toBe('failed');
+    expect(outcome.errorCategory).toBe('quota');
+    expect(outcome.quotaResetAt).toBe(resetTime);
+    expect(outcome.quotaResetText).toBe(resetMsg);
+  });
+
+  test('multiple quota events extract the latest quotaResetAt and quotaResetText, or null when absent', async () => {
+    const eventsToEmit: FleetEvent[] = [
+      { kind: 'error', category: 'quota', text: 'first', resetAt: 100, resetText: '100' },
+      { kind: 'error', category: 'quota', text: 'second', resetAt: 200, resetText: '200' },
+    ];
+    const adapter: AgentAdapter = {
+      ...scriptAdapter('console.log("trigger"); process.exit(1);'),
+      createParser: () => () => eventsToEmit,
+    };
+    const outcome = await attempt('', { adapter });
+    expect(outcome.quotaResetAt).toBe(200);
+    expect(outcome.quotaResetText).toBe('200');
+
+    const adapterNoReset: AgentAdapter = {
+      ...scriptAdapter('console.log("trigger"); process.exit(1);'),
+      createParser: () => () => [{ kind: 'error', category: 'quota', text: 'quota exceeded' }],
+    };
+    const outcomeNoReset = await attempt('', { adapter: adapterNoReset });
+    expect(outcomeNoReset.quotaResetAt).toBeNull();
+    expect(outcomeNoReset.quotaResetText).toBeNull();
   });
 });
 
