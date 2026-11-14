@@ -1,12 +1,11 @@
 import type { FleetEvent } from '../../shared/types.js';
+import path from 'node:path';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
 
 /**
- * Sandbox options so a Fleet worktree is usable: network, so `npm ci` can
- * install the worktree's dependencies. Committing is not needed: Codex keeps
- * `.git` read-only even when it is passed with `--add-dir` (verified on
- * codex-cli 0.167), and `TaskService.merge` commits the worktree itself.
+ * Network access lets dependency installs reach the registry. Git metadata
+ * remains protected by the Windows sandbox; Fleet commits during merge.
  */
 export function codexSandboxArgs(): string[] {
   return ['-c', 'sandbox_workspace_write.network_access=true'];
@@ -84,6 +83,7 @@ export const codexAdapter: AgentAdapter = {
   },
 
   headless(i) {
+    const cache = path.win32.join(path.win32.dirname(i.briefFile), 'npm-cache');
     return {
       cmd: i.bin,
       args: [
@@ -94,11 +94,14 @@ export const codexAdapter: AgentAdapter = {
         '-C',
         i.cwd,
         ...codexSandboxArgs(),
+        '--add-dir', cache,
+        '-c', `shell_environment_policy.set.NPM_CONFIG_CACHE=${JSON.stringify(cache)}`,
         ...i.extraArgs,
         ...(i.sessionId ? ['resume', i.sessionId] : []),
         '-',
       ],
       stdin: i.brief,
+      env: { NPM_CONFIG_CACHE: cache },
     };
   },
 

@@ -2,6 +2,11 @@ import { describe, expect, test } from 'vitest';
 import { agyCommandArgs, validateCommandOptions } from '../../server/command-permissions.js';
 
 describe('AGY per-run command approval', () => {
+  test('ask permits reading the plan repository without granting commands or writes', () => {
+    const result = agyCommandArgs(['--settings', JSON.stringify({ permissions: { deny: ['read_file(secret)'] } })], {}, null, 'C:\\worktree', 'C:\\main repo');
+    expect(result.rules).toEqual(['read_file(C:/main repo)']);
+    expect(JSON.parse(result.args.at(-1)!)).toEqual({ permissions: { allow: result.rules, deny: ['read_file(secret)'] } });
+  });
   test('ask preserves settings and does not grant command permissions', () => {
     const args = ['--model', 'fast', '--settings', '{"theme":"dark"}'];
     expect(agyCommandArgs(args, {}, 'npm test', 'C:\\worktree')).toEqual({ args, rules: [] });

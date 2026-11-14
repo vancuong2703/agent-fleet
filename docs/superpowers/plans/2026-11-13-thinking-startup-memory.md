@@ -2,6 +2,12 @@
 
 Trạng thái: **Đã triển khai và đóng gói trong [2.7.33](../../releases/2.7.33.md)**. Nhánh: `codex/jobs-thinking-startup-memory`.
 
+Cập nhật [2.7.38](../../releases/2.7.38.md): đã bổ sung thinking Qoder theo panel 1.1.86
+và sửa DSH lấy capability/default qua `resolveModelInfo()` của từng route.
+
+Cập nhật [2.7.39](../../releases/2.7.39.md): bỏ `--thinking enabled` khi truyền effort
+Qoder, vì mode này yêu cầu budget cố định. Có smoke CLI thật kiểm tra cờ trước phát hành.
+
 ## Phạm vi
 
 - [x] Lưu `reasoningEffort` theo run, có migration cộng thêm cột; API/CLI nhận thinking khi tạo/retry/continue.
@@ -20,9 +26,9 @@ Trạng thái: **Đã triển khai và đóng gói trong [2.7.33](../../releases
 | --- | --- | --- |
 | Codex | `models_cache.json`, `supported_reasoning_levels` | Từng model có tập mức riêng; cache thật có `ultra` ở Sol/Astra/Terra, Luna chỉ đến `max`. Không dùng một danh sách chung cho mọi model. |
 | AGY 1.5.8 | `-p /effort --output-format json` | Trả `command.data.available/current/adjustable`; chỉ đọc, cache trong phiên Fleet 24 giờ. Đã thử với `gemini-4-argon-medium`: low/medium/high. |
-| Qoder 1.1.86 | Bảng tham số chính thức, đối chiếu `--list-models` và `--help` | Chỉ liệt kê mức của tên model có nguồn khớp chính xác. Những tên mới như DeepSeek-Flash/Kimi-K3.1-Pro chưa có đối chiếu đầy đủ giữ mặc định; không suy diễn từ model gần tên. |
+| Qoder 1.1.86 | Bảng chính thức và snapshot `/effort` từng model, đối chiếu 14/11/2026 | Từ 2.7.38 đã xác minh 13 tên gồm DeepSeek-Flash/Kimi-K3.1-Pro/K2.8-Preview; None ánh xạ thành thinking disabled. Auto/Fast/Efficient và tên chưa biết giữ mặc định. Ultracode là workflow, không phải effort. |
 | OpenCode 2.2.5 | Variants của model trong config local, hoặc variant được CLI catalog liệt kê | Hỗ trợ config `provider/variants` dạng object đang cài và dạng `providers/variants` array của tài liệu hiện tại. Không xuất options/credentials của provider. |
-| DSH | `reasoning.efforts` trong catalog runtime qua bridge DSH Chat | Bridge chỉ bổ sung metadata levels; runtime vẫn kiểm tra mức trước khi chạy. |
+| DSH | `reasoning.efforts/defaultEffort` từ `resolveModelInfo()` qua bridge DSH Chat | Từ 2.7.38 resolve capability vì `listModels()` chỉ trả summary. Giữ đúng route/default; metadata lỗi không làm mất model. Runtime vẫn kiểm tra mức trước khi chạy. |
 
 Nguồn chính thức:
 

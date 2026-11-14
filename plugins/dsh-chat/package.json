@@ -3,10 +3,10 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Native terminal chat frontend for DeepSeek Harness Desktop 0.2.2-rc.1",
+  "description": "Native terminal chat frontend for DeepSeek Harness Desktop 0.2.2-rc.1 and 0.2.2-rc.2",
   "main": "src/plugin.mjs",
   "bin": { "dsh": "bin/dsh.mjs", "dsh-chat": "bin/dsh-chat.mjs" },
   "scripts": { "test": "node --test test/*.test.mjs", "start": "node bin/dsh-chat.mjs" },
-  "engines": { "node": ">=22", "dsh": "0.2.2-rc.1" },
+  "engines": { "node": ">=22", "dsh": "0.2.2-rc.1 || 0.2.2-rc.2" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }

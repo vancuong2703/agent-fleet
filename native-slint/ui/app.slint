@@ -1,0 +1,160 @@
+import { Button, ComboBox, LineEdit, ScrollView, TextEdit, AboutSlint, Palette } from "std-widgets.slint";
+
+export struct Job { id: string, title: string, detail: string }
+export struct TerminalCell { content: string, foreground: color, background: color, bold: bool, wide: bool, continuation: bool }
+export struct TerminalRow { cells: [TerminalCell] }
+
+export component App inherits Window {
+    title: "Agent Fleet · Rust + Slint preview";
+    preferred-width: 1100px; preferred-height: 760px;
+    min-width: 350px; min-height: 580px;
+    in-out property <bool> dark: false;
+    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    in-out property <bool> english: false;
+    in property <[Job]> jobs;
+    in-out property <int> selected: -1;
+    in property <string> connection: "Đang kết nối…";
+    in property <string> error-message;
+    in property <bool> loading: true;
+    in property <string> logs: "Chọn một công việc để xem nhật ký.";
+    in property <string> terminal-status: "Chưa mở phiên";
+    in property <bool> terminal-active: false;
+    in property <[TerminalRow]> terminal-rows;
+    in property <int> cursor-row: 0;
+    in property <int> cursor-col: 0;
+    in property <bool> cursor-visible: false;
+    in-out property <bool> show-terminal: false;
+    in-out property <bool> show-about: false;
+    in-out property <bool> show-screen-text: false;
+    in property <string> screen-text;
+    in-out property <int> columns: 80;
+    in-out property <int> rows: 24;
+    property <color> ink: dark ? #e5e2db : #302f2a;
+    property <color> muted: dark ? #a5aaa1 : #77796f;
+    property <color> paper: dark ? #20251f : #f8f7f2;
+    property <color> card: dark ? #292f27 : #ffffff;
+    property <color> line: dark ? #3c4338 : #e2e4da;
+    background: paper;
+    callback refresh();
+    callback select-job(string);
+    callback open-terminal(string);
+    callback close-terminal();
+    callback terminal-key(string, bool, bool, bool);
+    callback paste(string);
+    callback copy-screen();
+    callback scroll-terminal(int);
+
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        HorizontalLayout {
+            Text { text: "AGENT FLEET"; color: root.ink; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: root.english ? "VI" : "EN"; clicked => { root.english = !root.english; } }
+            Button { text: root.dark ? "Sáng" : "Tối"; clicked => { root.dark = !root.dark; } }
+            Button { text: "ⓘ"; clicked => { root.show-about = !root.show-about; } }
+        }
+        Text { text: "RUST + SLINT  /  NATIVE PREVIEW"; color: root.muted; font-size: 11px; }
+        if root.show-about: Rectangle {
+            background: root.card; border-radius: 10px;
+            height: 135px;
+            VerticalLayout {
+                padding: 12px;
+                Text { text: "Agent Fleet · UI Rust + Slint; backend Node.js"; color: root.ink; wrap: word-wrap; }
+                AboutSlint {}
+            }
+        }
+        Rectangle {
+            height: 46px; background: root.card; border-radius: 10px; border-width: 1px; border-color: root.line;
+            HorizontalLayout {
+                padding: 7px; spacing: 8px;
+                Button { text: root.english ? "Jobs" : "Công việc"; clicked => { root.show-terminal = false; } }
+                Button { text: "Terminal"; clicked => { root.show-terminal = true; } }
+                Text { text: root.connection; color: root.muted; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: root.english ? "Refresh" : "Tải lại"; clicked => { root.refresh(); } }
+            }
+        }
+        if root.error-message != "": Text { text: root.error-message; color: root.dark ? #f1a6a0 : #a43e35; wrap: word-wrap; }
+        if !root.show-terminal: VerticalLayout {
+            spacing: 8px;
+            Text { text: root.english ? "Jobs" : "Công việc"; color: root.ink; font-size: 23px; font-weight: 600; }
+            Rectangle {
+                height: 200px; background: root.card; border-width: 1px; border-color: root.line; border-radius: 10px;
+                if root.jobs.length == 0: Text { text: root.loading ? (root.english ? "Loading jobs…" : "Đang tải công việc…") : (root.english ? "No jobs to display. Check the connection above." : "Chưa có công việc để hiển thị. Xem trạng thái kết nối ở trên."); color: root.muted; wrap: word-wrap; }
+                ScrollView {
+                    VerticalLayout {
+                        padding: 5px; spacing: 4px;
+                        for job[index] in root.jobs: Rectangle {
+                            height: 58px; background: root.selected == index ? (root.dark ? #3c4938 : #edf2e7) : root.card; border-radius: 6px;
+                            VerticalLayout {
+                                padding: 9px; spacing: 3px;
+                                Text { text: job.title; color: root.ink; overflow: elide; font-weight: 600; }
+                                Text { text: job.detail; color: root.muted; font-size: 11px; overflow: elide; }
+                            }
+                            TouchArea {
+                                accessible-role: button; accessible-label: job.title;
+                                accessible-action-default => { root.selected = index; root.select-job(job.id); }
+                                clicked => { root.selected = index; root.select-job(job.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            Text { text: root.english ? "Live log · refreshes every second" : "Nhật ký trực tiếp · cập nhật mỗi giây"; color: root.muted; }
+            TextEdit { text: root.logs; read-only: true; vertical-stretch: 1; }
+        }
+        if root.show-terminal: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                agent := ComboBox { model: ["codex", "qodercli", "agy", "opencode", "dsh"]; current-index: 0; enabled: !root.terminal-active; }
+                Button { text: root.english ? "Open" : "Mở"; enabled: !root.terminal-active; clicked => { root.open-terminal(agent.current-value); input.focus(); } }
+                Button { text: root.english ? "Stop" : "Dừng"; enabled: root.terminal-active; clicked => { root.close-terminal(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                Text { text: root.terminal-status; color: root.muted; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                Button { text: "↓"; clicked => { root.scroll-terminal(0); } }
+                Button { text: root.english ? "Text" : "Nội dung"; clicked => { root.copy-screen(); } }
+            }
+            if root.show-screen-text: TextEdit { text: root.screen-text; read-only: true; height: 120px; }
+            terminal := Rectangle {
+                background: #161b16; border-radius: 8px; vertical-stretch: 1; clip: true;
+                changed width => { root.columns = max(10, floor((self.width - 16px) / 8.4px)); }
+                changed height => { root.rows = max(3, floor((self.height - 16px) / 19px)); }
+                for row[row-index] in root.terminal-rows: Rectangle {
+                    x: 8px; y: 8px + row-index * 19px; height: 19px; width: parent.width - 16px;
+                    for cell[col-index] in row.cells: Rectangle {
+                        visible: !cell.continuation;
+                        x: col-index * 8.4px; width: cell.wide ? 16.8px : 8.4px; height: 19px;
+                        background: cell.background;
+                        if !cell.continuation: Text {
+                            text: cell.content; color: cell.foreground; font-family: "Cascadia Mono"; font-size: 14px;
+                            font-weight: cell.bold ? 700 : 400; vertical-alignment: center;
+                        }
+                    }
+                }
+                if root.cursor-visible: Rectangle { x: 8px + root.cursor-col * 8.4px; y: 8px + root.cursor-row * 19px; width: 8.4px; height: 19px; border-width: 1px; border-color: #c4dab1; }
+                input := FocusScope {
+                    enabled: root.terminal-active;
+                    key-pressed(event) => {
+                        root.terminal-key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
+                        return accept;
+                    }
+                }
+                TouchArea {
+                    clicked => { input.focus(); }
+                    scroll-event(event) => { root.scroll-terminal(event.delta-y > 0px ? 3 : -3); return accept; }
+                }
+            }
+            HorizontalLayout {
+                paste-line := LineEdit { placeholder-text: root.english ? "Paste text here" : "Dán nội dung tại đây"; horizontal-stretch: 1; }
+                Button { text: root.english ? "Paste" : "Dán"; enabled: root.terminal-active; clicked => { root.paste(paste-line.text); paste-line.text = ""; input.focus(); } }
+                Button { text: "Ctrl+C"; enabled: root.terminal-active; clicked => { root.terminal-key("c", true, false, false); } }
+                Button { text: "Enter"; enabled: root.terminal-active; clicked => { root.terminal-key("\n", false, false, false); input.focus(); } }
+            }
+            Text { text: root.english ? "Isolated CLI workspace · click terminal to type · wheel: history" : "Workspace CLI riêng · bấm terminal để nhập · cuộn chuột: lịch sử"; color: root.muted; font-size: 11px; wrap: word-wrap; }
+        }
+        Text { text: root.english ? "Native UI preview · existing Fleet server required" : "Bản thử UI native · cần server Fleet hiện tại"; color: root.muted; font-size: 11px; }
+    }
+}

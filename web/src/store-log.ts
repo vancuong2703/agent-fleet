@@ -121,6 +121,8 @@ export function eventText(event: FleetEvent): string {
       return event.id;
     case 'error':
       return event.category ? `[${event.category}] ${event.text}` : event.text;
+    case 'warning':
+      return `[cảnh báo] ${event.text}`;
     case 'raw':
       return event.text;
     case 'status':

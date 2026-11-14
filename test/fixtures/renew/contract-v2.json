@@ -1,0 +1,1479 @@
+{
+  "formatVersion": 2,
+  "commandPermissions": {
+    "agyAsk": {
+      "args": [
+        "--settings",
+        "{\"permissions\":{\"allow\":[\"read_file(C:/main repo)\"]}}"
+      ],
+      "rules": [
+        "read_file(C:/main repo)"
+      ]
+    },
+    "agyCheckOnly": {
+      "args": [
+        "--settings",
+        "{\"permissions\":{\"allow\":[\"command(npx tsc --noEmit)\",\"command(npx vitest run)\"]}}"
+      ],
+      "rules": [
+        "command(npx tsc --noEmit)",
+        "command(npx vitest run)"
+      ]
+    },
+    "agyAuto": {
+      "args": [
+        "--settings",
+        "{\"permissions\":{\"allow\":[\"command(*)\"]}}"
+      ],
+      "rules": [
+        "command(*)"
+      ]
+    },
+    "badPolicy": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "body/commandPolicy must be equal to one of the allowed values"
+      }
+    },
+    "badAllowed": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "body/allowedCommands/0 must match pattern \"^[^\\r\\n\\u0000]+$\""
+      }
+    },
+    "acceptedRun": {
+      "taskId": "t-1",
+      "commandPolicy": "check-only",
+      "allowedCommands": [
+        "node -v"
+      ]
+    },
+    "agySeenArgs": [
+      [
+        "--output-format",
+        "stream-json",
+        "--mode",
+        "accept-edits",
+        "--settings",
+        "{\"permissions\":{\"allow\":[\"read_file(<repo-posix>)\",\"command(node -v)\"]}}",
+        "-p",
+        "Time budget: at most 1 minutes for this attempt.\n\nok"
+      ]
+    ]
+  },
+  "lifecycleAndTakeover": {
+    "takeTaskId": "t-2",
+    "stoppedStatus": 204,
+    "afterStopTaskStatus": "interrupted",
+    "afterStopRunStatus": "interrupted",
+    "tookStatus": 204,
+    "ptyReadySeen": true,
+    "ptyEchoSeen": true,
+    "doneStatus": 204,
+    "afterDoneTaskStatus": "review",
+    "afterDoneRunStatus": "done",
+    "discardStatus": 204,
+    "afterDiscardTaskStatus": "discarded",
+    "deniedPtyClose": {
+      "code": 1008,
+      "reason": "Task t-2 is discarded"
+    }
+  },
+  "recovery": {
+    "recoveredOrphanTaskStatus": "interrupted",
+    "recoveredOrphanRunCount": 1,
+    "recoveredOrphanLatestRunStatus": "interrupted",
+    "preservedCrashLogPresent": true,
+    "queuedAfterRecoverStatus": "review"
+  },
+  "evalReviewBenchPrices": {
+    "putPrices": {
+      "status": 200,
+      "body": {
+        "currency": "USD",
+        "models": {
+          "m-priced": {
+            "input": 1,
+            "cachedInput": 0.5,
+            "output": 2
+          },
+          "m-free": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "billing": "free"
+          }
+        },
+        "credits": {
+          "qodercli": {
+            "usdPerCredit": 0.01
+          }
+        },
+        "rankWeights": {
+          "review": 0.5,
+          "success": 0.25,
+          "speed": 0.15,
+          "cost": 0.1
+        }
+      }
+    },
+    "badPrice": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "price for x: input must be a non-negative number or null"
+      }
+    },
+    "getPrices": {
+      "status": 200,
+      "body": {
+        "currency": "USD",
+        "models": {
+          "m-priced": {
+            "input": 1,
+            "cachedInput": 0.5,
+            "output": 2
+          },
+          "m-free": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "billing": "free"
+          }
+        },
+        "credits": {
+          "qodercli": {
+            "usdPerCredit": 0.01
+          }
+        },
+        "rankWeights": {
+          "review": 0.5,
+          "success": 0.25,
+          "speed": 0.15,
+          "cost": 0.1
+        }
+      }
+    },
+    "badReview": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "score must be between 0 and 10"
+      }
+    },
+    "reviewCreate": {
+      "status": 200,
+      "body": {
+        "id": "rv-1",
+        "taskId": "t-3",
+        "runId": "r-1",
+        "agent": "fake",
+        "model": "m-priced",
+        "provider": "p-test",
+        "score": 6,
+        "defects": 2,
+        "verdict": "partial",
+        "category": "ui",
+        "note": "nháp",
+        "reviewer": "codex",
+        "createdAt": 1700000000000
+      }
+    },
+    "reviewUpsert": {
+      "status": 200,
+      "body": {
+        "id": "rv-1",
+        "taskId": "t-3",
+        "runId": "r-1",
+        "agent": "fake",
+        "model": "m-priced",
+        "provider": "p-test",
+        "score": 9,
+        "defects": 0,
+        "verdict": "pass",
+        "category": "ui",
+        "note": "đạt",
+        "reviewer": "codex",
+        "createdAt": 1700000000000
+      }
+    },
+    "taskReviews": {
+      "status": 200,
+      "body": [
+        {
+          "id": "rv-1",
+          "taskId": "t-3",
+          "runId": "r-1",
+          "agent": "fake",
+          "model": "m-priced",
+          "provider": "p-test",
+          "score": 9,
+          "defects": 0,
+          "verdict": "pass",
+          "category": "ui",
+          "note": "đạt",
+          "reviewer": "codex",
+          "createdAt": 1700000000000
+        }
+      ]
+    },
+    "allReviews": {
+      "status": 200,
+      "body": [
+        {
+          "id": "rv-1",
+          "taskId": "t-3",
+          "runId": "r-1",
+          "agent": "fake",
+          "model": "m-priced",
+          "provider": "p-test",
+          "score": 9,
+          "defects": 0,
+          "verdict": "pass",
+          "category": "ui",
+          "note": "đạt",
+          "reviewer": "codex",
+          "createdAt": 1700000000000
+        }
+      ]
+    },
+    "reviewDeleted": {
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    "benchInvalidImport": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "url must be an http(s) URL"
+      }
+    },
+    "benchImport": {
+      "status": 200,
+      "body": [
+        {
+          "model": "m-priced",
+          "benchmark": "SWE-verified",
+          "score": 72.5,
+          "source": "web",
+          "url": "https://example.com/bench",
+          "measuredAt": 1700000000000,
+          "agent": null,
+          "provider": null,
+          "scale": "%",
+          "evaluator": null,
+          "taskId": null,
+          "note": null,
+          "id": "bs-1"
+        },
+        {
+          "model": "m-priced",
+          "benchmark": "Local-eval",
+          "score": 8.5,
+          "source": "local",
+          "url": null,
+          "measuredAt": 1700000000000,
+          "agent": null,
+          "provider": null,
+          "scale": "/10",
+          "evaluator": null,
+          "taskId": "t-3",
+          "note": null,
+          "id": "bs-2"
+        }
+      ]
+    },
+    "benchList": {
+      "status": 200,
+      "body": [
+        {
+          "id": "bs-1",
+          "model": "m-priced",
+          "agent": null,
+          "provider": null,
+          "benchmark": "SWE-verified",
+          "score": 72.5,
+          "scale": "%",
+          "source": "web",
+          "url": "https://example.com/bench",
+          "evaluator": null,
+          "taskId": null,
+          "note": null,
+          "measuredAt": 1700000000000
+        },
+        {
+          "id": "bs-2",
+          "model": "m-priced",
+          "agent": null,
+          "provider": null,
+          "benchmark": "Local-eval",
+          "score": 8.5,
+          "scale": "/10",
+          "source": "local",
+          "url": null,
+          "evaluator": null,
+          "taskId": "t-3",
+          "note": null,
+          "measuredAt": 1700000000000
+        }
+      ]
+    },
+    "evalSummary": {
+      "status": 200,
+      "body": {
+        "rows": [
+          {
+            "id": "[\"agy\",null,\"unknown\"]",
+            "model": "unknown",
+            "agent": "agy",
+            "provider": null,
+            "priceKey": "unknown",
+            "priceConfigured": false,
+            "userScore": null,
+            "identityVerified": false,
+            "runs": 1,
+            "successRate": 1,
+            "avgDurationMs": 100,
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null
+            },
+            "speed": {
+              "outTps": null,
+              "totalTps": null,
+              "samples": 0
+            },
+            "review": {
+              "count": 0,
+              "scored": 0,
+              "avgScore": null,
+              "defects": 0,
+              "pass": 0,
+              "partial": 0,
+              "fail": 0
+            },
+            "bench": [],
+            "cost": {
+              "usd": null,
+              "equivalentUsd": null,
+              "basis": "none",
+              "perRunUsd": null,
+              "coverage": 0,
+              "totalRuns": 1
+            },
+            "rank": null,
+            "rankScore": 10,
+            "provisional": true,
+            "warnings": [
+              "Model identity not verified",
+              "Cost coverage is partial"
+            ]
+          },
+          {
+            "id": "[\"fake\",\"p-test\",\"m-unpriced\"]",
+            "model": "m-unpriced",
+            "agent": "fake",
+            "provider": "p-test",
+            "priceKey": "m-unpriced",
+            "priceConfigured": false,
+            "userScore": null,
+            "identityVerified": true,
+            "runs": 1,
+            "successRate": 1,
+            "avgDurationMs": 100,
+            "tokens": {
+              "input": 100,
+              "cached": 0,
+              "output": 50,
+              "total": 150
+            },
+            "speed": {
+              "outTps": null,
+              "totalTps": null,
+              "samples": 0
+            },
+            "review": {
+              "count": 0,
+              "scored": 0,
+              "avgScore": null,
+              "defects": 0,
+              "pass": 0,
+              "partial": 0,
+              "fail": 0
+            },
+            "bench": [],
+            "cost": {
+              "usd": null,
+              "equivalentUsd": null,
+              "basis": "none",
+              "perRunUsd": null,
+              "coverage": 0,
+              "totalRuns": 1
+            },
+            "rank": null,
+            "rankScore": 10,
+            "provisional": true,
+            "warnings": [
+              "Cost coverage is partial"
+            ]
+          },
+          {
+            "id": "[\"fake\",null,\"unknown\"]",
+            "model": "unknown",
+            "agent": "fake",
+            "provider": null,
+            "priceKey": "unknown",
+            "priceConfigured": false,
+            "userScore": null,
+            "identityVerified": false,
+            "runs": 6,
+            "successRate": 1,
+            "avgDurationMs": 100,
+            "tokens": {
+              "input": 0,
+              "cached": null,
+              "output": 0,
+              "total": 0
+            },
+            "speed": {
+              "outTps": null,
+              "totalTps": null,
+              "samples": 0
+            },
+            "review": {
+              "count": 0,
+              "scored": 0,
+              "avgScore": null,
+              "defects": 0,
+              "pass": 0,
+              "partial": 0,
+              "fail": 0
+            },
+            "bench": [],
+            "cost": {
+              "usd": null,
+              "equivalentUsd": null,
+              "basis": "none",
+              "perRunUsd": null,
+              "coverage": 0,
+              "totalRuns": 6
+            },
+            "rank": null,
+            "rankScore": 10,
+            "provisional": true,
+            "warnings": [
+              "Model identity not verified",
+              "Cost coverage is partial"
+            ]
+          },
+          {
+            "id": "[\"fake\",\"p-test\",\"m-priced\"]",
+            "model": "m-priced",
+            "agent": "fake",
+            "provider": "p-test",
+            "priceKey": "m-priced",
+            "priceConfigured": true,
+            "userScore": null,
+            "identityVerified": true,
+            "runs": 1,
+            "successRate": 1,
+            "avgDurationMs": 100,
+            "tokens": {
+              "input": 1000,
+              "cached": 200,
+              "output": 500,
+              "total": 1500
+            },
+            "speed": {
+              "outTps": null,
+              "totalTps": null,
+              "samples": 0
+            },
+            "review": {
+              "count": 1,
+              "scored": 1,
+              "avgScore": 9,
+              "defects": 0,
+              "pass": 1,
+              "partial": 0,
+              "fail": 0
+            },
+            "bench": [
+              {
+                "id": "bs-1",
+                "model": "m-priced",
+                "agent": null,
+                "provider": null,
+                "benchmark": "SWE-verified",
+                "score": 72.5,
+                "scale": "%",
+                "source": "web",
+                "url": "https://example.com/bench",
+                "evaluator": null,
+                "taskId": null,
+                "note": null,
+                "measuredAt": 1700000000000
+              },
+              {
+                "id": "bs-2",
+                "model": "m-priced",
+                "agent": null,
+                "provider": null,
+                "benchmark": "Local-eval",
+                "score": 8.5,
+                "scale": "/10",
+                "source": "local",
+                "url": null,
+                "evaluator": null,
+                "taskId": "t-3",
+                "note": null,
+                "measuredAt": 1700000000000
+              }
+            ],
+            "cost": {
+              "usd": 0.0019,
+              "equivalentUsd": 0.0019,
+              "basis": "price",
+              "perRunUsd": 0.0019,
+              "coverage": 1,
+              "totalRuns": 1
+            },
+            "rank": null,
+            "rankScore": 8.235294117647058,
+            "provisional": true,
+            "warnings": []
+          }
+        ],
+        "days": 30,
+        "category": null,
+        "categories": [
+          "ui"
+        ],
+        "generatedAt": 1700000000000,
+        "rankWeights": {
+          "review": 0.5,
+          "success": 0.25,
+          "speed": 0.15,
+          "cost": 0.1
+        }
+      }
+    },
+    "evalDetail": {
+      "status": 200,
+      "body": {
+        "row": {
+          "id": "[\"fake\",\"p-test\",\"m-priced\"]",
+          "model": "m-priced",
+          "agent": "fake",
+          "provider": "p-test",
+          "priceKey": "m-priced",
+          "priceConfigured": true,
+          "userScore": null,
+          "identityVerified": true,
+          "runs": 1,
+          "successRate": 1,
+          "avgDurationMs": 100,
+          "tokens": {
+            "input": 1000,
+            "cached": 200,
+            "output": 500,
+            "total": 1500
+          },
+          "speed": {
+            "outTps": null,
+            "totalTps": null,
+            "samples": 0
+          },
+          "review": {
+            "count": 1,
+            "scored": 1,
+            "avgScore": 9,
+            "defects": 0,
+            "pass": 1,
+            "partial": 0,
+            "fail": 0
+          },
+          "bench": [
+            {
+              "id": "bs-1",
+              "model": "m-priced",
+              "agent": null,
+              "provider": null,
+              "benchmark": "SWE-verified",
+              "score": 72.5,
+              "scale": "%",
+              "source": "web",
+              "url": "https://example.com/bench",
+              "evaluator": null,
+              "taskId": null,
+              "note": null,
+              "measuredAt": 1700000000000
+            },
+            {
+              "id": "bs-2",
+              "model": "m-priced",
+              "agent": null,
+              "provider": null,
+              "benchmark": "Local-eval",
+              "score": 8.5,
+              "scale": "/10",
+              "source": "local",
+              "url": null,
+              "evaluator": null,
+              "taskId": "t-3",
+              "note": null,
+              "measuredAt": 1700000000000
+            }
+          ],
+          "cost": {
+            "usd": 0.0019,
+            "equivalentUsd": 0.0019,
+            "basis": "price",
+            "perRunUsd": 0.0019,
+            "coverage": 1,
+            "totalRuns": 1
+          },
+          "rank": null,
+          "rankScore": 8.235294117647058,
+          "provisional": true,
+          "warnings": []
+        },
+        "reviews": [
+          {
+            "id": "rv-1",
+            "taskId": "t-3",
+            "runId": "r-1",
+            "agent": "fake",
+            "model": "m-priced",
+            "provider": "p-test",
+            "score": 9,
+            "defects": 0,
+            "verdict": "pass",
+            "category": "ui",
+            "note": "đạt",
+            "reviewer": "codex",
+            "createdAt": 1700000000000
+          }
+        ],
+        "daily": [
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": 1000,
+              "cached": 200,
+              "output": 500,
+              "total": 1500
+            },
+            "costUsd": 0.0019,
+            "equivalentUsd": 0.0019
+          }
+        ]
+      }
+    },
+    "usageReport": {
+      "status": 200,
+      "body": {
+        "days": 30,
+        "generatedAt": 1700000000000,
+        "totals": {
+          "tokens": {
+            "input": 1100,
+            "cached": 200,
+            "output": 550,
+            "total": 1650,
+            "uncachedInput": 900
+          },
+          "runs": 7,
+          "incompleteInputEntries": 4,
+          "cost": {
+            "marketUsd": 0.0019,
+            "pricedEntries": 1,
+            "totalEntries": 9
+          }
+        },
+        "byAgent": [
+          {
+            "agent": "agy",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 1,
+            "incompleteInputEntries": 1,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 1
+            }
+          },
+          {
+            "agent": "fake",
+            "tokens": {
+              "input": 1100,
+              "cached": 200,
+              "output": 550,
+              "total": 1650,
+              "uncachedInput": 900
+            },
+            "runs": 6,
+            "incompleteInputEntries": 3,
+            "cost": {
+              "marketUsd": 0.0019,
+              "pricedEntries": 1,
+              "totalEntries": 8
+            }
+          }
+        ],
+        "byModel": [
+          {
+            "agent": "agy",
+            "model": "unknown",
+            "provider": null,
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 1,
+            "incompleteInputEntries": 1,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 1
+            }
+          },
+          {
+            "agent": "fake",
+            "model": "m-priced",
+            "provider": "p-test",
+            "tokens": {
+              "input": 1000,
+              "cached": 200,
+              "output": 500,
+              "total": 1500,
+              "uncachedInput": 800
+            },
+            "runs": 1,
+            "cost": {
+              "marketUsd": 0.0019,
+              "pricedEntries": 1,
+              "totalEntries": 1
+            }
+          },
+          {
+            "agent": "fake",
+            "model": "m-unpriced",
+            "provider": "p-test",
+            "tokens": {
+              "input": 100,
+              "cached": 0,
+              "output": 50,
+              "total": 150,
+              "uncachedInput": 100
+            },
+            "runs": 1,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 1
+            }
+          },
+          {
+            "agent": "fake",
+            "model": "unknown",
+            "provider": null,
+            "tokens": {
+              "input": 0,
+              "cached": null,
+              "output": 0,
+              "total": 0,
+              "uncachedInput": 0
+            },
+            "runs": 6,
+            "incompleteInputEntries": 3,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 6
+            }
+          }
+        ],
+        "daily": [
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": null,
+              "cached": null,
+              "output": null,
+              "total": null,
+              "uncachedInput": null
+            },
+            "runs": 0,
+            "cost": {
+              "marketUsd": null,
+              "pricedEntries": 0,
+              "totalEntries": 0
+            }
+          },
+          {
+            "day": "2026-11-10",
+            "tokens": {
+              "input": 1100,
+              "cached": 200,
+              "output": 550,
+              "total": 1650,
+              "uncachedInput": 900
+            },
+            "runs": 7,
+            "incompleteInputEntries": 4,
+            "cost": {
+              "marketUsd": 0.0019,
+              "pricedEntries": 1,
+              "totalEntries": 9
+            }
+          }
+        ]
+      }
+    }
+  },
+  "agentsModelsSettings": {
+    "agents": {
+      "status": 200,
+      "body": [
+        {
+          "id": "codex",
+          "ok": true,
+          "version": "<runtime-version>",
+          "maxParallel": 2
+        },
+        {
+          "id": "qodercli",
+          "ok": false,
+          "reason": "chưa cài",
+          "maxParallel": 2
+        },
+        {
+          "id": "agy",
+          "ok": true,
+          "version": "<runtime-version>",
+          "maxParallel": 2
+        },
+        {
+          "id": "opencode",
+          "ok": false,
+          "reason": "chưa cài",
+          "maxParallel": 2
+        },
+        {
+          "id": "dsh",
+          "ok": false,
+          "reason": "chưa cài",
+          "maxParallel": 2
+        }
+      ]
+    },
+    "codexModels": {
+      "status": 200,
+      "body": {
+        "agent": "codex",
+        "defaultModel": "custom/v2-model",
+        "verified": true,
+        "fetchedAt": 1700000000000,
+        "models": [
+          {
+            "id": "custom/v2-model",
+            "label": "custom/v2-model",
+            "pinned": false,
+            "hidden": false,
+            "manualRates": {},
+            "calibrated": [
+              {
+                "unit": "pct5h",
+                "per1M": null,
+                "samples": 0,
+                "enough": false
+              },
+              {
+                "unit": "pctWeek",
+                "per1M": null,
+                "samples": 0,
+                "enough": false
+              }
+            ],
+            "tokens7d": null
+          }
+        ]
+      }
+    },
+    "codexPatch": {
+      "status": 200,
+      "body": {
+        "id": "custom/v2-model",
+        "label": "custom/v2-model",
+        "pinned": true,
+        "hidden": false,
+        "manualRates": {
+          "credit": 1.5
+        },
+        "calibrated": [
+          {
+            "unit": "pct5h",
+            "per1M": null,
+            "samples": 0,
+            "enough": false
+          },
+          {
+            "unit": "pctWeek",
+            "per1M": null,
+            "samples": 0,
+            "enough": false
+          }
+        ],
+        "tokens7d": null
+      }
+    },
+    "badModelPatch": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Invalid model preference"
+      }
+    },
+    "qoderReasoning": {
+      "status": 200,
+      "body": {
+        "levels": [
+          "off",
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "current": null,
+        "source": "Qoder 1.1.86 /effort · 2026-11-14"
+      }
+    },
+    "desktopSettingsContract": {
+      "theme": "dark",
+      "layout": {
+        "sidebarWidth": 320,
+        "inspectorWidth": 420,
+        "terminalHeight": 380
+      },
+      "appearance": {
+        "style": "warm",
+        "font": "system",
+        "size": "standard",
+        "motion": "reduced"
+      }
+    }
+  },
+  "terminalSessions": {
+    "created": {
+      "status": 200,
+      "body": {
+        "id": "term-1",
+        "agent": "codex",
+        "title": "Codex · Renew V2 Plan",
+        "cwd": "<repo>",
+        "source": "plan",
+        "planId": "p-1",
+        "taskId": null,
+        "createdAt": 1700000000000,
+        "connected": false,
+        "reconnectGraceMs": 300000
+      }
+    },
+    "dashboardTerminalCount": 1,
+    "replayedReadyAndEcho": true,
+    "termDeleteStatus": 204,
+    "termDeleteMissingStatus": 404
+  },
+  "dbMaintenance": {
+    "dbCheckHealthy": {
+      "ok": true,
+      "errors": []
+    },
+    "dbCheckCorrupt": {
+      "ok": false,
+      "hasRunsIndexError": true
+    },
+    "dbRepair": {
+      "ok": true,
+      "backupPath": "<backup-db>",
+      "errors": [],
+      "rowCounts": {
+        "bench_scores": 0,
+        "plans": 1,
+        "quota_samples": 0,
+        "run_model_usage": 0,
+        "runs": 30,
+        "task_reviews": 0,
+        "tasks": 1
+      },
+      "strategy": "reindex"
+    },
+    "dbCheckAfterRepair": {
+      "ok": true,
+      "errors": []
+    }
+  }
+}

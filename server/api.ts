@@ -90,7 +90,7 @@ export function createPtyResolver(store: Store): PtyResolver {
       model: run?.model ?? null,
     });
     spec.args = applyReasoningArg(task.agent, applyModelArg(spec.args, run?.model ?? null), run?.reasoningEffort, run?.model ?? null);
-    const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath).args : spec.args;
+    const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath, store.getPlan(task.planId)!.repoPath).args : spec.args;
     return { cmd: spec.cmd, args, cwd: task.worktreePath };
   };
 }

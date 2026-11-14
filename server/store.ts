@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import type {
   AgentId,
+  DepsMode,
   DiffFile,
   ErrorCategory,
   FleetEvent,
@@ -27,7 +28,7 @@ import { repairLegacyInputTokens } from './usage-input-repair.js';
 type DbValue = null | number | string;
 type Row = Record<string, unknown>;
 
-const PLAN_COLUMNS = ['id', 'name', 'slug', 'repoPath', 'baseBranch', 'createdAt'] as const;
+const PLAN_COLUMNS = ['id', 'name', 'slug', 'repoPath', 'baseBranch', 'createdAt', 'depsMode'] as const;
 
 const TASK_COLUMNS = [
   'id',
@@ -42,6 +43,9 @@ const TASK_COLUMNS = [
   'finishedAt',
   'filesSnapshot',
   'filesSnapshotAt',
+  'depsMode',
+  'timeoutMin',
+  'actualBranch',
 ] as const;
 
 const RUN_COLUMNS = [
@@ -68,6 +72,14 @@ const RUN_COLUMNS = [
   'sessionId',
   'commandPolicy',
   'allowedCommands',
+  'timeoutMin',
+  'allowedReadDirs',
+  'quotaResetAt',
+  'quotaResetText',
+  'retryOnQuota',
+  'reportedModel',
+  'branchWarning',
+  'wipCommitted',
 ] as const;
 
 const MODEL_USAGE_COLUMNS = [
@@ -224,9 +236,24 @@ export class Store {
     if (!runColumns.some(column => column.name === 'allowedCommands')) this.db.exec("ALTER TABLE runs ADD COLUMN allowedCommands TEXT NOT NULL DEFAULT '[]'");
     if (!runColumns.some(column => column.name === 'model')) this.db.exec('ALTER TABLE runs ADD COLUMN model TEXT');
     if (!runColumns.some(column => column.name === 'reasoningEffort')) this.db.exec('ALTER TABLE runs ADD COLUMN reasoningEffort TEXT');
+    if (!runColumns.some(column => column.name === 'timeoutMin')) this.db.exec('ALTER TABLE runs ADD COLUMN timeoutMin REAL');
+    if (!runColumns.some(column => column.name === 'allowedReadDirs')) this.db.exec('ALTER TABLE runs ADD COLUMN allowedReadDirs TEXT');
+    if (!runColumns.some(column => column.name === 'quotaResetAt')) this.db.exec('ALTER TABLE runs ADD COLUMN quotaResetAt INTEGER');
+    if (!runColumns.some(column => column.name === 'quotaResetText')) this.db.exec('ALTER TABLE runs ADD COLUMN quotaResetText TEXT');
+    if (!runColumns.some(column => column.name === 'retryOnQuota')) this.db.exec('ALTER TABLE runs ADD COLUMN retryOnQuota INTEGER');
+    if (!runColumns.some(column => column.name === 'reportedModel')) this.db.exec('ALTER TABLE runs ADD COLUMN reportedModel TEXT');
+    if (!runColumns.some(column => column.name === 'branchWarning')) this.db.exec('ALTER TABLE runs ADD COLUMN branchWarning TEXT');
+    if (!runColumns.some(column => column.name === 'wipCommitted')) this.db.exec('ALTER TABLE runs ADD COLUMN wipCommitted INTEGER');
+
     const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Row[];
     if (!taskColumns.some(column => column.name === 'filesSnapshot')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshot TEXT');
     if (!taskColumns.some(column => column.name === 'filesSnapshotAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshotAt INTEGER');
+    if (!taskColumns.some(column => column.name === 'depsMode')) this.db.exec('ALTER TABLE tasks ADD COLUMN depsMode TEXT');
+    if (!taskColumns.some(column => column.name === 'timeoutMin')) this.db.exec('ALTER TABLE tasks ADD COLUMN timeoutMin REAL');
+    if (!taskColumns.some(column => column.name === 'actualBranch')) this.db.exec('ALTER TABLE tasks ADD COLUMN actualBranch TEXT');
+
+    const planColumns = this.db.prepare('PRAGMA table_info(plans)').all() as Row[];
+    if (!planColumns.some(column => column.name === 'depsMode')) this.db.exec('ALTER TABLE plans ADD COLUMN depsMode TEXT');
     // One-time import of pre-existing usage from the JSONL logs; the flag lives in the database.
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
     if (version < 1) {
@@ -263,19 +290,14 @@ export class Store {
       repoPath: p.repoPath,
       baseBranch: p.baseBranch,
       createdAt: Date.now(),
+      ...(p.depsMode ? { depsMode: p.depsMode } : {}),
     };
     this.db
       .prepare(
-        'INSERT INTO plans (id, name, slug, repoPath, baseBranch, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO plans (${PLAN_COLUMNS.join(', ')})
+         VALUES (${placeholders(PLAN_COLUMNS.length)})`,
       )
-      .run(
-        plan.id,
-        plan.name,
-        plan.slug,
-        plan.repoPath,
-        plan.baseBranch,
-        plan.createdAt,
-      );
+      .run(...PLAN_COLUMNS.map((c) => toDb((plan as unknown as Record<string, unknown>)[c])));
     return plan;
   }
 
@@ -307,13 +329,16 @@ export class Store {
       finishedAt: null,
       filesSnapshot: t.filesSnapshot ?? null,
       filesSnapshotAt: t.filesSnapshotAt ?? null,
+      ...(t.depsMode ? { depsMode: t.depsMode } : {}),
+      ...(t.timeoutMin !== null && t.timeoutMin !== undefined ? { timeoutMin: t.timeoutMin } : {}),
+      ...(t.actualBranch ? { actualBranch: t.actualBranch } : {}),
     };
     this.db
       .prepare(
         `INSERT INTO tasks (${TASK_COLUMNS.join(', ')})
          VALUES (${placeholders(TASK_COLUMNS.length)})`,
       )
-      .run(...TASK_COLUMNS.map((c) => toDb(task[c])));
+      .run(...TASK_COLUMNS.map((c) => toDb((task as unknown as Record<string, unknown>)[c])));
     return task;
   }
 
@@ -356,7 +381,27 @@ export class Store {
 
   // ── runs ─────────────────────────────────────────────────────────────────
 
-  createRun(r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null; reasoningEffort?: string | null }): Run {
+  createRun(
+    r: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note'> &
+      Partial<
+        Pick<
+          Run,
+          | 'commandPolicy'
+          | 'allowedCommands'
+          | 'sessionId'
+          | 'model'
+          | 'reasoningEffort'
+          | 'timeoutMin'
+          | 'allowedReadDirs'
+          | 'quotaResetAt'
+          | 'quotaResetText'
+          | 'retryOnQuota'
+          | 'reportedModel'
+          | 'branchWarning'
+          | 'wipCommitted'
+        >
+      >,
+  ): Run {
     const maxRow = this.db
       .prepare('SELECT MAX(attempt) AS maxAttempt FROM runs WHERE taskId = ?')
       .get(r.taskId) as Row | undefined;
@@ -386,13 +431,21 @@ export class Store {
       sessionId: r.sessionId ?? null,
       commandPolicy: r.commandPolicy ?? 'ask',
       allowedCommands: r.allowedCommands ?? [],
+      ...(r.timeoutMin !== null && r.timeoutMin !== undefined ? { timeoutMin: r.timeoutMin } : {}),
+      ...(r.allowedReadDirs && r.allowedReadDirs.length > 0 ? { allowedReadDirs: r.allowedReadDirs } : {}),
+      ...(r.quotaResetAt !== null && r.quotaResetAt !== undefined ? { quotaResetAt: r.quotaResetAt } : {}),
+      ...(r.quotaResetText ? { quotaResetText: r.quotaResetText } : {}),
+      ...(r.retryOnQuota ? { retryOnQuota: true } : {}),
+      ...(r.reportedModel ? { reportedModel: r.reportedModel } : {}),
+      ...(r.branchWarning ? { branchWarning: r.branchWarning } : {}),
+      ...(r.wipCommitted ? { wipCommitted: true } : {}),
     };
     this.db
       .prepare(
         `INSERT INTO runs (${RUN_COLUMNS.join(', ')})
          VALUES (${placeholders(RUN_COLUMNS.length)})`,
       )
-      .run(...RUN_COLUMNS.map((c) => toDb(run[c])));
+      .run(...RUN_COLUMNS.map((c) => toDb((run as unknown as Record<string, unknown>)[c])));
     return run;
   }
 
@@ -735,6 +788,7 @@ function toDb(value: unknown): DbValue {
 }
 
 function toPlan(row: Row): Plan {
+  const depsMode = nullableString(row.depsMode) as DepsMode | null;
   return {
     id: String(row.id),
     name: String(row.name),
@@ -742,10 +796,14 @@ function toPlan(row: Row): Plan {
     repoPath: String(row.repoPath),
     baseBranch: String(row.baseBranch),
     createdAt: Number(row.createdAt),
+    ...(depsMode ? { depsMode } : {}),
   };
 }
 
 function toTask(row: Row): Task {
+  const depsMode = nullableString(row.depsMode) as DepsMode | null;
+  const timeoutMin = nullableNumber(row.timeoutMin);
+  const actualBranch = nullableString(row.actualBranch);
   return {
     id: String(row.id),
     planId: String(row.planId),
@@ -759,10 +817,21 @@ function toTask(row: Row): Task {
     finishedAt: nullableNumber(row.finishedAt),
     filesSnapshot: parseDiffFiles(row.filesSnapshot),
     filesSnapshotAt: nullableNumber(row.filesSnapshotAt),
+    ...(depsMode ? { depsMode } : {}),
+    ...(timeoutMin !== null && timeoutMin !== undefined ? { timeoutMin } : {}),
+    ...(actualBranch ? { actualBranch } : {}),
   };
 }
 
 function toRun(row: Row): Run {
+  const timeoutMin = nullableNumber(row.timeoutMin);
+  const allowedReadDirs = parseCommands(row.allowedReadDirs);
+  const quotaResetAt = nullableNumber(row.quotaResetAt);
+  const quotaResetText = nullableString(row.quotaResetText);
+  const retryOnQuota = nullableBoolean(row.retryOnQuota);
+  const reportedModel = nullableString(row.reportedModel);
+  const branchWarning = nullableString(row.branchWarning);
+  const wipCommitted = nullableBoolean(row.wipCommitted);
   return {
     id: String(row.id),
     taskId: String(row.taskId),
@@ -787,6 +856,14 @@ function toRun(row: Row): Run {
     sessionId: nullableString(row.sessionId),
     commandPolicy: row.commandPolicy === 'auto' || row.commandPolicy === 'check-only' ? row.commandPolicy : 'ask',
     allowedCommands: parseCommands(row.allowedCommands),
+    ...(timeoutMin !== null && timeoutMin !== undefined ? { timeoutMin } : {}),
+    ...(allowedReadDirs.length > 0 ? { allowedReadDirs } : {}),
+    ...(quotaResetAt !== null && quotaResetAt !== undefined ? { quotaResetAt } : {}),
+    ...(quotaResetText ? { quotaResetText } : {}),
+    ...(retryOnQuota ? { retryOnQuota: true } : {}),
+    ...(reportedModel ? { reportedModel } : {}),
+    ...(branchWarning ? { branchWarning } : {}),
+    ...(wipCommitted ? { wipCommitted: true } : {}),
   };
 }
 

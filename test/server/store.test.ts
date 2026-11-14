@@ -7,6 +7,7 @@ import { Store } from '../../server/store.js';
 import { files } from '../../server/paths.js';
 import type { Task } from '../../shared/types.js';
 import type { ModelUsageDelta, QuotaSample } from '../../shared/model-data.js';
+import { describeRunFailure, modelDisplaySummary, parseDurationMinutes, runDiagnostic } from '../../shared/run-diagnostics.js';
 import { DatabaseSync } from 'node:sqlite';
 
 let savedDataDir: string | undefined;
@@ -577,5 +578,254 @@ describe('persistence', () => {
   test('WAL journal mode is enabled', () => {
     const store = makeStore();
     expect(store.journalMode()).toBe('wal');
+  });
+});
+
+describe('contract extensions (Step 0b)', () => {
+  test('Plan depsMode round-trips when provided and is omitted from JSON when unset', () => {
+    const store = makeStore();
+    const cleanPlan = store.createPlan({
+      name: 'Clean Plan',
+      repoPath: path.win32.join(dir, 'repo'),
+      baseBranch: 'main',
+    });
+    expect(cleanPlan.depsMode).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(cleanPlan, 'depsMode')).toBe(false);
+    expect(JSON.parse(JSON.stringify(cleanPlan))).not.toHaveProperty('depsMode');
+
+    const copyPlan = store.createPlan({
+      name: 'Copy Plan',
+      repoPath: path.win32.join(dir, 'repo'),
+      baseBranch: 'main',
+      depsMode: 'copy',
+    });
+    expect(copyPlan.depsMode).toBe('copy');
+    expect(JSON.parse(JSON.stringify(copyPlan)).depsMode).toBe('copy');
+
+    store.close();
+    const reopened = makeStore();
+    expect(reopened.getPlan(cleanPlan.id)).not.toHaveProperty('depsMode');
+    expect(reopened.getPlan(copyPlan.id)?.depsMode).toBe('copy');
+  });
+
+  test('Task new optional fields round-trip and omit from JSON when unset', () => {
+    const store = makeStore();
+    const plan = newPlan(store);
+
+    const cleanTask = store.createTask({
+      planId: plan.id,
+      title: 'Clean Task',
+      agent: 'fake',
+      branch: 'fleet/clean',
+      worktreePath: path.win32.join(dir, 'wt-clean'),
+      checkCmd: null,
+    });
+    expect(cleanTask).not.toHaveProperty('depsMode');
+    expect(cleanTask).not.toHaveProperty('timeoutMin');
+    expect(cleanTask).not.toHaveProperty('actualBranch');
+    const cleanJson = JSON.parse(JSON.stringify(cleanTask));
+    expect(cleanJson).not.toHaveProperty('depsMode');
+    expect(cleanJson).not.toHaveProperty('timeoutMin');
+    expect(cleanJson).not.toHaveProperty('actualBranch');
+
+    const extendedTask = store.createTask({
+      planId: plan.id,
+      title: 'Extended Task',
+      agent: 'codex',
+      branch: 'fleet/ext',
+      worktreePath: path.win32.join(dir, 'wt-ext'),
+      checkCmd: 'npm test',
+      depsMode: 'link',
+      timeoutMin: 45,
+      actualBranch: 'feature/branch-1',
+    });
+    expect(extendedTask.depsMode).toBe('link');
+    expect(extendedTask.timeoutMin).toBe(45);
+    expect(extendedTask.actualBranch).toBe('feature/branch-1');
+
+    const patched = store.updateTask(cleanTask.id, {
+      status: 'quota',
+      depsMode: 'install',
+      timeoutMin: 15.5,
+      actualBranch: 'branch-patched',
+    });
+    expect(patched.status).toBe('quota');
+    expect(patched.depsMode).toBe('install');
+    expect(patched.timeoutMin).toBe(15.5);
+    expect(patched.actualBranch).toBe('branch-patched');
+
+    store.close();
+    const reopened = makeStore();
+    expect(reopened.getTask(cleanTask.id)?.status).toBe('quota');
+    expect(reopened.getTask(cleanTask.id)?.depsMode).toBe('install');
+    expect(reopened.getTask(extendedTask.id)?.actualBranch).toBe('feature/branch-1');
+  });
+
+  test('Run new optional fields round-trip cleanly and omit from JSON when unset', () => {
+    const store = makeStore();
+    const plan = newPlan(store);
+    const task = newTask(store, plan.id);
+
+    const cleanRun = store.createRun({
+      taskId: task.id,
+      agent: 'fake',
+      brief: 'clean brief',
+      note: null,
+    });
+    const cleanJson = JSON.parse(JSON.stringify(cleanRun));
+    expect(cleanJson).not.toHaveProperty('timeoutMin');
+    expect(cleanJson).not.toHaveProperty('allowedReadDirs');
+    expect(cleanJson).not.toHaveProperty('quotaResetAt');
+    expect(cleanJson).not.toHaveProperty('quotaResetText');
+    expect(cleanJson).not.toHaveProperty('retryOnQuota');
+    expect(cleanJson).not.toHaveProperty('reportedModel');
+    expect(cleanJson).not.toHaveProperty('branchWarning');
+    expect(cleanJson).not.toHaveProperty('wipCommitted');
+
+    const extendedRun = store.createRun({
+      taskId: task.id,
+      agent: 'fake',
+      brief: 'extended brief',
+      note: null,
+      timeoutMin: 60,
+      allowedReadDirs: ['C:\\read1', 'C:\\read2'],
+      quotaResetAt: 1763123456789,
+      quotaResetText: '14:30',
+      retryOnQuota: true,
+      reportedModel: 'gpt-4o-mini',
+      branchWarning: 'diverged from main',
+      wipCommitted: true,
+    });
+    expect(extendedRun.timeoutMin).toBe(60);
+    expect(extendedRun.allowedReadDirs).toEqual(['C:\\read1', 'C:\\read2']);
+    expect(extendedRun.quotaResetAt).toBe(1763123456789);
+    expect(extendedRun.quotaResetText).toBe('14:30');
+    expect(extendedRun.retryOnQuota).toBe(true);
+    expect(extendedRun.reportedModel).toBe('gpt-4o-mini');
+    expect(extendedRun.branchWarning).toBe('diverged from main');
+    expect(extendedRun.wipCommitted).toBe(true);
+
+    const patched = store.updateRun(cleanRun.id, {
+      quotaResetText: '15:00',
+      reportedModel: 'claude-3-5-sonnet',
+      wipCommitted: true,
+    });
+    expect(patched.quotaResetText).toBe('15:00');
+    expect(patched.reportedModel).toBe('claude-3-5-sonnet');
+    expect(patched.wipCommitted).toBe(true);
+
+    store.close();
+    const reopened = makeStore();
+    const reloadedClean = reopened.getRun(cleanRun.id);
+    expect(reloadedClean?.quotaResetText).toBe('15:00');
+    expect(reloadedClean?.wipCommitted).toBe(true);
+    expect(reloadedClean).not.toHaveProperty('branchWarning');
+
+    const reloadedExt = reopened.getRun(extendedRun.id);
+    expect(reloadedExt?.allowedReadDirs).toEqual(['C:\\read1', 'C:\\read2']);
+    expect(reloadedExt?.retryOnQuota).toBe(true);
+    expect(reloadedExt?.reportedModel).toBe('gpt-4o-mini');
+  });
+
+  describe('run-diagnostics helpers', () => {
+    test('runDiagnostic includes quota reset hint and keeps legacy behavior', () => {
+      expect(runDiagnostic(null)).toBeNull();
+      expect(runDiagnostic({ errorCategory: 'permission' } as any)).toContain('Agent bị từ chối quyền');
+      expect(runDiagnostic({ errorCategory: 'check', checkPassed: false } as any)).toContain('Kiểm tra thất bại');
+      expect(runDiagnostic({ errorCategory: 'agent' } as any)).toBe('Agent gặp lỗi (agent). Xem log để xử lý và retry.');
+
+      // Quota without reset text or resetAt
+      expect(runDiagnostic({ errorCategory: 'quota' } as any)).toBe('Agent gặp lỗi (quota). Xem log để xử lý và retry.');
+
+      // Quota with reset text
+      const withText = runDiagnostic({ errorCategory: 'quota', quotaResetText: '14:30' } as any);
+      expect(withText).toBe('Hết hạn mức (mở lại lúc 14:30). Xem log để xử lý và retry.');
+
+      // Quota with resetAt timestamp
+      const withAt = runDiagnostic({ errorCategory: 'quota', quotaResetAt: 1763123456789 } as any);
+      expect(withAt).toContain('Hết hạn mức (mở lại lúc');
+      expect(withAt).toContain(new Date(1763123456789).toISOString());
+
+      // describeRunFailure alias
+      expect(describeRunFailure({ errorCategory: 'quota', quotaResetText: '14:30' } as any)).toBe(withText);
+    });
+
+    test('modelDisplaySummary handles auto, reportedModel, usage and mismatch', () => {
+      // Generic auto does not mask reported model
+      const autoRun = modelDisplaySummary({ model: 'auto', reportedModel: 'claude-3-5-sonnet' });
+      expect(autoRun).toEqual({
+        requested: 'auto',
+        actual: 'claude-3-5-sonnet',
+        mismatch: false,
+        label: 'claude-3-5-sonnet',
+      });
+
+      // Auto with modelsFromUsage fallback
+      const autoUsage = modelDisplaySummary({ model: 'Auto', reportedModel: null }, ['gpt-4o']);
+      expect(autoUsage).toEqual({
+        requested: 'Auto',
+        actual: 'gpt-4o',
+        mismatch: false,
+        label: 'gpt-4o',
+      });
+
+      // Non-auto requested differs from resolved actual model (mismatch = true)
+      const mismatchRun = modelDisplaySummary({ model: 'gpt-4', reportedModel: 'gpt-4o' });
+      expect(mismatchRun).toEqual({
+        requested: 'gpt-4',
+        actual: 'gpt-4o',
+        mismatch: true,
+        label: 'gpt-4o',
+      });
+
+      // Non-auto matching
+      const matchingRun = modelDisplaySummary({ model: 'gpt-4o', reportedModel: 'gpt-4o' });
+      expect(mismatchRun.mismatch).toBe(true);
+      expect(matchingRun).toEqual({
+        requested: 'gpt-4o',
+        actual: 'gpt-4o',
+        mismatch: false,
+        label: 'gpt-4o',
+      });
+
+      // Requested without reported actual model
+      const noActual = modelDisplaySummary({ model: 'gpt-4o', reportedModel: null });
+      expect(noActual).toEqual({
+        requested: 'gpt-4o',
+        actual: null,
+        mismatch: false,
+        label: 'gpt-4o',
+      });
+
+      // Empty model
+      const emptyRun = modelDisplaySummary({ model: null, reportedModel: null });
+      expect(emptyRun).toEqual({
+        requested: null,
+        actual: null,
+        mismatch: false,
+        label: '',
+      });
+    });
+
+    test('parseDurationMinutes parses positive numbers and units', () => {
+      expect(parseDurationMinutes(45)).toBe(45);
+      expect(parseDurationMinutes(1.5)).toBe(1.5);
+      expect(parseDurationMinutes('45m')).toBe(45);
+      expect(parseDurationMinutes('1.5h')).toBe(90);
+      expect(parseDurationMinutes('90s')).toBe(1.5);
+      expect(parseDurationMinutes('120 min')).toBe(120);
+      expect(parseDurationMinutes('2 hours')).toBe(120);
+      expect(parseDurationMinutes('30')).toBe(30);
+
+      // Non-positive or invalid returns null
+      expect(parseDurationMinutes(0)).toBeNull();
+      expect(parseDurationMinutes(-5)).toBeNull();
+      expect(parseDurationMinutes(NaN)).toBeNull();
+      expect(parseDurationMinutes(Infinity)).toBeNull();
+      expect(parseDurationMinutes('0m')).toBeNull();
+      expect(parseDurationMinutes('-10m')).toBeNull();
+      expect(parseDurationMinutes('invalid')).toBeNull();
+      expect(parseDurationMinutes('')).toBeNull();
+    });
   });
 });

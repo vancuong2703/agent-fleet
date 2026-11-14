@@ -55,7 +55,7 @@ Workbench: F2 models · Ctrl+P commands · Ctrl+O sessions · @ attach file
 Shift+Tab Build/Plan · Ctrl+J newline · Ctrl+X Q queue · Esc stop
 Model selection is searchable and remembered. No API key is entered here.
 Native commands: dsh plugin ..., dsh headless ..., dsh --native <arguments>.
-Verified native runtime: DSH Desktop 0.2.2-rc.1.
+Verified native runtimes: DSH Desktop 0.2.2-rc.1 and 0.2.2-rc.2.
 `;
 
 let ui, child, cleanup = () => {};
@@ -69,7 +69,7 @@ try {
   if (check.error || check.status !== 0) throw new Error('Cannot read DSH runtime version. Verify the Desktop installation.');
   const version = check.stdout.trim();
   if (options.check) { process.stdout.write(`DSH Chat ${VERSION}\nRuntime: ${safeText(version)}\nInstall: ${safeText(path.dirname(launch.bin))}\n`); process.exit(0); }
-  if (version !== '0.2.2-rc.1') throw new Error(`DSH ${safeText(version)} is not verified with this frontend (expected 0.2.2-rc.1).`);
+  if (!['0.2.2-rc.1', '0.2.2-rc.2'].includes(version)) throw new Error(`DSH ${safeText(version)} is not verified with this frontend (expected 0.2.2-rc.1 or 0.2.2-rc.2).`);
   const listing = ['models', 'sessions', 'commands'].includes(options.operation);
   const prompt = options.doctor || listing ? '' : await resolvePrompt(options);
   if (options.operation === 'chat' && (!process.stdin.isTTY || !process.stdout.isTTY)) {

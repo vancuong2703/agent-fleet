@@ -15,6 +15,7 @@ const STATUS_META: Record<TaskStatus, { label: string; icon: IconName }> = {
   done: { label: 'xong', icon: 'status-done' },
   failed: { label: 'lỗi', icon: 'status-failed' },
   timeout: { label: 'quá hạn', icon: 'status-timeout' },
+  quota: { label: 'hết hạn mức', icon: 'status-failed' },
   interrupted: { label: 'bị dừng', icon: 'status-interrupted' },
   taken_over: { label: 'tiếp quản', icon: 'status-taken-over' },
   merged: { label: 'đã merge', icon: 'status-merged' },
@@ -42,6 +43,7 @@ export function statusTone(status: TaskStatus): StatusTone {
       return 'warn';
     case 'failed':
     case 'timeout':
+    case 'quota':
       return 'bad';
     case 'interrupted':
     case 'queued':

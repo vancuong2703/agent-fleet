@@ -1,0 +1,38 @@
+param(
+    [ValidateSet('build', 'test', 'run', 'check')][string]$Action = 'run',
+    [string]$DataDirectory = '',
+    [switch]$Demo,
+    [switch]$Release
+)
+$ErrorActionPreference = 'Stop'
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$portableBin = Join-Path $repo '.tmp\rust-portable\toolchain\bin'
+$oldPath = $env:PATH
+$oldCargo = $env:CARGO_HOME
+$oldLib = $env:LIB
+try {
+    if (Test-Path -LiteralPath (Join-Path $portableBin 'cargo.exe')) { $env:PATH = "$portableBin;$env:PATH" }
+    if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust/Cargo is missing. See native-slint/README.md.' }
+    $env:CARGO_HOME = Join-Path $repo '.tmp\rust-portable\cargo-home'
+    if (!$env:LIB) {
+        # Some VS installations ship only the OneCore CRT. Scope discovery to this process.
+        $crt = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Filter msvcrt.lib -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+        $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Lib"
+        $sdk = Get-ChildItem $sdkRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+        if ($crt -and $sdk) { $env:LIB = "$($crt.DirectoryName);$($sdk.FullName)\ucrt\x64;$($sdk.FullName)\um\x64" }
+    }
+    $cargoArgs = @($Action, '--manifest-path', (Join-Path $repo 'native-slint\Cargo.toml'), '--locked', '--jobs', '4')
+    if ($Release) { $cargoArgs += '--release' }
+    if ($Action -eq 'run') {
+        $cargoArgs += '--'
+        if ($Demo) { $cargoArgs += '--demo' }
+        if ($DataDirectory) { $cargoArgs += @('--data-dir', $DataDirectory) }
+    }
+    & cargo @cargoArgs
+    if ($LASTEXITCODE -ne 0) { throw "Cargo $Action failed ($LASTEXITCODE)" }
+} finally {
+    $env:PATH = $oldPath
+    $env:CARGO_HOME = $oldCargo
+    $env:LIB = $oldLib
+}

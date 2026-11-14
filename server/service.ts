@@ -302,7 +302,7 @@ export class TaskService {
     let outcome: RunOutcome;
     try {
       const args = applyReasoningArg(run.agent, applyModelArg(cfg.extraArgs, run.model), run.reasoningEffort, run.model);
-      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath) : { args, rules: [] };
+      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath, this.store.getPlan(task.planId)!.repoPath) : { args, rules: [] };
       if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
       if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
       const withBudget = (text: string) => run.agent === 'fake' ? text

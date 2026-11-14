@@ -42,3 +42,37 @@ for (const theme of ['light', 'dark'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const agent of ['qodercli', 'dsh'] as const) {
+  test(`${agent} exposes exact thinking levels and submits off in retry`, async ({ page }, testInfo) => {
+    const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+    const fixture = await openJobs(page, { width: 1440, height: 1000 }, { events: 5 });
+    const model = agent === 'qodercli' ? 'Qwen4-Max-Preview' : 'tokenharbor/deepseek-v4.1-flash:free';
+    const levels = agent === 'qodercli' ? ['off', 'low', 'high', 'xhigh'] : ['off', 'low', 'high', 'max'];
+    fixture.tasks[1]!.agent = agent;
+    Object.assign(fixture.runs[1]!, { agent, model, reasoningEffort: 'high' });
+    await page.route('**/api/agents/*/models**', route => route.fulfill({ json: { agent, verified: true, fetchedAt: Date.now(), defaultModel: model, models: [{ id: model, label: model, pinned: false, hidden: false, manualRates: {}, calibrated: [], tokens7d: null }] } }));
+    await page.route('**/api/agents/*/reasoning**', route => route.fulfill({ json: { levels, current: agent === 'dsh' ? 'high' : null, source: 'verified fixture' } }));
+    await page.reload();
+    await page.getByRole('button', { name: 'Jobs', exact: true }).click();
+    await page.locator('[data-task-id="t-lay-101"] .task-row').click();
+    await page.getByRole('button', { name: /Retry|Try again/ }).first().click();
+    const picker = page.getByLabel('Thinking level', { exact: true });
+    await expect(picker.locator('option')).toHaveText([agent === 'dsh' ? 'CLI default (high)' : 'CLI default', ...levels]);
+    await picker.selectOption('off');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      for (const width of [375, 768, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await picker.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`${agent}-thinking-${width}-${theme}.png`) });
+      }
+    }
+    let sent: unknown;
+    await page.route('**/api/tasks/t-lay-101/retry', route => { sent = route.request().postDataJSON(); return route.fulfill({ json: { ...fixture.runs[1], reasoningEffort: 'off' } }); });
+    await page.getByRole('button', { name: 'Chạy lại agent', exact: true }).click();
+    await expect.poll(() => sent).toMatchObject({ model, reasoningEffort: 'off' });
+    expect(errors).toEqual([]);
+  });
+}

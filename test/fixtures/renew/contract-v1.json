@@ -1,0 +1,1345 @@
+{
+  "formatVersion": 1,
+  "health": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "service": "agent-fleet",
+      "instanceId": "<instance>"
+    }
+  },
+  "plan": {
+    "code": 0,
+    "body": {
+      "id": "p-1",
+      "name": "Renew · kế hoạch",
+      "slug": "renew-ke-hoach",
+      "repoPath": "<repo>",
+      "baseBranch": "main",
+      "createdAt": 1700000000000
+    }
+  },
+  "create": {
+    "code": 0,
+    "body": {
+      "id": "t-1",
+      "planId": "p-1",
+      "title": "Renew · kiểm chứng",
+      "agent": "fake",
+      "status": "queued",
+      "branch": "<task-branch>",
+      "worktreePath": "<worktree>",
+      "checkCmd": null,
+      "createdAt": 1700000000000,
+      "finishedAt": null,
+      "filesSnapshot": null,
+      "filesSnapshotAt": null
+    }
+  },
+  "success": {
+    "code": 0,
+    "body": [
+      {
+        "task": {
+          "id": "t-1",
+          "planId": "p-1",
+          "title": "Renew · kiểm chứng",
+          "agent": "fake",
+          "status": "review",
+          "branch": "<task-branch>",
+          "worktreePath": "<worktree>",
+          "checkCmd": null,
+          "createdAt": 1700000000000,
+          "finishedAt": 1700000000000,
+          "filesSnapshot": null,
+          "filesSnapshotAt": null
+        },
+        "run": {
+          "id": "r-1",
+          "taskId": "t-1",
+          "attempt": 1,
+          "agent": "fake",
+          "model": null,
+          "reasoningEffort": null,
+          "brief": "Fixture tiếng Việt",
+          "note": null,
+          "status": "done",
+          "pid": 1234,
+          "exitCode": 0,
+          "startedAt": 1700000000000,
+          "endedAt": 1700000000000,
+          "durationMs": 100,
+          "checkPassed": null,
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "costUsd": 0,
+          "finalMessage": "Hoàn tất · tiếng Việt",
+          "errorCategory": null,
+          "sessionId": "renew-fixture-session",
+          "commandPolicy": "ask",
+          "allowedCommands": []
+        },
+        "files": [
+          {
+            "path": "renew.txt",
+            "added": 1,
+            "removed": 0
+          },
+          {
+            "path": "ảnh.bin",
+            "added": 0,
+            "removed": 0,
+            "binary": true
+          }
+        ]
+      }
+    ]
+  },
+  "events": {
+    "status": 200,
+    "body": [
+      {
+        "runId": "r-1",
+        "seq": 1,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "status",
+          "status": "running"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 2,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "session",
+          "id": "renew-fixture-session"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 3,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "usage",
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 4,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "message",
+          "text": "Hoàn tất · tiếng Việt"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 5,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "status",
+          "status": "done"
+        }
+      }
+    ]
+  },
+  "afterSeq": {
+    "status": 200,
+    "body": [
+      {
+        "runId": "r-1",
+        "seq": 2,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "session",
+          "id": "renew-fixture-session"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 3,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "usage",
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 4,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "message",
+          "text": "Hoàn tất · tiếng Việt"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 5,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "status",
+          "status": "done"
+        }
+      }
+    ]
+  },
+  "retry": {
+    "code": 0,
+    "body": {
+      "id": "r-2",
+      "taskId": "t-1",
+      "attempt": 2,
+      "agent": "fake",
+      "model": null,
+      "reasoningEffort": null,
+      "brief": "Fixture tiếng Việt\n\n## Ghi chú lần thử 2\nThử lại",
+      "note": "Thử lại",
+      "status": "queued",
+      "pid": null,
+      "exitCode": null,
+      "startedAt": null,
+      "endedAt": null,
+      "durationMs": null,
+      "checkPassed": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "costUsd": null,
+      "finalMessage": null,
+      "errorCategory": null,
+      "sessionId": "renew-fixture-session",
+      "commandPolicy": "ask",
+      "allowedCommands": []
+    }
+  },
+  "continued": {
+    "code": 0,
+    "body": {
+      "id": "r-3",
+      "taskId": "t-1",
+      "attempt": 3,
+      "agent": "fake",
+      "model": null,
+      "reasoningEffort": null,
+      "brief": "Fixture tiếng Việt\n\n## Ghi chú lần thử 3\nTiếp tục",
+      "note": "Tiếp tục",
+      "status": "queued",
+      "pid": null,
+      "exitCode": null,
+      "startedAt": null,
+      "endedAt": null,
+      "durationMs": null,
+      "checkPassed": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "costUsd": null,
+      "finalMessage": null,
+      "errorCategory": null,
+      "sessionId": "renew-fixture-session",
+      "commandPolicy": "ask",
+      "allowedCommands": []
+    }
+  },
+  "merge": {
+    "code": 0,
+    "body": {
+      "ok": true
+    }
+  },
+  "merged": {
+    "code": 0,
+    "body": {
+      "task": {
+        "id": "t-1",
+        "planId": "p-1",
+        "title": "Renew · kiểm chứng",
+        "agent": "fake",
+        "status": "merged",
+        "branch": "<task-branch>",
+        "worktreePath": "<worktree>",
+        "checkCmd": null,
+        "createdAt": 1700000000000,
+        "finishedAt": 1700000000000,
+        "filesSnapshot": [
+          {
+            "path": "renew.txt",
+            "added": 1,
+            "removed": 0
+          },
+          {
+            "path": "ảnh.bin",
+            "added": 0,
+            "removed": 0,
+            "binary": true
+          }
+        ],
+        "filesSnapshotAt": 1700000000000
+      },
+      "run": {
+        "id": "r-3",
+        "taskId": "t-1",
+        "attempt": 3,
+        "agent": "fake",
+        "model": null,
+        "reasoningEffort": null,
+        "brief": "Fixture tiếng Việt\n\n## Ghi chú lần thử 3\nTiếp tục",
+        "note": "Tiếp tục",
+        "status": "done",
+        "pid": 1234,
+        "exitCode": 0,
+        "startedAt": 1700000000000,
+        "endedAt": 1700000000000,
+        "durationMs": 100,
+        "checkPassed": null,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "costUsd": 0,
+        "finalMessage": "Hoàn tất · tiếng Việt",
+        "errorCategory": null,
+        "sessionId": "renew-fixture-session",
+        "commandPolicy": "ask",
+        "allowedCommands": []
+      },
+      "files": [
+        {
+          "path": "renew.txt",
+          "added": 1,
+          "removed": 0
+        },
+        {
+          "path": "ảnh.bin",
+          "added": 0,
+          "removed": 0,
+          "binary": true
+        }
+      ]
+    }
+  },
+  "mergedDiff": {
+    "status": 200,
+    "body": {
+      "files": [
+        {
+          "path": "renew.txt",
+          "added": 1,
+          "removed": 0
+        },
+        {
+          "path": "ảnh.bin",
+          "added": 0,
+          "removed": 0,
+          "binary": true
+        }
+      ],
+      "patch": ""
+    }
+  },
+  "failed": {
+    "code": 1,
+    "body": [
+      {
+        "task": {
+          "id": "t-2",
+          "planId": "p-1",
+          "title": "Failed fixture",
+          "agent": "fake",
+          "status": "review",
+          "branch": "<task-branch>",
+          "worktreePath": "<worktree>",
+          "checkCmd": null,
+          "createdAt": 1700000000000,
+          "finishedAt": 1700000000000,
+          "filesSnapshot": null,
+          "filesSnapshotAt": null
+        },
+        "run": {
+          "id": "r-4",
+          "taskId": "t-2",
+          "attempt": 1,
+          "agent": "fake",
+          "model": null,
+          "reasoningEffort": null,
+          "brief": "[[fail]]",
+          "note": null,
+          "status": "failed",
+          "pid": 1234,
+          "exitCode": 3,
+          "startedAt": 1700000000000,
+          "endedAt": 1700000000000,
+          "durationMs": 100,
+          "checkPassed": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "costUsd": null,
+          "finalMessage": null,
+          "errorCategory": "agent",
+          "sessionId": null,
+          "commandPolicy": "ask",
+          "allowedCommands": []
+        },
+        "files": []
+      }
+    ]
+  },
+  "failedResult": {
+    "code": 0,
+    "body": {
+      "task": {
+        "id": "t-2",
+        "planId": "p-1",
+        "title": "Failed fixture",
+        "agent": "fake",
+        "status": "review",
+        "branch": "<task-branch>",
+        "worktreePath": "<worktree>",
+        "checkCmd": null,
+        "createdAt": 1700000000000,
+        "finishedAt": 1700000000000,
+        "filesSnapshot": null,
+        "filesSnapshotAt": null
+      },
+      "run": {
+        "id": "r-4",
+        "taskId": "t-2",
+        "attempt": 1,
+        "agent": "fake",
+        "model": null,
+        "reasoningEffort": null,
+        "brief": "[[fail]]",
+        "note": null,
+        "status": "failed",
+        "pid": 1234,
+        "exitCode": 3,
+        "startedAt": 1700000000000,
+        "endedAt": 1700000000000,
+        "durationMs": 100,
+        "checkPassed": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "costUsd": null,
+        "finalMessage": null,
+        "errorCategory": "agent",
+        "sessionId": null,
+        "commandPolicy": "ask",
+        "allowedCommands": []
+      },
+      "files": []
+    }
+  },
+  "errors": {
+    "unauthorized": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "Invalid or missing fleet token"
+      }
+    },
+    "forbiddenOrigin": {
+      "status": 403,
+      "body": {
+        "error": "forbidden"
+      }
+    },
+    "notFound": {
+      "status": 404,
+      "body": {
+        "error": "not_found",
+        "message": "Task not found: missing"
+      }
+    },
+    "badRequest": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "body/reasoningEffort must be equal to one of the allowed values, body/reasoningEffort must be null, body/reasoningEffort must match a schema in anyOf"
+      }
+    },
+    "invalidState": {
+      "status": 409,
+      "body": {
+        "error": "invalid_state",
+        "message": "Task t-1 is review"
+      }
+    }
+  },
+  "reasoning": {
+    "status": 200,
+    "body": {
+      "levels": [
+        "off",
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "current": null,
+      "source": "Qoder 1.1.86 /effort · 2026-11-14"
+    }
+  },
+  "unknownReasoning": {
+    "status": 200,
+    "body": {
+      "levels": [],
+      "current": null,
+      "source": "Chưa có metadata thinking cho model này; dùng mặc định CLI."
+    }
+  },
+  "websocket": {
+    "types": [
+      "event",
+      "modelUsage",
+      "plan",
+      "run",
+      "task"
+    ],
+    "events": [
+      {
+        "runId": "r-1",
+        "seq": 1,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "status",
+          "status": "running"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 2,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "session",
+          "id": "renew-fixture-session"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 3,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "usage",
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 4,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "message",
+          "text": "Hoàn tất · tiếng Việt"
+        }
+      },
+      {
+        "runId": "r-1",
+        "seq": 5,
+        "ts": 1700000000000,
+        "event": {
+          "kind": "status",
+          "status": "done"
+        }
+      }
+    ]
+  },
+  "schema": {
+    "userVersion": 2,
+    "tables": {
+      "bench_scores": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "model",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "provider",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "benchmark",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "score",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "scale",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "source",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "url",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "evaluator",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "taskId",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "note",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "measuredAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "plans": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "name",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "slug",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "repoPath",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "baseBranch",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "createdAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "quota_samples": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "runId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "model",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "group",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "window",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "beforeUsedPct",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "afterUsedPct",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "deltaPct",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "tokens",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "beforeAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "afterAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "resetAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "excluded",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "run_model_usage": [
+        {
+          "cid": 0,
+          "name": "runId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "taskId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "model",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 4,
+          "name": "provider",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "day",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "inputTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "cachedInputTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "outputTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "reasoningTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "tokenSource",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "credits",
+          "type": "REAL",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "billable",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "creditSource",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "updatedAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "runs": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "taskId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "attempt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "brief",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "note",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "status",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "pid",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "exitCode",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "startedAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "endedAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "durationMs",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "checkPassed",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "inputTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "outputTokens",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "costUsd",
+          "type": "REAL",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 16,
+          "name": "finalMessage",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 17,
+          "name": "errorCategory",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 18,
+          "name": "sessionId",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 19,
+          "name": "commandPolicy",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'ask'",
+          "pk": 0
+        },
+        {
+          "cid": 20,
+          "name": "allowedCommands",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'[]'",
+          "pk": 0
+        },
+        {
+          "cid": 21,
+          "name": "model",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 22,
+          "name": "reasoningEffort",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "task_reviews": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "taskId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "runId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "model",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "provider",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "score",
+          "type": "REAL",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "defects",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "verdict",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "category",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "note",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "reviewer",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "createdAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "tasks": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "planId",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "title",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "agent",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "status",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "branch",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "worktreePath",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "checkCmd",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "createdAt",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "finishedAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "filesSnapshot",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "filesSnapshotAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ]
+    }
+  }
+}

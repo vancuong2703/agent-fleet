@@ -100,6 +100,43 @@ test('reasoning choices persist per model and cannot leak into an incompatible m
   await c.selectModel('alpha/one'); assert.equal(f.calls.at(-1)[1].reasoningEffort, 'high'); await c.close();
 });
 
+test('model catalog resolves reasoning metadata missing from summary rows without selecting a model', async () => {
+  const f = context(), c = new ChatController(f.ctx), resolved = [];
+  f.services.llm.listProviders = () => [{ id: 'alpha' }];
+  f.services.llm.resolveModelInfo = async (provider, model, signal) => {
+    resolved.push([provider, model]);
+    assert.ok(signal instanceof AbortSignal);
+    return { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }], defaultEffort: 'high' }, apiKey: 'sk-private-fixture' };
+  };
+  const catalog = await c.catalog();
+  assert.deepEqual(catalog.items.map(row => [row.id, row.reasoningLevels, row.reasoningDefault]), [
+    ['alpha/one', ['off', 'high'], 'high'], ['alpha/two', ['off', 'high'], 'high'],
+  ]);
+  assert.equal(catalog.warning, '');
+  assert.equal(resolved.length, 2);
+  assert.equal(JSON.stringify(catalog).includes('sk-'), false);
+  assert.equal(f.calls.some(([kind]) => kind === 'model' || kind === 'queue'), false);
+});
+
+test('reasoning metadata failure retains model rows and marks the catalog partial', async () => {
+  const f = context(), c = new ChatController(f.ctx);
+  f.services.llm.listProviders = () => [{ id: 'alpha' }];
+  f.services.llm.resolveModelInfo = async () => { throw new Error('Metadata unavailable'); };
+  const catalog = await c.catalog();
+  assert.deepEqual(catalog.items.map(row => [row.id, row.reasoningLevels]), [['alpha/one', []], ['alpha/two', []]]);
+  assert.match(catalog.warning, /Metadata unavailable/);
+});
+
+test('complete catalog reasoning metadata does not need another resolver call', async () => {
+  const f = context(), c = new ChatController(f.ctx);
+  f.services.llm.listProviders = () => [{ id: 'alpha' }];
+  f.services.llm.listModels = async () => [{ id: 'one', reasoning: { efforts: [{ id: 'off', name: 'Off' }], defaultEffort: 'off' } }];
+  f.services.llm.resolveModelInfo = async () => { throw new Error('Must not resolve a complete row'); };
+  const catalog = await c.catalog();
+  assert.equal(catalog.warning, '');
+  assert.equal(catalog.items[0].reasoningDefault, 'off');
+});
+
 test('exact command search wins over longer command prefixes', () => {
   const result = filteredMenu({ items: [{ id: '/models', label: 'Select model' }, { id: '/mode', label: 'Build / Plan' }] }, { query: 'mode' });
   assert.equal(result[0].id, '/mode');

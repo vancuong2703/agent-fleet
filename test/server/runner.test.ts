@@ -191,6 +191,20 @@ describe('runAttempt', () => {
     expect(outcome.finalMessage).toBe(path.win32.resolve(cwd));
   });
 
+  test('creates the Codex npm cache before launching the CLI', async () => {
+    vi.stubEnv('NPM_CONFIG_CACHE', path.join(cwd, 'inherited-cache'));
+    const fake = getAdapter('fake');
+    const adapter: AgentAdapter = { ...fake, id: 'codex', headless: input => {
+      const spec = getAdapter('codex').headless(input);
+      return { cmd: process.execPath, env: spec.env, args: ['-e', 'const fs=require("fs"); const dir=process.env.npm_config_cache; fs.writeFileSync(require("path").join(dir,"probe.txt"),"cache writable"); console.log(JSON.stringify({type:"message",text:dir}))'] };
+    } };
+    const outcome = await attempt('cache', { adapter });
+    const cache = path.join(cwd, 'npm-cache');
+    expect(outcome.status).toBe('done');
+    expect(outcome.finalMessage).toBe(cache);
+    expect(await readFile(path.join(cache, 'probe.txt'), 'utf8')).toBe('cache writable');
+  });
+
   test('writes the brief before asking the adapter to build its command', async () => {
     const fake = getAdapter('fake');
     const headless = vi.fn((input: Parameters<AgentAdapter['headless']>[0]) => {

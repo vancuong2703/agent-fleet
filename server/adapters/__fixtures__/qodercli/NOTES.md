@@ -4,6 +4,22 @@
 - Final answer: `result.result`. Errors: `result.is_error=true`.
 - Cost: `total_cost_usd` (was 0 for this account); usage tokens were 0.
 - Resume interactively: `qodercli -r <session_id>`.
+
+## Thinking — `thinking-1.1.86.json`
+
+- Captured 14/11/2026 from Qoder CLI 1.1.86: launch `--model <exact name>` in a private
+  empty directory, open `/effort`, cycle RightArrow and exit without confirming changes.
+  No model prompt was submitted; no agent settings were saved.
+- Keep only panels whose `Model:` heading matches the requested model. Early startup
+  snapshots can show the previous/default model and must be discarded.
+- `None` means thinking disabled: Fleet uses `--thinking disabled`, not an `off`
+  value for `--reasoning-effort`. Positive levels use only `--reasoning-effort`.
+  Qoder 1.1.86 rejects `--thinking enabled` without `--thinking-budget`; Fleet
+  must not enter fixed-budget mode or invent a token budget. `Extra High` maps to `xhigh`.
+- `Ultracode` is session workflow orchestration, not a supported effort CLI flag;
+  it is intentionally excluded from Fleet's thinking picker.
+- Auto/Fast/Efficient did not advertise adjustable effort. Unknown models keep
+  CLI defaults; model names are not matched by family/prefix.
 - Use `--permission-mode auto`: with `accept_edits` the agent can edit files but every Bash command (e.g. running tests) is refused in -p mode (seen 2026-11-02).
 
 ## Model picker — `model-picker.txt` (T2)

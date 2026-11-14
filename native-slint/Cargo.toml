@@ -1,0 +1,22 @@
+[package]
+name = "agent-fleet-slint"
+version = "0.1.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.104"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
+tungstenite = "0.30.0"
+vt100 = "0.18.1"
+png = "0.18.1"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[profile.release]
+opt-level = 1
+strip = "symbols"

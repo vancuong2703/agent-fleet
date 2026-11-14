@@ -1,0 +1,256 @@
+{
+  "cliVersion": "1.1.86",
+  "capturedAt": "2026-11-14",
+  "method": "--model <name>, /effort, RightArrow cycling, exit without confirming; no model request. None maps to --thinking disabled. Ultracode is session workflow, not reasoning effort.",
+  "models": {
+    "Auto": {
+      "displayedValues": [],
+      "panels": [
+        " > /effort                                 \n Model: Auto\n     <  200K   >\n ❯ Thinking Effort  How much the model thinks before replying.\n Selected: # 200K · * Default"
+      ]
+    },
+    "Ultimate": {
+      "displayedValues": [
+        "High (Default)",
+        "None",
+        "Low",
+        "Medium",
+        "High",
+        "Extra High",
+        "Max",
+        "Ultracode"
+      ],
+      "panels": [
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     Medium     >\n Selected: # 200K · * Medium",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <   Extra High   >\n Selected: # 200K · * Extra High",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <   Ultracode    >\n Selected: # 200K · * Ultracode",
+        " > /effort                                 \n Model: Ultimate\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None "
+      ]
+    },
+    "Cantus": {
+      "displayedValues": [
+        "None",
+        "Low",
+        "Medium",
+        "High",
+        "Extra High",
+        "Max",
+        "Ultracode",
+        "High (Default)"
+      ],
+      "panels": [
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     Medium     >\n Selected: # 200K · * Medium",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <   Extra High   >\n Selected: # 200K · * Extra High",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <   Ultracode    >\n Selected: # 200K · * Ultracode",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort \n Model: Cantus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None "
+      ]
+    },
+    "Sonus": {
+      "displayedValues": [
+        "High (Default)",
+        "None",
+        "Low",
+        "Medium",
+        "High",
+        "Extra High",
+        "Max",
+        "Ultracode"
+      ],
+      "panels": [
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     Medium     >\n Selected: # 200K · * Medium",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <   Extra High   >\n Selected: # 200K · * Extra High",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <   Ultracode    >\n Selected: # 200K · * Ultracode",
+        " > /effort \n Model: Sonus\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None "
+      ]
+    },
+    "Qwen4-Max-Preview": {
+      "displayedValues": [
+        "Extra High (Default)",
+        "None",
+        "Low",
+        "High",
+        "Extra High",
+        "Ultracode"
+      ],
+      "panels": [
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  How much the model thinks before replying.\n     < Extra High (Default) >\n Selected: # 1M · * Extra High (Default)",
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  How much the model thinks before replying.\n     <         None         >\n Selected: # 1M · * None",
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  How much the model thinks before replying.\n     <         Low          >\n Selected: # 1M · * Low",
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  How much the model thinks before replying.\n     <         High         >\n Selected: # 1M · * High",
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Extra High      >\n Selected: # 1M · * Extra High",
+        " > /effort                   \n Model: Qwen4-Max-Preview\n     <          1M          >                                                                                                     \n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <      Ultracode       >\n Selected: # 1M · * Ultracode"
+      ]
+    },
+    "Qwen3.8-Max": {
+      "displayedValues": [
+        "Medium (Default)",
+        "None",
+        "Low",
+        "Medium",
+        "Extra High",
+        "Ultracode"
+      ],
+      "panels": [
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < Medium (Default) >\n Selected: # 200K · * Medium (Default)",
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <       None       >\n Selected: # 200K · * None",
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <       Low        >\n Selected: # 200K · * Low",
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Medium      >\n Selected: # 200K · * Medium",
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <    Extra High    >\n Selected: # 200K · * Extra High",
+        " > /effort \n Model: Qwen3.8-Max\n     <       200K       >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <    Ultracode     >\n Selected: # 200K · * Ultracode"
+      ]
+    },
+    "Qwen3.8-Flash": {
+      "displayedValues": [
+        "Extra High",
+        "Ultracode",
+        "Medium (Default)",
+        "None",
+        "Low",
+        "Medium"
+      ],
+      "panels": [
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <    Extra High    >\n Selected: # 1M · * Extra High",
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <    Ultracode     >\n Selected: # 1M · * Ultracode",
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < Medium (Default) >\n Selected: # 1M · * Medium (Default)",
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <       None       >\n Selected: # 1M · * None",
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <       Low        >\n Selected: # 1M · * Low",
+        " > /effort\n Model: Qwen3.8-Flash\n     <        1M        >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Medium      >\n Selected: # 1M · * Medium"
+      ]
+    },
+    "GLM-5.3": {
+      "displayedValues": [
+        "High (Default)",
+        "None",
+        "Low",
+        "High",
+        "Max"
+      ],
+      "panels": [
+        " > /effort \n Model: GLM-5.3\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort \n Model: GLM-5.3\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort \n Model: GLM-5.3\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort \n Model: GLM-5.3\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort \n Model: GLM-5.3\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max"
+      ]
+    },
+    "GLM-5.3-Flash": {
+      "displayedValues": [
+        "Max (Default)",
+        "None",
+        "High",
+        "Max"
+      ],
+      "panels": [
+        " > /effort \n Model: GLM-5.3-Flash\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < Max (Default) >\n Selected: # 200K · * Max (Default)",
+        " > /effort \n Model: GLM-5.3-Flash\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     None      >\n Selected: # 200K · * None",
+        " > /effort \n Model: GLM-5.3-Flash\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     High      >\n Selected: # 200K · * High",
+        " > /effort \n Model: GLM-5.3-Flash\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max      >\n Selected: # 200K · * Max"
+      ]
+    },
+    "DeepSeek-V4-Pro": {
+      "displayedValues": [
+        "Max (Default)",
+        "None",
+        "High",
+        "Max"
+      ],
+      "panels": [
+        " > /effort                                 \n Model: DeepSeek-V4-Pro\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < Max (Default) >\n Selected: # 200K · * Max (Default)",
+        " > /effort                                 \n Model: DeepSeek-V4-Pro\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     None      >\n Selected: # 200K · * None",
+        " > /effort                                 \n Model: DeepSeek-V4-Pro\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <     High      >\n Selected: # 200K · * High",
+        " > /effort                                 \n Model: DeepSeek-V4-Pro\n     <     200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max      >\n Selected: # 200K · * Max"
+      ]
+    },
+    "MiniMax-M3.1-Flash": {
+      "displayedValues": [
+        "Extra High (Default)",
+        "None",
+        "Low",
+        "Medium",
+        "High",
+        "Extra High",
+        "Max",
+        "Ultracode"
+      ],
+      "panels": [
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < Extra High (Default) >\n Selected: # 200K · * Extra High (Default)",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <         None         >\n Selected: # 200K · * None",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <         Low          >\n Selected: # 200K · * Low",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <        Medium        >\n Selected: # 200K · * Medium",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <         High         >\n Selected: # 200K · * High",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Extra High      >\n Selected: # 200K · * Extra High",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <         Max          >\n Selected: # 200K · * Max",
+        " > /effort\n Model: MiniMax-M3.1-Flash\n     <         200K         >\n ❯ Thinking Effort  Extra High + Workflow orchestration; this session only.\n     <      Ultracode       >\n Selected: # 200K · * Ultracode"
+      ]
+    },
+    "Fast": {
+      "displayedValues": [],
+      "panels": [
+        " > /effort\n Model: Fast\n     <  200K   >\n ❯ Thinking Effort  How much the model thinks before replying.\n Selected: # 200K · * Default"
+      ]
+    },
+    "Kimi-K2.8-Preview": {
+      "displayedValues": [
+        "High (Default)",
+        "None",
+        "Low",
+        "High",
+        "Max"
+      ],
+      "panels": [
+        " > /effort\n Model: Kimi-K2.8-Preview\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort\n Model: Kimi-K2.8-Preview\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort\n Model: Kimi-K2.8-Preview\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort\n Model: Kimi-K2.8-Preview\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort\n Model: Kimi-K2.8-Preview\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max"
+      ]
+    },
+    "DeepSeek-Flash": {
+      "displayedValues": [
+        "Max",
+        "High (Default)",
+        "None",
+        "Low",
+        "High"
+      ],
+      "panels": [
+        " > /effort                                 \n Model: DeepSeek-Flash\n     <       1M       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 1M · * Max",
+        " > /effort                                 \n Model: DeepSeek-Flash\n     <       1M       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 1M · * High (Default)",
+        " > /effort                                 \n Model: DeepSeek-Flash\n     <       1M       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 1M · * None",
+        " > /effort                                 \n Model: DeepSeek-Flash\n     <       1M       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 1M · * Low",
+        " > /effort                                 \n Model: DeepSeek-Flash\n     <       1M       >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 1M · * High"
+      ]
+    },
+    "Kimi-K3.1-Pro": {
+      "displayedValues": [
+        "High (Default)",
+        "None",
+        "Low",
+        "High",
+        "Max"
+      ],
+      "panels": [
+        " > /effort\n Model: Kimi-K3.1-Pro\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     < High (Default) >\n Selected: # 200K · * High (Default)",
+        " > /effort\n Model: Kimi-K3.1-Pro\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      None      >\n Selected: # 200K · * None",
+        " > /effort\n Model: Kimi-K3.1-Pro\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Low       >\n Selected: # 200K · * Low",
+        " > /effort\n Model: Kimi-K3.1-Pro\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      High      >\n Selected: # 200K · * High",
+        " > /effort\n Model: Kimi-K3.1-Pro\n     <      200K      >\n ❯ Thinking Effort  How much the model thinks before replying.\n     <      Max       >\n Selected: # 200K · * Max"
+      ]
+    }
+  }
+}

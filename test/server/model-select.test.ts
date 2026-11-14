@@ -92,6 +92,42 @@ test('thinking survives create/retry/continue, resets with a different model, an
     expect(cleared.json().reasoningEffort).toBeNull();
   } finally { await h.close(); }
 });
+
+test.each(['qodercli', 'dsh'] as const)('%s reasoning API validates exact model capabilities and preserves off on retry', async agent => {
+  const h = await harness(agent);
+  const model = agent === 'qodercli' ? 'Qwen4-Max-Preview' : 'provider/model';
+  cliOutput(agent === 'qodercli' ? model : JSON.stringify({ items: [{ id: model, reasoningLevels: ['off', 'low', 'high', 'max'], reasoningDefault: 'high' }] }));
+  try {
+    const options = await h.app.inject({ url: `/api/agents/${agent}/reasoning?model=${encodeURIComponent(model)}`, headers: h.headers });
+    expect(options.statusCode).toBe(200);
+    expect(options.json()).toMatchObject({ levels: agent === 'qodercli' ? ['off', 'low', 'high', 'xhigh'] : ['off', 'low', 'high', 'max'], current: agent === 'dsh' ? 'high' : null });
+    expect((await h.post('/api/tasks', { ...h.input, model, reasoningEffort: 'medium' })).statusCode).toBe(400);
+    const created = await h.post('/api/tasks', { ...h.input, model, reasoningEffort: 'off' });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().id;
+    h.store.updateTask(id, { status: 'done', worktreePath: root });
+    h.store.updateRun(h.store.latestRun(id)!.id, { status: 'done' });
+    const retry = await h.post(`/api/tasks/${id}/retry`, { note: 'retain thinking' });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json()).toMatchObject({ model, reasoningEffort: 'off' });
+  } finally { await h.close(); }
+});
+
+test.each(['low', 'high', 'xhigh'])('Qoder %s reaches the headless adapter without fixed-budget mode', async reasoningEffort => {
+  const h = await harness('qodercli', ['--thinking', 'enabled', '--thinking-budget', '8000']);
+  cliOutput('Qwen4-Max-Preview');
+  try {
+    const response = await h.post('/api/tasks', { ...h.input, model: 'Qwen4-Max-Preview', reasoningEffort });
+    expect(response.statusCode).toBe(200);
+    const id = response.json().id;
+    h.store.updateTask(id, { worktreePath: root });
+    h.config.agents.qodercli.bin = process.execPath;
+    h.config.maxParallelTotal = 1;
+    h.service.recover();
+    await vi.waitFor(() => expect(h.headless).toHaveBeenCalled());
+    expect(h.headless.mock.calls[0]![0].extraArgs).toEqual(['--model', 'Qwen4-Max-Preview', '--reasoning-effort', reasoningEffort]);
+  } finally { await h.close(); }
+});
 test.each(['-rf', '--x', 'a b', 'a;b', '', 'a\nb', 'a\n', 'a\r', 'a"b', 'a'.repeat(201)])('isValidModelId rejects %j', id => {
   expect(isValidModelId(id)).toBe(false);
   expect(() => applyModelArg([], id)).toThrow();
@@ -285,7 +321,12 @@ test.each(['codex', 'qodercli', 'opencode', 'agy'] as const)('execute passes --m
     h.config.maxParallelTotal = 1;
     h.service.recover();
     await vi.waitFor(() => expect(h.headless).toHaveBeenCalled());
-    expect(h.headless.mock.calls[0]![0].extraArgs).toEqual(['--keep', '--model', 'provider/new']);
+    const args = h.headless.mock.calls[0]![0].extraArgs;
+    expect(args.slice(0, 3)).toEqual(['--keep', '--model', 'provider/new']);
+    if (agent === 'agy') {
+      expect(args[3]).toBe('--settings');
+      expect(JSON.parse(args[4]!)).toEqual({ permissions: { allow: [`read_file(${root.replaceAll('\\', '/')})`] } });
+    } else expect(args).toHaveLength(3);
     const events = h.store.readEvents(h.store.latestRun(task.id)!.id);
     expect(events.some(row => row.event.kind === 'model' && row.event.source === 'selected' && row.event.model === 'provider/new')).toBe(true);
     expect(events.some(row => row.event.kind === 'model' && row.event.source === 'configured')).toBe(false);

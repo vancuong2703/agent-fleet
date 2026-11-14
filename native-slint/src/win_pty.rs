@@ -1,0 +1,1231 @@
+#![cfg(windows)]
+#![allow(non_camel_case_types)]
+#![allow(dead_code)]
+
+//! std-only Win32 pseudo console (ConPTY) plus Job Object supervision.
+//!
+//! [`OwnedPty`] owns the pseudoconsole, the ConPTY pipes, the child process
+//! handle, a kill-on-close [`JobGuard`] and a background thread draining the
+//! output pipe. Dropping the value closes the job handle, which makes Windows
+//! terminate the whole process tree (children and grandchildren) through
+//! `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+//!
+//! The module deliberately uses only `std` + raw `kernel32` declarations so it
+//! can be compiled standalone (`rustc --test src/win_pty.rs`) as well as inside
+//! the Slint binary.
+
+use std::{
+    collections::HashMap,
+    ffi::{OsStr, OsString, c_void},
+    io,
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicPtr, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+// ---------------------------------------------------------------------------
+// Win32 types, constants and imports (x86_64 Windows).
+// ---------------------------------------------------------------------------
+
+type HANDLE = *mut c_void;
+type HPCON = *mut c_void;
+type BOOL = i32;
+type HRESULT = i32;
+
+const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
+const S_OK: HRESULT = 0;
+
+const ERROR_ACCESS_DENIED: u32 = 5;
+const ERROR_MORE_DATA: u32 = 234;
+
+const WAIT_OBJECT_0: u32 = 0;
+const WAIT_TIMEOUT: u32 = 258;
+
+const STILL_ACTIVE: u32 = 259;
+
+const PROCESS_TERMINATE: u32 = 0x0001;
+const PROCESS_SET_QUOTA: u32 = 0x0100;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const SYNCHRONIZE: u32 = 0x0010_0000;
+
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
+const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+const JOB_OBJECT_BASIC_PROCESS_ID_LIST: u32 = 3;
+
+const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct COORD {
+    x: i16,
+    y: i16,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct STARTUPINFOW {
+    cb: u32,
+    lp_reserved: *mut u16,
+    lp_desktop: *mut u16,
+    lp_title: *mut u16,
+    dw_x: u32,
+    dw_y: u32,
+    dw_x_size: u32,
+    dw_y_size: u32,
+    dw_x_count_chars: u32,
+    dw_y_count_chars: u32,
+    dw_fill_attribute: u32,
+    dw_flags: u32,
+    w_show_window: u16,
+    cb_reserved2: u16,
+    lp_reserved2: *mut u8,
+    h_std_input: HANDLE,
+    h_std_output: HANDLE,
+    h_std_error: HANDLE,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct STARTUPINFOEXW {
+    startup_info: STARTUPINFOW,
+    attribute_list: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct PROCESS_INFORMATION {
+    h_process: HANDLE,
+    h_thread: HANDLE,
+    process_id: u32,
+    thread_id: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct IO_COUNTERS {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+    basic_limit_information: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+    io_info: IO_COUNTERS,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> HANDLE;
+    fn SetInformationJobObject(job: HANDLE, class: u32, info: *const c_void, len: u32) -> BOOL;
+    fn QueryInformationJobObject(
+        job: HANDLE,
+        class: u32,
+        info: *mut c_void,
+        len: u32,
+        returned: *mut u32,
+    ) -> BOOL;
+    fn AssignProcessToJobObject(job: HANDLE, process: HANDLE) -> BOOL;
+    fn TerminateJobObject(job: HANDLE, exit_code: u32) -> BOOL;
+
+    fn OpenProcess(access: u32, inherit: BOOL, process_id: u32) -> HANDLE;
+    fn GetExitCodeProcess(process: HANDLE, code: *mut u32) -> BOOL;
+    fn WaitForSingleObject(handle: HANDLE, milliseconds: u32) -> u32;
+    fn GetProcessId(handle: HANDLE) -> u32;
+    fn CloseHandle(handle: HANDLE) -> BOOL;
+
+    fn GetLastError() -> u32;
+
+    fn CreatePipe(
+        read: *mut HANDLE,
+        write: *mut HANDLE,
+        attributes: *const c_void,
+        size: u32,
+    ) -> BOOL;
+    fn ReadFile(
+        file: HANDLE,
+        buffer: *mut u8,
+        len: u32,
+        read: *mut u32,
+        overlapped: *mut c_void,
+    ) -> BOOL;
+    fn WriteFile(
+        file: HANDLE,
+        buffer: *const u8,
+        len: u32,
+        written: *mut u32,
+        overlapped: *mut c_void,
+    ) -> BOOL;
+
+    fn CreatePseudoConsole(
+        size: COORD,
+        input: HANDLE,
+        output: HANDLE,
+        flags: u32,
+        console: *mut HPCON,
+    ) -> HRESULT;
+    fn ResizePseudoConsole(console: HPCON, size: COORD) -> HRESULT;
+    fn ClosePseudoConsole(console: HPCON);
+
+    fn InitializeProcThreadAttributeList(
+        list: *mut c_void,
+        count: u32,
+        flags: u32,
+        size: *mut usize,
+    ) -> BOOL;
+    fn UpdateProcThreadAttribute(
+        list: *mut c_void,
+        flags: u32,
+        attribute: usize,
+        value: *const c_void,
+        size: usize,
+        previous: *mut c_void,
+        returned: *mut usize,
+    ) -> BOOL;
+    fn DeleteProcThreadAttributeList(list: *mut c_void);
+
+    fn CreateProcessW(
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *const c_void,
+        thread_attributes: *const c_void,
+        inherit: BOOL,
+        flags: u32,
+        environment: *const c_void,
+        cwd: *const u16,
+        startup: *const STARTUPINFOW,
+        info: *mut PROCESS_INFORMATION,
+    ) -> BOOL;
+    fn ResumeThread(thread: HANDLE) -> u32;
+}
+
+// ---------------------------------------------------------------------------
+// Error helpers.
+// ---------------------------------------------------------------------------
+
+fn win32_error_code(what: &str, code: u32) -> io::Error {
+    let kind = io::Error::from_raw_os_error(code as i32).kind();
+    io::Error::new(kind, format!("{what} failed (Win32 error {code})"))
+}
+
+fn win32_error(what: &str) -> io::Error {
+    let code = unsafe { GetLastError() };
+    win32_error_code(what, code)
+}
+
+fn hresult_error(what: &str, result: HRESULT) -> io::Error {
+    io::Error::other(format!("{what} failed (HRESULT 0x{:08X})", result as u32))
+}
+
+// ---------------------------------------------------------------------------
+// Owned handles.
+// ---------------------------------------------------------------------------
+
+/// A Win32 handle with an atomic slot so the value can move between threads and
+/// be closed exactly once (idempotent, safe during unwinding).
+struct RawHandle {
+    handle: AtomicPtr<c_void>,
+}
+
+impl RawHandle {
+    fn new(raw: HANDLE, what: &str) -> io::Result<Self> {
+        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
+            return Err(win32_error(what));
+        }
+        Ok(Self::from_owned(raw))
+    }
+
+    fn from_owned(raw: HANDLE) -> Self {
+        Self { handle: AtomicPtr::new(raw) }
+    }
+
+    fn get(&self) -> HANDLE {
+        self.handle.load(Ordering::SeqCst)
+    }
+
+    fn is_open(&self) -> bool {
+        !self.get().is_null()
+    }
+
+    fn close(&mut self) {
+        let raw = self.handle.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !raw.is_null() && raw != INVALID_HANDLE_VALUE {
+            unsafe { CloseHandle(raw) };
+        }
+    }
+}
+
+impl Drop for RawHandle {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// `HPCON` wrapper: closing the pseudoconsole is a blocking call, therefore it
+/// must only happen while the output drain thread is still reading.
+struct PseudoConsole {
+    handle: AtomicPtr<c_void>,
+}
+
+impl PseudoConsole {
+    fn new(raw: HPCON) -> Self {
+        Self { handle: AtomicPtr::new(raw) }
+    }
+
+    fn raw(&self) -> HPCON {
+        self.handle.load(Ordering::SeqCst)
+    }
+
+    fn close(&mut self) {
+        let raw = self.handle.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !raw.is_null() {
+            unsafe { ClosePseudoConsole(raw) };
+        }
+    }
+}
+
+impl Drop for PseudoConsole {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Command line / environment / path encoding.
+// ---------------------------------------------------------------------------
+
+/// Quote one argument following the `CommandLineToArgvW` / MSVCRT rules so that
+/// `CreateProcessW` (and the child's CRT) reconstruct the exact UTF-8 string.
+fn quote_arg(arg: &str) -> String {
+    let needs_quotes = arg.is_empty()
+        || arg
+            .chars()
+            .any(|c| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '"'));
+    if !needs_quotes {
+        return arg.to_string();
+    }
+
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                // 2n+1 backslashes: n literal ones plus one escaping the quote.
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    // Trailing backslashes would otherwise escape the closing quote.
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+fn build_command_line(cmd: &str, args: &[String]) -> String {
+    let mut line = quote_arg(cmd);
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote_arg(arg));
+    }
+    line
+}
+
+fn to_wide_null(text: &str) -> Vec<u16> {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.last() != Some(&0) {
+        wide.push(0);
+    }
+    wide
+}
+
+fn os_to_wide_null(text: &OsStr) -> Vec<u16> {
+    let mut wide: Vec<u16> = text.encode_wide().collect();
+    if wide.last() != Some(&0) {
+        wide.push(0);
+    }
+    wide
+}
+
+/// Build a Windows environment block (`KEY=VALUE\0...\0\0`) in UTF-16.
+///
+/// Names are deduplicated case-insensitively (Windows semantics) and the block
+/// is sorted by upper-cased name as `CreateProcessW` expects.
+fn environment_block<I>(vars: I, overrides: &[(String, String)]) -> Vec<u16>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    let key = |name: &OsStr| name.to_string_lossy().to_uppercase();
+    let mut entries: Vec<(OsString, OsString)> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+
+    let mut insert = |name: OsString, value: OsString, entries: &mut Vec<(OsString, OsString)>| {
+        if name.is_empty() || name.to_string_lossy().contains('=') {
+            return;
+        }
+        match positions.get(&key(&name)).copied() {
+            Some(index) => entries[index] = (name, value),
+            None => {
+                positions.insert(key(&name), entries.len());
+                entries.push((name, value));
+            }
+        }
+    };
+
+    for (name, value) in vars {
+        insert(name, value, &mut entries);
+    }
+    for (name, value) in overrides {
+        insert(OsString::from(name), OsString::from(value), &mut entries);
+    }
+
+    entries.sort_by(|a, b| key(&a.0).cmp(&key(&b.0)));
+
+    let mut block: Vec<u16> = Vec::new();
+    for (name, value) in &entries {
+        block.extend(name.encode_wide());
+        block.push(u16::from(b'='));
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+fn environment_block_for_process(overrides: &[(String, String)]) -> Vec<u16> {
+    environment_block(std::env::vars_os(), overrides)
+}
+
+fn create_pipe(what: &str) -> io::Result<(RawHandle, RawHandle)> {
+    let mut read: HANDLE = std::ptr::null_mut();
+    let mut write: HANDLE = std::ptr::null_mut();
+    if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), 0) } == 0 {
+        return Err(win32_error(what));
+    }
+    Ok((RawHandle::from_owned(read), RawHandle::from_owned(write)))
+}
+
+// ---------------------------------------------------------------------------
+// Process liveness.
+// ---------------------------------------------------------------------------
+
+/// Returns `true` while `pid` refers to a running process.
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+    if raw.is_null() {
+        // Access denied means the process exists but is not inspectable.
+        return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+    }
+    let handle = RawHandle::from_owned(raw);
+    let wait = unsafe { WaitForSingleObject(handle.get(), 0) };
+    if wait == WAIT_OBJECT_0 {
+        return false;
+    }
+    let mut code = 0u32;
+    if unsafe { GetExitCodeProcess(handle.get(), &mut code) } == 0 {
+        return false;
+    }
+    code == STILL_ACTIVE
+}
+
+// ---------------------------------------------------------------------------
+// Job objects.
+// ---------------------------------------------------------------------------
+
+/// A Windows job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` set: closing
+/// the handle (including from `Drop` during unwinding) terminates every process
+/// still assigned to it, grandchildren included.
+pub struct JobGuard {
+    handle: RawHandle,
+}
+
+impl JobGuard {
+    pub fn new_kill_on_close() -> io::Result<Self> {
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        let handle = RawHandle::new(raw, "CreateJobObjectW")?;
+
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = unsafe {
+            SetInformationJobObject(
+                handle.get(),
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(win32_error("SetInformationJobObject"));
+        }
+        Ok(Self { handle })
+    }
+
+    /// Assign an existing process (opened by PID) to the job.
+    pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
+        let raw = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+        let process = RawHandle::new(raw, "OpenProcess(assign)")?;
+        self.assign_handle(process.get())
+    }
+
+    fn assign_handle(&self, process: HANDLE) -> io::Result<()> {
+        if unsafe { AssignProcessToJobObject(self.handle.get(), process) } == 0 {
+            return Err(win32_error("AssignProcessToJobObject"));
+        }
+        Ok(())
+    }
+
+    /// Every PID that is currently a live member of the job.
+    pub fn process_ids(&self) -> io::Result<Vec<u32>> {
+        // `JOBOBJECT_BASIC_PROCESS_ID_LIST` is two DWORDs followed by ULONG_PTR
+        // entries; backing the buffer with u64 keeps it 8-byte aligned.
+        let mut capacity = 1usize;
+        loop {
+            let words = 2 + capacity;
+            let mut buffer = vec![0u64; words];
+            let mut returned = 0u32;
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.handle.get(),
+                    JOB_OBJECT_BASIC_PROCESS_ID_LIST,
+                    buffer.as_mut_ptr() as *mut c_void,
+                    (words * std::mem::size_of::<u64>()) as u32,
+                    &mut returned,
+                )
+            };
+            if ok == 0 {
+                let code = unsafe { GetLastError() };
+                if code == ERROR_MORE_DATA {
+                    let assigned = read_u32_at(&buffer, 0) as usize;
+                    capacity = assigned.max(capacity + 1);
+                    if capacity > 65_536 {
+                        return Err(io::Error::other("job process list is unreasonably large"));
+                    }
+                    continue;
+                }
+                return Err(win32_error_code("QueryInformationJobObject", code));
+            }
+
+            let count = read_u32_at(&buffer, 4) as usize;
+            let mut ids = Vec::with_capacity(count);
+            for index in 0..count {
+                let raw = read_usize_at(&buffer, 16 + index * std::mem::size_of::<usize>());
+                let pid = raw as u32;
+                if pid != 0 {
+                    ids.push(pid);
+                }
+            }
+            return Ok(ids);
+        }
+    }
+
+    pub fn terminate(&self, exit_code: u32) -> io::Result<()> {
+        if unsafe { TerminateJobObject(self.handle.get(), exit_code) } == 0 {
+            return Err(win32_error("TerminateJobObject"));
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        self.handle.close();
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        // Closing the last job handle triggers KILL_ON_JOB_CLOSE.
+        self.handle.close();
+    }
+}
+
+fn read_u32_at(buffer: &[u64], byte_offset: usize) -> u32 {
+    let base = buffer.as_ptr() as *const u8;
+    unsafe { std::ptr::read_unaligned(base.add(byte_offset) as *const u32) }
+}
+
+fn read_usize_at(buffer: &[u64], byte_offset: usize) -> usize {
+    let base = buffer.as_ptr() as *const u8;
+    unsafe { std::ptr::read_unaligned(base.add(byte_offset) as *const usize) }
+}
+
+// ---------------------------------------------------------------------------
+// PTY configuration and owned process.
+// ---------------------------------------------------------------------------
+
+pub struct PtyConfig<'a> {
+    pub cmd: &'a str,
+    pub args: &'a [String],
+    pub cwd: Option<&'a Path>,
+    pub cols: i16,
+    pub rows: i16,
+    pub env_overrides: &'a [(String, String)],
+}
+
+impl<'a> PtyConfig<'a> {
+    pub fn new(cmd: &'a str) -> Self {
+        Self { cmd, args: &[], cwd: None, cols: 80, rows: 24, env_overrides: &[] }
+    }
+}
+
+/// Delete the attribute list on every exit path.
+struct AttrListGuard {
+    pointer: *mut c_void,
+}
+
+impl Drop for AttrListGuard {
+    fn drop(&mut self) {
+        if !self.pointer.is_null() {
+            unsafe { DeleteProcThreadAttributeList(self.pointer) };
+        }
+    }
+}
+
+/// A spawned ConPTY process tree. Dropping the value kills the tree.
+pub struct OwnedPty {
+    pid: u32,
+    job: JobGuard,
+    console: PseudoConsole,
+    input: RawHandle,
+    process: RawHandle,
+    output: Option<mpsc::Receiver<Vec<u8>>>,
+    reader_done: Arc<AtomicBool>,
+    last_size: Mutex<(i16, i16)>,
+    closed: bool,
+}
+
+impl OwnedPty {
+    pub fn spawn(config: PtyConfig<'_>) -> io::Result<Self> {
+        if config.cmd.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "pty command is empty"));
+        }
+        let cols = config.cols.max(1);
+        let rows = config.rows.max(1);
+
+        // Create the job first: if anything below fails, dropping it cleans up.
+        let job = JobGuard::new_kill_on_close()?;
+
+        let (input_read, input_write) = create_pipe("CreatePipe(stdin)")?;
+        let (output_read, output_write) = create_pipe("CreatePipe(stdout)")?;
+
+        let mut console_raw: HPCON = std::ptr::null_mut();
+        let result = unsafe {
+            CreatePseudoConsole(
+                COORD { x: cols, y: rows },
+                input_read.get(),
+                output_write.get(),
+                0,
+                &mut console_raw,
+            )
+        };
+        if result != S_OK {
+            return Err(hresult_error("CreatePseudoConsole", result));
+        }
+        let console = PseudoConsole::new(console_raw);
+
+        // The pseudoconsole took its own references; the parent must not keep
+        // these ends open or the pipes never reach EOF.
+        drop(input_read);
+        drop(output_write);
+
+        let command_line = build_command_line(config.cmd, config.args);
+        let mut command_line_wide = to_wide_null(&command_line);
+        let cwd_wide = config.cwd.map(|path| os_to_wide_null(path.as_os_str()));
+        let cwd_pointer = cwd_wide.as_ref().map_or(std::ptr::null(), |wide| wide.as_ptr());
+        let environment = environment_block_for_process(config.env_overrides);
+
+        // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE attribute list.
+        let mut attribute_size = 0usize;
+        unsafe {
+            InitializeProcThreadAttributeList(
+                std::ptr::null_mut(),
+                1,
+                0,
+                &mut attribute_size,
+            );
+        }
+        if attribute_size == 0 {
+            return Err(win32_error("InitializeProcThreadAttributeList(size)"));
+        }
+        let mut attribute_storage =
+            vec![0usize; attribute_size / std::mem::size_of::<usize>() + 2];
+        let attribute_pointer = attribute_storage.as_mut_ptr() as *mut c_void;
+        if unsafe {
+            InitializeProcThreadAttributeList(attribute_pointer, 1, 0, &mut attribute_size)
+        } == 0
+        {
+            return Err(win32_error("InitializeProcThreadAttributeList"));
+        }
+        let _attribute_guard = AttrListGuard { pointer: attribute_pointer };
+
+        let console_value = console.raw();
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attribute_pointer,
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                &console_value as *const HPCON as *const c_void,
+                std::mem::size_of::<HPCON>(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(win32_error("UpdateProcThreadAttribute"));
+        }
+
+        let mut startup: STARTUPINFOEXW = STARTUPINFOEXW::default();
+        startup.startup_info.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        startup.attribute_list = attribute_pointer;
+
+        let mut process_info = PROCESS_INFORMATION::default();
+        let flags =
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+        let created = unsafe {
+            CreateProcessW(
+                std::ptr::null(),
+                command_line_wide.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                flags,
+                environment.as_ptr() as *const c_void,
+                cwd_pointer,
+                &startup as *const STARTUPINFOEXW as *const STARTUPINFOW,
+                &mut process_info,
+            )
+        };
+        if created == 0 {
+            return Err(win32_error("CreateProcessW"));
+        }
+
+        let process = RawHandle::from_owned(process_info.h_process);
+        let thread = RawHandle::from_owned(process_info.h_thread);
+
+        // Assign before resuming: a suspended child cannot fork an orphan that
+        // escapes the job before `AssignProcessToJobObject` runs.
+        job.assign_handle(process.get())?;
+
+        let resumed = unsafe { ResumeThread(thread.get()) };
+        if resumed == u32::MAX {
+            return Err(win32_error("ResumeThread"));
+        }
+        drop(thread);
+
+        let pid = unsafe { GetProcessId(process.get()) };
+        let pid = if pid == 0 { process_info.process_id } else { pid };
+
+        // Drain the output pipe on a background thread. It must never block on
+        // the receiver so `ClosePseudoConsole` cannot deadlock on a full pipe.
+        let (sender, receiver) = mpsc::channel();
+        let reader_done = Arc::new(AtomicBool::new(false));
+        let done_flag = Arc::clone(&reader_done);
+        let mut reader_handle = output_read;
+        std::thread::Builder::new()
+            .name("fleet-pty-reader".into())
+            .spawn(move || {
+                let mut buffer = vec![0u8; 8192];
+                loop {
+                    let mut read = 0u32;
+                    let ok = unsafe {
+                        ReadFile(
+                            reader_handle.get(),
+                            buffer.as_mut_ptr(),
+                            buffer.len() as u32,
+                            &mut read,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if ok == 0 || read == 0 {
+                        break;
+                    }
+                    // A dropped receiver must not stop the drain.
+                    let _ = sender.send(buffer[..read as usize].to_vec());
+                }
+                done_flag.store(true, Ordering::SeqCst);
+                reader_handle.close();
+            })?;
+
+        Ok(Self {
+            pid,
+            job,
+            console,
+            input: input_write,
+            process,
+            output: Some(receiver),
+            reader_done,
+            last_size: Mutex::new((cols, rows)),
+            closed: false,
+        })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn job_pids(&self) -> io::Result<Vec<u32>> {
+        self.job.process_ids()
+    }
+
+    pub fn take_output_rx(&mut self) -> Option<mpsc::Receiver<Vec<u8>>> {
+        self.output.take()
+    }
+
+    pub fn write_all(&self, data: &[u8]) -> io::Result<()> {
+        let handle = self.input.get();
+        if handle.is_null() {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "pty input is closed"));
+        }
+        let mut offset = 0usize;
+        while offset < data.len() {
+            let mut written = 0u32;
+            let ok = unsafe {
+                WriteFile(
+                    handle,
+                    data[offset..].as_ptr(),
+                    (data.len() - offset) as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(win32_error("WriteFile(pty input)"));
+            }
+            if written == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "WriteFile(pty input) wrote 0 bytes",
+                ));
+            }
+            offset += written as usize;
+        }
+        Ok(())
+    }
+
+    /// Resize the pseudoconsole. Invalid sizes and repeated sizes are no-ops.
+    pub fn resize(&self, cols: i16, rows: i16) -> io::Result<()> {
+        if cols <= 0 || rows <= 0 {
+            return Ok(());
+        }
+        let mut last = self
+            .last_size
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *last == (cols, rows) {
+            return Ok(());
+        }
+        let handle = self.console.raw();
+        if handle.is_null() {
+            return Err(io::Error::other("pty console is closed"));
+        }
+        let result = unsafe { ResizePseudoConsole(handle, COORD { x: cols, y: rows }) };
+        if result != S_OK {
+            return Err(hresult_error("ResizePseudoConsole", result));
+        }
+        *last = (cols, rows);
+        Ok(())
+    }
+
+    pub fn try_wait(&self) -> io::Result<Option<u32>> {
+        let handle = self.process.get();
+        if handle.is_null() {
+            return Err(io::Error::other("pty has been shut down"));
+        }
+        let mut code = 0u32;
+        if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 {
+            return Err(win32_error("GetExitCodeProcess"));
+        }
+        if code == STILL_ACTIVE { Ok(None) } else { Ok(Some(code)) }
+    }
+
+    /// Close stdin, kill the job, then close the pseudoconsole while the reader
+    /// thread is still draining. Idempotent; never blocks on a full pipe.
+    pub fn shutdown(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+
+        // 1. EOF for the child's stdin.
+        self.input.close();
+        // 2. Terminate the whole tree, then release the job handle.
+        let _ = self.job.terminate(0);
+        self.job.close();
+        // 3. Tear down the pseudoconsole. The reader thread keeps draining so
+        //    this call cannot deadlock on a full output pipe.
+        self.console.close();
+        // 4. Let the reader observe EOF and close its own handle.
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while !self.reader_done.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // 5. Remaining handles.
+        self.process.close();
+    }
+}
+
+impl Drop for OwnedPty {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError;
+
+    #[test]
+    fn struct_layouts_match_win64() {
+        assert_eq!(std::mem::size_of::<COORD>(), 4);
+        assert_eq!(std::mem::size_of::<STARTUPINFOW>(), 104);
+        assert_eq!(std::mem::size_of::<STARTUPINFOEXW>(), 112);
+        assert_eq!(std::mem::size_of::<PROCESS_INFORMATION>(), 24);
+        assert_eq!(std::mem::size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>(), 64);
+        assert_eq!(std::mem::size_of::<IO_COUNTERS>(), 48);
+        assert_eq!(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(), 144);
+        assert_eq!(std::mem::align_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(), 8);
+        assert_eq!(std::mem::align_of::<STARTUPINFOEXW>(), 8);
+    }
+
+    #[test]
+    fn win32_cmd_quoting_handles_spaces_quotes_vietnamese() {
+        assert_eq!(quote_arg("node"), "node");
+        assert_eq!(quote_arg(r"C:\Windows\System32\cmd.exe"), r"C:\Windows\System32\cmd.exe");
+        assert_eq!(
+            quote_arg(r"C:\Program Files\nodejs\node.exe"),
+            r#""C:\Program Files\nodejs\node.exe""#
+        );
+        assert_eq!(
+            quote_arg(r"H:\Dự án\agent fleet\pty-tree.mjs"),
+            "\"H:\\Dự án\\agent fleet\\pty-tree.mjs\""
+        );
+        assert_eq!(quote_arg(r#"a"b"#), "\"a\\\"b\"");
+        assert_eq!(quote_arg(r"C:\path with space\"), "\"C:\\path with space\\\\\"");
+        assert_eq!(quote_arg(""), "\"\"");
+        assert_eq!(quote_arg("a\\\\b c"), "\"a\\\\\\\\b c\"");
+
+        let line = build_command_line(
+            r"C:\Program Files\node.exe",
+            &[
+                r"H:\Dự án\agent fleet\pty-tree.mjs".to_string(),
+                "--label".to_string(),
+                "tiếng việt".to_string(),
+                String::new(),
+            ],
+        );
+        assert_eq!(
+            line,
+            r#""C:\Program Files\node.exe" "H:\Dự án\agent fleet\pty-tree.mjs" --label "tiếng việt" """#
+        );
+
+        let wide = to_wide_null("Tiếng Việt");
+        assert_eq!(wide.last(), Some(&0));
+        assert_eq!(
+            String::from_utf16_lossy(&wide[..wide.len() - 1]),
+            "Tiếng Việt"
+        );
+
+        let vars = vec![
+            (OsString::from("Path"), OsString::from(r"C:\Windows")),
+            (OsString::from("FLEET_PTY"), OsString::from("0")),
+            (OsString::from("FLEET_VIET"), OsString::from("Tiếng Việt")),
+            (OsString::from("FLEET_PTY"), OsString::from("dup-ignored")),
+        ];
+        let overrides = vec![
+            ("PATH".to_string(), r"C:\Custom Folder\bin".to_string()),
+            ("FLEET_PTY_NEW".to_string(), "1".to_string()),
+        ];
+        let block = environment_block(vars, &overrides);
+        assert_eq!(decode_block(&block), vec![
+            "FLEET_PTY=dup-ignored".to_string(),
+            "FLEET_PTY_NEW=1".to_string(),
+            "FLEET_VIET=Tiếng Việt".to_string(),
+            "PATH=C:\\Custom Folder\\bin".to_string(),
+        ]);
+        assert_eq!(&block[block.len() - 2..], &[0u16, 0]);
+
+        let empty = environment_block(std::iter::empty(), &[]);
+        assert_eq!(empty, vec![0, 0]);
+    }
+
+    #[test]
+    fn pid_liveness_probe_matches_self() {
+        assert!(is_pid_alive(std::process::id()));
+        assert!(!is_pid_alive(0));
+        assert!(!is_pid_alive(0xFFFF_FFF0));
+    }
+
+    #[test]
+    fn job_guard_assign_terminate_and_drop() {
+        let Some(node) = find_node() else {
+            eprintln!("skipping job_guard test: node.exe is not on PATH");
+            return;
+        };
+        let job = JobGuard::new_kill_on_close().expect("create job object");
+
+        let mut child = std::process::Command::new(&node)
+            .args(["-e", "setInterval(() => {}, 1000)"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn node");
+        let child_pid = child.id();
+
+        job.assign_pid(child_pid).expect("assign pid to job");
+        assert!(
+            job.process_ids().expect("process ids").contains(&child_pid),
+            "job did not list the assigned process"
+        );
+        assert!(is_pid_alive(child_pid));
+
+        job.terminate(7).expect("terminate job");
+        wait_until(Duration::from_secs(10), || !is_pid_alive(child_pid));
+        assert!(!is_pid_alive(child_pid), "terminate left the child alive");
+        assert!(child.wait().is_ok());
+        drop(job);
+    }
+
+    #[test]
+    fn job_object_kills_grandchild_and_survives_drop() {
+        let Some(node) = find_node() else {
+            eprintln!("skipping pty test: node.exe is not on PATH");
+            return;
+        };
+        let Some(fixture) = fixture_path() else {
+            eprintln!("skipping pty test: test/fixtures/renew/pty-tree.mjs missing");
+            return;
+        };
+
+        let workspace = unique_temp_dir("agent fleet pty thử nghiệm");
+        std::fs::create_dir_all(&workspace).expect("create temp workspace");
+
+        let node_text = node.to_string_lossy().into_owned();
+        let args = vec![fixture.to_string_lossy().into_owned()];
+        let overrides = vec![("FLEET_PTY_FIXTURE".to_string(), "pty-tree".to_string())];
+        let mut pty = OwnedPty::spawn(PtyConfig {
+            cmd: &node_text,
+            args: &args,
+            cwd: Some(&workspace),
+            cols: 80,
+            rows: 24,
+            env_overrides: &overrides,
+        })
+        .expect("spawn node inside ConPTY");
+        let receiver = pty.take_output_rx().expect("output receiver");
+
+        let banner = read_until(&receiver, "PTY_READY", Duration::from_secs(20));
+        assert!(
+            banner.contains("PTY_READY"),
+            "fixture never became ready, output was {banner:?}"
+        );
+        let child_pid = parse_pid(&banner, "CHILD_PID=").expect("CHILD_PID line");
+        let grandchild_pid =
+            parse_pid(&banner, "GRANDCHILD_PID=").expect("GRANDCHILD_PID line");
+        assert_eq!(child_pid, pty.pid(), "fixture reported a different child pid");
+        assert_ne!(grandchild_pid, 0, "fixture failed to spawn its grandchild");
+
+        pty.write_all(b"ping-p1\r\n").expect("write to pty");
+        let echoed = read_until(&receiver, "PTY_ECHO:ping-p1", Duration::from_secs(10));
+        assert!(
+            echoed.contains("PTY_ECHO:ping-p1"),
+            "stdin round trip failed, output was {echoed:?}"
+        );
+
+        pty.resize(90, 30).expect("first resize");
+        pty.resize(90, 30).expect("duplicate resize must be a no-op");
+        pty.resize(0, 10).expect("invalid resize must be ignored");
+        pty.resize(100, 40).expect("second resize");
+
+        let job_pids = pty.job_pids().expect("query job pids");
+        assert!(
+            job_pids.contains(&child_pid),
+            "job pids {job_pids:?} missing child {child_pid}"
+        );
+        assert!(
+            job_pids.contains(&grandchild_pid),
+            "job pids {job_pids:?} missing grandchild {grandchild_pid}"
+        );
+        assert_eq!(pty.try_wait().expect("try_wait"), None);
+        assert!(is_pid_alive(child_pid));
+        assert!(is_pid_alive(grandchild_pid));
+
+        drop(pty);
+        wait_until(Duration::from_secs(3), || {
+            !is_pid_alive(child_pid) && !is_pid_alive(grandchild_pid)
+        });
+        assert!(!is_pid_alive(child_pid), "child {child_pid} survived OwnedPty drop");
+        assert!(
+            !is_pid_alive(grandchild_pid),
+            "grandchild {grandchild_pid} survived OwnedPty drop"
+        );
+
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    // -- test helpers -------------------------------------------------------
+
+    fn decode_block(block: &[u16]) -> Vec<String> {
+        let mut entries = Vec::new();
+        let mut current = String::new();
+        for &unit in block {
+            if unit == 0 {
+                if !current.is_empty() {
+                    entries.push(std::mem::take(&mut current));
+                }
+            } else {
+                current.push(char::from_u32(unit as u32).unwrap_or('\u{fffd}'));
+            }
+        }
+        entries
+    }
+
+    fn find_node() -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        for directory in std::env::split_paths(&path) {
+            for name in ["node.exe", "node"] {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
+    fn fixture_path() -> Option<PathBuf> {
+        let relative = Path::new("test/fixtures/renew/pty-tree.mjs");
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Ok(current) = std::env::current_dir() {
+            roots.push(current);
+        }
+        if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
+            roots.push(PathBuf::from(manifest));
+        }
+        for root in roots {
+            let mut cursor = Some(root.as_path());
+            while let Some(directory) = cursor {
+                let candidate = directory.join(relative);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+                cursor = directory.parent();
+            }
+        }
+        None
+    }
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("{label} {}-{stamp}", std::process::id()))
+    }
+
+    fn parse_pid(text: &str, prefix: &str) -> Option<u32> {
+        // `CHILD_PID=` is a suffix of `GRANDCHILD_PID=`, so require that the
+        // match is not preceded by another identifier character.
+        let mut from = 0usize;
+        while let Some(found) = text[from..].find(prefix) {
+            let start = from + found;
+            let before = text[..start].chars().next_back();
+            if !matches!(before, Some(character) if character.is_ascii_alphanumeric() || character == '_')
+            {
+                let digits: String = text[start + prefix.len()..]
+                    .chars()
+                    .take_while(|character| character.is_ascii_digit())
+                    .collect();
+                return digits.parse().ok();
+            }
+            from = start + prefix.len();
+        }
+        None
+    }
+
+    fn read_until(
+        receiver: &mpsc::Receiver<Vec<u8>>,
+        needle: &str,
+        timeout: Duration,
+    ) -> String {
+        let deadline = Instant::now() + timeout;
+        let mut output = String::new();
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let slice = remaining.min(Duration::from_millis(100));
+            match receiver.recv_timeout(slice) {
+                Ok(chunk) => {
+                    output.push_str(&String::from_utf8_lossy(&chunk));
+                    if output.contains(needle) {
+                        return output;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        output
+    }
+
+    fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if done() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+}

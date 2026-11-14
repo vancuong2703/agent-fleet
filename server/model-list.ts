@@ -12,7 +12,7 @@ import { cleanupProcessTree } from './process.js';
 import { Store } from './store.js';
 import { dshChatLaunch } from './dsh-chat.js';
 
-interface ModelList { ids: { id: string; label: string; reasoningLevels?: string[] }[]; verified: boolean; fetchedAt: number | null }
+interface ModelList { ids: { id: string; label: string; reasoningLevels?: string[]; reasoningDefault?: string }[]; verified: boolean; fetchedAt: number | null }
 const cache = new Map<string, ModelList>();
 const inFlight = new Map<string, Promise<ModelList>>();
 const CACHE_MS = 24 * 60 * 60_000;
@@ -92,12 +92,13 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
           if (agent === 'opencode' && pid !== undefined) await cleanupProcessTree(pid, startedAt);
         });
         if (agent === 'dsh') {
-          const result = JSON.parse(stdout) as { items?: { id?: unknown; label?: unknown; reasoningLevels?: unknown }[]; warning?: unknown };
+          const result = JSON.parse(stdout) as { items?: { id?: unknown; label?: unknown; reasoningLevels?: unknown; reasoningDefault?: unknown }[]; warning?: unknown };
           if (!Array.isArray(result.items)) throw new Error('Invalid DSH model catalog');
           for (const row of result.items) if (typeof row.id === 'string') {
             add(row.id, typeof row.label === 'string' ? row.label : row.id);
             const added = ids.find(item => item.id === row.id);
             if (added && Array.isArray(row.reasoningLevels)) added.reasoningLevels = row.reasoningLevels.filter((level): level is string => typeof level === 'string' && /^[a-z]+$/.test(level));
+            if (added && typeof row.reasoningDefault === 'string' && added.reasoningLevels?.includes(row.reasoningDefault)) added.reasoningDefault = row.reasoningDefault;
           }
           // Partial provider failures must not make an incomplete list authoritative.
           if (result.warning) {

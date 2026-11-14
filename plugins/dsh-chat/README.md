@@ -1,6 +1,6 @@
 # DSH Chat 0.3.0
 
-Terminal chat/code cho DeepSeek Harness Desktop **0.2.2-rc.1** trên Windows. Màn hình chính có cá voi và chữ DeepSeek dạng pixel, ô nhập ở giữa, menu model có tìm kiếm và bảng lệnh. Các tool, model adapter, sandbox và session chạy bằng runtime DSH gốc.
+Terminal chat/code cho DeepSeek Harness Desktop **0.2.2-rc.1 và 0.2.2-rc.2** trên Windows. Màn hình chính có cá voi và chữ DeepSeek dạng pixel, ô nhập ở giữa, menu model có tìm kiếm và bảng lệnh. Các tool, model adapter, sandbox và session chạy bằng runtime DSH gốc.
 
 ## Bắt đầu
 
@@ -11,6 +11,11 @@ dsh
 ```
 
 **Đổi model:** nhấn **F2**, gõ tên, dùng ↑/↓ rồi Enter. Không cần nhớ `provider/model`. Lựa chọn được nhớ cho phiên mới và lần mở sau. Ctrl+F đánh dấu yêu thích; Ctrl+R tải lại catalog; Ctrl+A mở Desktop để cấu hình provider.
+
+Metadata thinking lấy từ `resolveModelInfo()` của đúng route nếu catalog chỉ trả summary.
+Danh sách JSON cho Fleet có `reasoningLevels` và `reasoningDefault`; không gửi prompt
+để đọc metadata. Nếu resolve lỗi vẫn giữ model và trả warning, không xem catalog thiếu
+là danh sách đầy đủ để từ chối route khác.
 
 **Xem các thao tác khác:** Ctrl+P mở bảng lệnh; gõ `/` để tìm lệnh ngay từ ô nhập. Ctrl+O tìm hội thoại cũ. Gõ `@` ở đầu một từ để mở bộ chọn file.
 

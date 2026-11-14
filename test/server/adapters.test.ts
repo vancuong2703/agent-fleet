@@ -9,6 +9,7 @@ import { QODER_NO_MCP_ARGS } from '../../server/adapters/qodercli.js';
 import { opencodeNoMcpEnv } from '../../server/adapters/opencode.js';
 
 const NET = ['-c', 'sandbox_workspace_write.network_access=true'];
+const CACHE = ['--add-dir', 'C:\\tmp\\npm-cache', '-c', 'shell_environment_policy.set.NPM_CONFIG_CACHE="C:\\\\tmp\\\\npm-cache"'];
 
 const AGENTS: AgentId[] = ['codex', 'qodercli', 'agy', 'opencode'];
 
@@ -321,11 +322,17 @@ describe('opencode parser', () => {
 });
 
 describe('headless command lines', () => {
+  test('codex uses a writable npm cache outside the tracked worktree', () => {
+    const spec = getAdapter('codex').headless(headlessInput);
+    expect(spec.env?.NPM_CONFIG_CACHE).toBe('C:\\tmp\\npm-cache');
+    expect(spec.args).toContain('C:\\tmp\\npm-cache');
+  });
   test('codex sends the brief on stdin and reads it with -', () => {
     expect(getAdapter('codex').headless(headlessInput)).toEqual({
       cmd: 'C:\\bin\\agent.exe',
-      args: ['exec', '--json', '-s', 'workspace-write', '-C', 'C:\\wt\\repo', ...NET, '-'],
+      args: ['exec', '--json', '-s', 'workspace-write', '-C', 'C:\\wt\\repo', ...NET, ...CACHE, '-'],
       stdin: headlessInput.brief,
+      env: { NPM_CONFIG_CACHE: 'C:\\tmp\\npm-cache' },
     });
   });
 
@@ -339,12 +346,13 @@ describe('headless command lines', () => {
       '-C',
       'C:\\wt\\repo',
       ...NET,
+      ...CACHE,
       '--foo',
       '-',
     ]);
   });
 
-  test('codex sandbox only adds network access (its .git stays read-only by design)', () => {
+  test('codex without a resolved Git directory retains the legacy sandbox settings', () => {
     expect(codexSandboxArgs()).toEqual(NET);
   });
 
@@ -501,6 +509,7 @@ describe('headless session resumption', () => {
       '-C',
       headlessInput.cwd,
       ...NET,
+      ...CACHE,
       'resume',
       'sess-123',
       '-',

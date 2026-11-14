@@ -1,5 +1,20 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet 2.7.40 — renew P0-A, hợp đồng Node/Slint và phối hợp DeepSeek Harness](releases/2.7.40.md)
+- [Sổ triển khai renew theo từng đợt](renew/README.md)
+
+- [Agent Fleet 2.7.39 — sửa Qoder từ chối task khi chọn thinking](releases/2.7.39.md)
+
+- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đang triển khai P0-A](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
+
+- [Agent Fleet 2.7.38 — thinking Qoder/DSH theo đúng model](releases/2.7.38.md)
+
+- [Agent Fleet 2.7.37 — Rust + Slint preview](releases/2.7.37.md)
+- [Kế hoạch Rust + Slint preview](superpowers/plans/2026-11-14-rust-slint-preview.md)
+- [Chạy prototype Rust + Slint](../native-slint/README.md)
+
+- [Agent Fleet 2.7.36 — tương thích DSH rc.2, quyền đọc repo AGY và cache npm Codex](releases/2.7.36.md)
+
 - [Agent Fleet 2.7.35 — giao diện Giấy ấm (Warm paper) & chuẩn hoá form/modal](releases/2.7.35.md)
 - [Đặc tả giao diện Giấy ấm & chuẩn hoá form (2026-11-13)](superpowers/specs/2026-11-13-warm-ui-forms-design.md)
 - [Kế hoạch triển khai giao diện Giấy ấm & form (2026-11-13)](superpowers/plans/2026-11-13-warm-ui-forms.md)

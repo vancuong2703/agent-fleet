@@ -33,15 +33,15 @@ export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match
   { id: 'queued', en: 'Queued', vi: 'Đang chờ', match: status => status === 'queued' },
   // `done` also covers tasks stored by older servers before the review state existed.
   { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' || status === 'done' },
-  { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'interrupted'].includes(status) },
+  { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'quota', 'interrupted'].includes(status) },
 ];
 
 const GROUPING_KEY = 'fleet.jobs.groupByPlan';
 const COLLAPSED_GROUPS_KEY = 'fleet.jobs.collapsedGroups';
-const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'interrupted', 'discarded'];
+const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'quota', 'interrupted', 'discarded'];
 const GROUP_STATUS_LABELS: Record<TaskStatus, [en: string, vi: string]> = {
   running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
-  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
+  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], quota: ['quota', 'hết hạn mức'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
 };
 
 function readGrouping(): boolean {

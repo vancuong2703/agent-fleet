@@ -1,0 +1,802 @@
+{
+  "formatVersion": 1,
+  "measuredAt": "2026-11-14T11:11:37.299Z",
+  "gitHead": "491fcda03c7625f19ac789b4bf5b30456f7c2ea9",
+  "packageVersion": "2.7.40",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "os": "Windows_NT 10.0.26300",
+    "version": "Windows 11 Home Single Language",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700HX",
+    "logicalCpus": 24,
+    "totalRamBytes": 16886128640,
+    "node": "24.20.0",
+    "backgroundProcessCount": 327
+  },
+  "legacyDesktop": {
+    "status": "measured",
+    "scope": "full_app_node_core_webview2",
+    "exe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleet-2.7.40\\AgentFleet.exe",
+    "version": "2.7.40",
+    "profile": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark 9IoCr8\\legacy profile",
+    "launchesRequested": 5,
+    "launches": [
+      {
+        "index": 1,
+        "kind": "cold",
+        "status": "ready",
+        "startupMs": 1399.5,
+        "processCountAtReady": 9,
+        "milestones": {
+          "configMs": 497.06550000000016,
+          "tokenMs": 500.83550000000014,
+          "plansMs": 1271.9478000000001,
+          "resourcesMs": 1399.4678999999999,
+          "readyMs": 1399.4729,
+          "webView2Ms": 1852.0458,
+          "windowMs": 2075.0468
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "shutdownRequested": true,
+          "graceful": false,
+          "forced": true,
+          "processGone": true
+        }
+      },
+      {
+        "index": 2,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1178.8,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 522.8570999999993,
+          "tokenMs": 523.5681000000004,
+          "plansMs": 1042.7001999999993,
+          "resourcesMs": 1178.7008000000005,
+          "readyMs": 1178.7561999999998,
+          "webView2Ms": 1604.9920999999995,
+          "windowMs": 1803.6553999999996
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "shutdownRequested": true,
+          "graceful": false,
+          "forced": true,
+          "processGone": true
+        }
+      },
+      {
+        "index": 3,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1165.2,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 525.3309999999983,
+          "tokenMs": 526.2130999999972,
+          "plansMs": 1031.463499999998,
+          "resourcesMs": 1165.2357999999986,
+          "readyMs": 1165.2368999999999,
+          "webView2Ms": 1604.203999999998,
+          "windowMs": 1803.174799999997
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "shutdownRequested": true,
+          "graceful": false,
+          "forced": true,
+          "processGone": true
+        }
+      },
+      {
+        "index": 4,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1164.9,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 523.0619999999981,
+          "tokenMs": 523.5213999999978,
+          "plansMs": 1042.901300000005,
+          "resourcesMs": 1164.8963999999978,
+          "readyMs": 1164.8977999999988,
+          "webView2Ms": 1605.1993000000002,
+          "windowMs": 1814.9726999999984
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "shutdownRequested": true,
+          "graceful": false,
+          "forced": true,
+          "processGone": true
+        }
+      },
+      {
+        "index": 5,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1166.4,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 497.95700000000215,
+          "tokenMs": 498.47069999999803,
+          "plansMs": 1035.1200000000026,
+          "resourcesMs": 1166.3759999999966,
+          "readyMs": 1166.3770999999979,
+          "webView2Ms": 1598.5881000000008,
+          "windowMs": 1805.0771999999997
+        },
+        "idleSampled": true,
+        "shutdown": {
+          "shutdownRequested": true,
+          "graceful": false,
+          "forced": true,
+          "processGone": true
+        }
+      }
+    ],
+    "startup": {
+      "coldMs": 1399.5,
+      "warmMs": {
+        "samples": 4,
+        "median": 1165.8,
+        "p95": 1178.8,
+        "max": 1178.8,
+        "mean": 1168.8
+      },
+      "allMs": {
+        "samples": 5,
+        "median": 1166.4,
+        "p95": 1399.5,
+        "max": 1399.5,
+        "mean": 1215
+      }
+    },
+    "idle": {
+      "secondsRequested": 60,
+      "intervalsMs": [
+        2474,
+        2507,
+        2536,
+        2521,
+        2576,
+        2526,
+        2526,
+        2507,
+        2487,
+        2567,
+        2541,
+        2504,
+        2545,
+        2574,
+        2521,
+        2541,
+        2570,
+        2576,
+        2509,
+        2502,
+        2495,
+        2550,
+        2472,
+        2036
+      ],
+      "samples": [
+        {
+          "tMs": 423,
+          "privateBytes": 346976256,
+          "appPrivateBytes": 346976256,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 609615872,
+          "cpuPct": null,
+          "processCount": 9
+        },
+        {
+          "tMs": 2897,
+          "privateBytes": 382431232,
+          "appPrivateBytes": 382431232,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 664023040,
+          "cpuPct": 0.948,
+          "processCount": 9
+        },
+        {
+          "tMs": 5404,
+          "privateBytes": 381386752,
+          "appPrivateBytes": 381386752,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 665034752,
+          "cpuPct": 0.467,
+          "processCount": 9
+        },
+        {
+          "tMs": 7940,
+          "privateBytes": 368009216,
+          "appPrivateBytes": 368009216,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 661114880,
+          "cpuPct": 0.873,
+          "processCount": 9
+        },
+        {
+          "tMs": 10461,
+          "privateBytes": 362586112,
+          "appPrivateBytes": 362586112,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 661897216,
+          "cpuPct": 0.852,
+          "processCount": 9
+        },
+        {
+          "tMs": 13037,
+          "privateBytes": 364302336,
+          "appPrivateBytes": 364302336,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 664272896,
+          "cpuPct": 0.783,
+          "processCount": 9
+        },
+        {
+          "tMs": 15563,
+          "privateBytes": 375173120,
+          "appPrivateBytes": 375173120,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 670228480,
+          "cpuPct": 0.49,
+          "processCount": 9
+        },
+        {
+          "tMs": 18089,
+          "privateBytes": 375947264,
+          "appPrivateBytes": 375947264,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 670396416,
+          "cpuPct": 0.696,
+          "processCount": 9
+        },
+        {
+          "tMs": 20596,
+          "privateBytes": 373547008,
+          "appPrivateBytes": 373547008,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 674054144,
+          "cpuPct": 0.649,
+          "processCount": 9
+        },
+        {
+          "tMs": 23083,
+          "privateBytes": 375300096,
+          "appPrivateBytes": 375300096,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 676503552,
+          "cpuPct": 0.366,
+          "processCount": 9
+        },
+        {
+          "tMs": 25650,
+          "privateBytes": 375414784,
+          "appPrivateBytes": 375414784,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 677883904,
+          "cpuPct": 1.015,
+          "processCount": 9
+        },
+        {
+          "tMs": 28191,
+          "privateBytes": 386084864,
+          "appPrivateBytes": 386084864,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 681459712,
+          "cpuPct": 1.102,
+          "processCount": 9
+        },
+        {
+          "tMs": 30695,
+          "privateBytes": 371343360,
+          "appPrivateBytes": 371343360,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 672129024,
+          "cpuPct": 1.404,
+          "processCount": 9
+        },
+        {
+          "tMs": 33240,
+          "privateBytes": 368013312,
+          "appPrivateBytes": 368013312,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 673435648,
+          "cpuPct": 0.998,
+          "processCount": 9
+        },
+        {
+          "tMs": 35814,
+          "privateBytes": 377352192,
+          "appPrivateBytes": 377352192,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 674525184,
+          "cpuPct": 1.062,
+          "processCount": 9
+        },
+        {
+          "tMs": 38335,
+          "privateBytes": 367702016,
+          "appPrivateBytes": 367702016,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 675282944,
+          "cpuPct": 0.981,
+          "processCount": 9
+        },
+        {
+          "tMs": 40876,
+          "privateBytes": 380207104,
+          "appPrivateBytes": 380207104,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 678621184,
+          "cpuPct": 0.974,
+          "processCount": 9
+        },
+        {
+          "tMs": 43446,
+          "privateBytes": 380608512,
+          "appPrivateBytes": 380608512,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 681205760,
+          "cpuPct": 1.165,
+          "processCount": 9
+        },
+        {
+          "tMs": 46022,
+          "privateBytes": 378228736,
+          "appPrivateBytes": 378228736,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 683741184,
+          "cpuPct": 1.137,
+          "processCount": 9
+        },
+        {
+          "tMs": 48531,
+          "privateBytes": 377823232,
+          "appPrivateBytes": 377823232,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 684498944,
+          "cpuPct": 0.96,
+          "processCount": 9
+        },
+        {
+          "tMs": 51033,
+          "privateBytes": 371974144,
+          "appPrivateBytes": 371974144,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 684310528,
+          "cpuPct": 0.729,
+          "processCount": 9
+        },
+        {
+          "tMs": 53528,
+          "privateBytes": 383582208,
+          "appPrivateBytes": 383582208,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 686075904,
+          "cpuPct": 1.461,
+          "processCount": 9
+        },
+        {
+          "tMs": 56078,
+          "privateBytes": 384589824,
+          "appPrivateBytes": 384589824,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 687267840,
+          "cpuPct": 1.353,
+          "processCount": 9
+        },
+        {
+          "tMs": 58550,
+          "privateBytes": 377475072,
+          "appPrivateBytes": 377475072,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 685993984,
+          "cpuPct": 1.396,
+          "processCount": 9
+        },
+        {
+          "tMs": 60586,
+          "privateBytes": 374321152,
+          "appPrivateBytes": 374321152,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 685690880,
+          "cpuPct": 1.599,
+          "processCount": 9
+        }
+      ],
+      "stats": {
+        "privateBytes": {
+          "samples": 25,
+          "median": 375414784,
+          "p95": 384589824,
+          "max": 386084864,
+          "mean": 374415196
+        },
+        "appPrivateBytes": {
+          "samples": 25,
+          "median": 375414784,
+          "p95": 384589824,
+          "max": 386084864,
+          "mean": 374415196
+        },
+        "agentPrivateBytes": {
+          "samples": 25,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "workingSetBytes": {
+          "samples": 25,
+          "median": 675282944,
+          "p95": 686075904,
+          "max": 687267840,
+          "mean": 673170555
+        },
+        "cpuPct": {
+          "samples": 24,
+          "median": 0.978,
+          "p95": 1.461,
+          "max": 1.599,
+          "mean": 0.978
+        },
+        "processCount": {
+          "samples": 25,
+          "median": 9,
+          "p95": 9,
+          "max": 9,
+          "mean": 9
+        }
+      },
+      "lastSampleProcesses": [
+        {
+          "pid": 15420,
+          "parentPid": 48124,
+          "name": "AgentFleet.exe",
+          "privateBytes": 83660800,
+          "role": "app"
+        },
+        {
+          "pid": 6148,
+          "parentPid": 15420,
+          "name": "node.exe",
+          "privateBytes": 74264576,
+          "role": "app"
+        },
+        {
+          "pid": 29804,
+          "parentPid": 6148,
+          "name": "conhost.exe",
+          "privateBytes": 1298432,
+          "role": "app"
+        },
+        {
+          "pid": 9804,
+          "parentPid": 15420,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 37593088,
+          "role": "app"
+        },
+        {
+          "pid": 22532,
+          "parentPid": 9804,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 6246400,
+          "role": "app"
+        },
+        {
+          "pid": 12692,
+          "parentPid": 9804,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 12931072,
+          "role": "app"
+        },
+        {
+          "pid": 13640,
+          "parentPid": 9804,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 7610368,
+          "role": "app"
+        },
+        {
+          "pid": 30648,
+          "parentPid": 9804,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 53764096,
+          "role": "app"
+        },
+        {
+          "pid": 44808,
+          "parentPid": 9804,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 96952320,
+          "role": "app"
+        }
+      ],
+      "sampledOn": "last_warm_launch",
+      "note": "Whole owned process tree: root AgentFleet.exe + all descendants via ParentProcessId. appPrivateBytes = AgentFleet.exe + msedgewebview2.exe + conhost.exe + direct node.exe child; agentPrivateBytes = every other descendant."
+    },
+    "target": {
+      "appPrivateBytesMax": 209715200,
+      "appPrivateBytesReached": false,
+      "note": "Plan section 7: idle APP RAM <= 200 MiB and >= 30% below the 2.7.38 baseline measured the same way."
+    }
+  },
+  "slintPreview": {
+    "status": "measured",
+    "scope": "ui_preview_only_no_core",
+    "exe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.1.1\\AgentFleetSlint.exe",
+    "version": "0.1.1",
+    "note": "Slint preview has no Rust core, PTY or agent runtime yet. Never compare it directly with the full legacy package.",
+    "demo": {
+      "status": "verified",
+      "runs": [
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2070.3,
+          "pngBytes": 59834,
+          "pngHeaderVerified": true,
+          "pngWidth": 1100,
+          "pngHeight": 760,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2062.7,
+          "pngBytes": 59834,
+          "pngHeaderVerified": true,
+          "pngWidth": 1100,
+          "pngHeight": 760,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2058.2,
+          "pngBytes": 59834,
+          "pngHeaderVerified": true,
+          "pngWidth": 1100,
+          "pngHeight": 760,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2065.7,
+          "pngBytes": 59834,
+          "pngHeaderVerified": true,
+          "pngWidth": 1100,
+          "pngHeight": 760,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2057.3,
+          "pngBytes": 59834,
+          "pngHeaderVerified": true,
+          "pngWidth": 1100,
+          "pngHeight": 760,
+          "stderr": null
+        }
+      ],
+      "startupAndRenderMs": {
+        "samples": 5,
+        "median": 2062.7,
+        "p95": 2070.3,
+        "max": 2070.3,
+        "mean": 2062.8
+      },
+      "pngHeaderVerified": true,
+      "pngBytes": 59834,
+      "pngWidth": 1100,
+      "pngHeight": 760
+    },
+    "connected": {
+      "status": "measured",
+      "profile": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark 9IoCr8\\slint profile",
+      "port": 50237,
+      "startupMs": 216.9,
+      "idleSecondsRequested": 60,
+      "idleSecondsApplied": 10,
+      "samples": [
+        {
+          "tMs": 518,
+          "slintUiPrivateBytes": 10850304,
+          "slintUiWorkingSetBytes": 41775104,
+          "slintUiCpuPct": null,
+          "slintUiProcessCount": 1,
+          "nodeServerPrivateBytes": 257785856,
+          "nodeServerCpuPct": null
+        },
+        {
+          "tMs": 3055,
+          "slintUiPrivateBytes": 10862592,
+          "slintUiWorkingSetBytes": 41783296,
+          "slintUiCpuPct": 0.026,
+          "slintUiProcessCount": 1,
+          "nodeServerPrivateBytes": 258539520,
+          "nodeServerCpuPct": 0.103
+        },
+        {
+          "tMs": 5580,
+          "slintUiPrivateBytes": 10883072,
+          "slintUiWorkingSetBytes": 41811968,
+          "slintUiCpuPct": 0.052,
+          "slintUiProcessCount": 1,
+          "nodeServerPrivateBytes": 258240512,
+          "nodeServerCpuPct": 0.103
+        },
+        {
+          "tMs": 8090,
+          "slintUiPrivateBytes": 10883072,
+          "slintUiWorkingSetBytes": 41816064,
+          "slintUiCpuPct": 0,
+          "slintUiProcessCount": 1,
+          "nodeServerPrivateBytes": 258465792,
+          "nodeServerCpuPct": 0.052
+        },
+        {
+          "tMs": 10581,
+          "slintUiPrivateBytes": 10915840,
+          "slintUiWorkingSetBytes": 41840640,
+          "slintUiCpuPct": 0,
+          "slintUiProcessCount": 1,
+          "nodeServerPrivateBytes": 258457600,
+          "nodeServerCpuPct": 0.026
+        }
+      ],
+      "slintUi": {
+        "privateBytes": {
+          "samples": 5,
+          "median": 10883072,
+          "p95": 10915840,
+          "max": 10915840,
+          "mean": 10878976
+        },
+        "workingSetBytes": {
+          "samples": 5,
+          "median": 41811968,
+          "p95": 41840640,
+          "max": 41840640,
+          "mean": 41805414
+        },
+        "cpuPct": {
+          "samples": 4,
+          "median": 0.013,
+          "p95": 0.052,
+          "max": 0.052,
+          "mean": 0.02
+        },
+        "processCount": {
+          "samples": 5,
+          "median": 1,
+          "p95": 1,
+          "max": 1,
+          "mean": 1
+        },
+        "lastProcesses": [
+          {
+            "pid": 24796,
+            "parentPid": 48124,
+            "name": "AgentFleetSlint.exe",
+            "privateBytes": 10915840,
+            "role": "app"
+          }
+        ]
+      },
+      "nodeServer": {
+        "privateBytes": {
+          "samples": 5,
+          "median": 258457600,
+          "p95": 258539520,
+          "max": 258539520,
+          "mean": 258297856
+        },
+        "cpuPct": {
+          "samples": 4,
+          "median": 0.078,
+          "p95": 0.103,
+          "max": 0.103,
+          "mean": 0.071
+        },
+        "note": "The isolated Fleet server runs in-process (buildServer on port 0), so this is the benchmark runner process and includes its sampling overhead."
+      }
+    }
+  },
+  "heavyWorkload": {
+    "status": "measured",
+    "scope": "isolated_store_and_http_server",
+    "directory": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark 9IoCr8\\workload",
+    "seeded": {
+      "plans": 20,
+      "tasks": 10000,
+      "runs": 500,
+      "eventFiles": 26,
+      "eventFileBytes": 52420658,
+      "tailRunFileBytes": 10484808,
+      "seedMs": 3396.8,
+      "listedTasks": 10000
+    },
+    "storeOpenAndListMs": 92.3,
+    "http": {
+      "tasks": {
+        "samples": 10,
+        "median": 102.17,
+        "p95": 135.97,
+        "max": 135.97,
+        "mean": 104.71
+      },
+      "eventsTail": {
+        "samples": 10,
+        "median": 16.16,
+        "p95": 28.54,
+        "max": 28.54,
+        "mean": 16.94
+      },
+      "dashboard": {
+        "samples": 5,
+        "median": 15.52,
+        "p95": 16.45,
+        "max": 16.45,
+        "mean": 12.02
+      },
+      "note": "Latency includes HTTP + JSON encode/decode on an in-process loopback server. /api/tasks returns 10,000 tasks; the tail route reads the last 250 events of a 10 MiB JSONL file."
+    }
+  },
+  "artifacts": {
+    "legacyDesktop": {
+      "name": "legacy desktop",
+      "status": "measured",
+      "directory": "dist\\AgentFleet-2.7.40",
+      "unpackedBytes": 159856336,
+      "unpackedMiB": 152.45,
+      "exeBytes": 52001271,
+      "exeMiB": 49.59,
+      "zipPath": "dist\\AgentFleet-2.7.40-win-x64.zip",
+      "zipBytes": 86897268,
+      "zipMiB": 82.87,
+      "targetUnpackedBytes": 115000000,
+      "targetUnpackedMiB": 109.67,
+      "targetNote": "Legacy reference from plan section 7: <115 MB unpacked (decimal), for comparison only.",
+      "withinTarget": false
+    },
+    "slintPreview": {
+      "name": "slint preview",
+      "status": "measured",
+      "directory": "dist\\AgentFleetSlint-0.1.1",
+      "unpackedBytes": 19184569,
+      "unpackedMiB": 18.3,
+      "exeBytes": 16282112,
+      "exeMiB": 15.53,
+      "zipPath": "dist\\AgentFleetSlint-0.1.1-win-x64.zip",
+      "zipBytes": 8302655,
+      "zipMiB": 7.92,
+      "targetUnpackedBytes": 83886080,
+      "targetUnpackedMiB": 80,
+      "targetNote": "Final native target: <=80 MiB unpacked. The preview is UI only and has not reached feature parity yet.",
+      "withinTarget": true
+    }
+  },
+  "warnings": [],
+  "notes": [
+    "Every profile, database and event log lives under .tmp/renew benchmark <id>/. %LOCALAPPDATA%\\AgentFleetDesktop and %LOCALAPPDATA%\\agent-fleet are never read or modified.",
+    "Runtime tokens are read only to authenticate loopback requests; they are never written to this report.",
+    "Legacy RAM is the whole owned process tree via ParentProcessId. appPrivateBytes = AgentFleet.exe + msedgewebview2.exe + conhost.exe + direct node.exe child. agentPrivateBytes = all other descendants (agents).",
+    "CPU percent is the share of the whole machine: sum of per-process CPU deltas / elapsed / logical CPUs * 100.",
+    "Idle sampling always happens after a ready launch and before shutdown. With --launches > 1 it is sampled after the last (warm) launch; with --launches 1 it is cold.",
+    "A fresh profile is not a cold OS file cache. Report machine/background load with every comparison.",
+    "Slint preview scope is ui_preview_only_no_core: there is no Rust core, PTY or agent runtime, so its numbers are not equivalent to the full legacy app.",
+    "The Slint connected-mode Fleet server runs in-process (buildServer on port 0), so its Private Bytes include this benchmark runner.",
+    "Heavy workload p50/p95/max are wall-clock request latencies including JSON encode/decode; the tail route reads a 50 MiB/26-file JSONL dataset with a 10 MiB largest file."
+  ],
+  "artifactsDirectory": ".tmp\\renew benchmark 9IoCr8"
+}

@@ -87,17 +87,21 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Fleet chạy các lệnh trên hidden trong thư mục riêng, đóng stdin, deadline ngoài 20 giây/lệnh từ 2.7.32 (cold startup đo được 8–10 giây, nằm ngoài `--print-timeout`). Output `/usage` là TSV `group<TAB>window<TAB>percent<TAB>reset ISO`; `/credits` có `Remaining credits<TAB>0`. Gặp yêu cầu đăng nhập thì dừng ngay, không chờ OAuth và không tiếp tục model discovery. CLI cũ chưa kiểm chứng không tự fallback PTY.
 - **Exit code 0 không có nghĩa là thành công.** Với `--mode accept-edits`, lệnh bị từ chối vẫn có thể trả 0.
   Phải đọc `errorCategory`. Lệnh check cần được allow qua `--settings {"permissions":{"allow":["command(<lệnh check>)"]}}`.
+- Từ Fleet 2.7.36, run/retry/continue và terminal của task thêm `read_file(<repo chính>)` qua `--settings` riêng phiên. Quyền này bao phủ các file con, kể cả dependency đọc qua junction, và giữ nguyên `deny`/`ask` của người dùng. Không cấp quyền ghi repo chính hoặc tự cho phép terminal command. Cú pháp theo [tài liệu AGY](https://antigravity.google/docs/permissions?tab=cli); không cần hậu tố `/**`.
 
 ## 6. Codex
 - `codex login status`, `codex --version`, `codex doctor` là các lệnh đọc an toàn.
 - Từ Fleet 2.7.33, Dashboard và fallback sampler đọc hạn mức qua `codex app-server`: handshake `initialize` → `initialized` → `account/rateLimits/read`, rồi đóng tiến trình. Không tạo thread, không login và không cần PTY; đo thật 1,4–2,1 giây. Chỉ giữ quota/credits, bỏ account ID và reset-credit IDs. [Giao thức chính thức](https://learn.chatgpt.com/docs/app-server).
 - Model mặc định nằm trong `~/.codex/config.toml` (`model`, `model_reasoning_effort`).
-- Muốn bật mạng trong sandbox: `-c sandbox_workspace_write.network_access=true`. Adapter hiện chưa truyền cờ này.
+- Fleet truyền `-c sandbox_workspace_write.network_access=true` để cài dependency. Từ 2.7.36, cache npm dùng `<FLEET_DATA_DIR>/briefs/npm-cache`, tạo trước khi chạy và cấp riêng bằng `--add-dir`; `npm_config_cache` được đặt cả trong môi trường CLI lẫn môi trường shell Codex. Không ghi cache npm hệ thống.
+- **Git trong sandbox Windows vẫn hạn chế:** `git add`/`commit` trong linked worktree có thể bị chặn ở `index.lock` của repo chính. Đã thử permission profile giới hạn trên Codex 0.169.0 ngày 14/11/2026; vẫn bị từ chối. Fleet sẽ commit thay đổi khi `fleet merge`; không coi việc thiếu commit của agent là mất thay đổi. Chưa có bản sửa cho agent tự commit/tạo ref trong sandbox này.
 
 ### Thinking theo từng job (Fleet 2.7.33)
 
 - Composer và retry có **Mức thinking**. API nhận `reasoningEffort`; CLI dùng `--thinking high` hoặc `--thinking default`. Retry/continue giữ mức trước khi không đổi model/agent; thay model thì đặt lại; `null` dùng mặc định CLI.
-- Codex dùng mức từ cache của đúng model; AGY dùng `/effort` chỉ đọc; OpenCode dùng variants trong config/catalog; DSH dùng metadata runtime. Qoder chỉ mở các mức có tài liệu khớp tên; model mới chưa xác minh chỉ có mặc định. Không ghi config của agent.
+- Codex dùng mức từ cache của đúng model; AGY dùng `/effort` chỉ đọc; OpenCode dùng variants trong config/catalog. Từ 2.7.38, DSH resolve metadata của từng route (catalog summary không đủ) và giữ `defaultEffort`; Qoder bổ sung snapshot `/effort` 1.1.86 cho 13 tên model đã xác minh. Auto/Fast/Efficient hoặc model chưa xác minh giữ mặc định. Không ghi config của agent.
+- Qoder `off` dùng `--thinking disabled`; từ 2.7.39 mức dương chỉ dùng `--reasoning-effort <level>` và bỏ mode/budget/effort cũ của lượt đó. **Không thêm `--thinking enabled`**: Qoder 1.1.86 xem đây là mode budget cố định, bắt buộc `--thinking-budget`, và từ chối trước khi chạy task nếu thiếu. Không tự quy đổi effort thành số token. `Ultracode` trong panel là workflow của phiên, không phải cờ effort. DSH dùng `--effort <level>`; hiện các route DeepSeek của máy quảng bá `off/low/high/max`, mặc định `high`, nhưng upstream có thể chỉ phân biệt bật/tắt.
+- Kiểm chứng cờ CLI thật, không gửi prompt: `npx tsx scripts/qoder-thinking-smoke.mts`; thêm `--all-models` để đi qua mọi mức của các model được catalog hiện tại và Fleet cùng quảng bá.
 - Không có một tập mức chung cho mọi model. Xem [bảng nguồn và giới hạn](superpowers/plans/2026-11-13-thinking-startup-memory.md).
 
 ## 7. harbor-key (pool key cho OpenCode)
@@ -155,7 +159,7 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Agent `dsh` trong Fleet (từ 2.7.29, DSH Chat 0.3.0):
   - Fleet có agent `dsh` (tên hiển thị "DeepSeek Harness"). Bin mặc định: `%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe`.
   - Không spawn `dsh.cmd`. Fleet dùng Node đi kèm để chạy `plugins/dsh-chat/bin/dsh-chat.mjs run --install "<dir chứa bin>" --json --permission workspace-write --cwd "<worktree>" ... -`; brief đưa qua stdin. Bridge sau đó nạp runtime DSH gốc với `ELECTRON_RUN_AS_NODE=1`.
-  - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.1`). Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
+  - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.2`). Từ Fleet 2.7.36, bridge hỗ trợ `rc.1` và `rc.2`, gồm API chờ cây agent đổi từ `waitForChildren` sang `waitForTreeWork`. Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
   - **Hỗ trợ model riêng cho từng run/retry/continue:** `fleet run --plan PLAN_ID --agent dsh --model tokenharbor/deepseek-v4.1-flash:free --title "Sửa lỗi" --brief-text "Nội dung"`. Dùng `#off/#high` khi route hỗ trợ effort đó. Không sửa model mặc định hoặc preferences của người dùng.
   - Danh sách model lấy từ `dsh models --json` qua frontend đi kèm; danh sách thiếu do provider lỗi không được dùng để từ chối những route còn lại. Khi provider không xác minh được catalog, runtime DSH kiểm tra model trước khi gửi prompt.
   - Usage (`step_end.usage`, mỗi `stepId` tính một lần) được cộng vào token của run; streaming usage, final usage và history khi resume không tính lại.

@@ -12,13 +12,16 @@ export function validateCommandOptions(options: CommandOptions): void {
   }
 }
 
-/** AGY's allow rules are session settings, never written to global settings. */
-export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd: string | null, cwd: string): { args: string[]; rules: string[] } {
+/** AGY's allow rules are session settings, never written to global settings.
+ * read_file(directory) covers descendants without a glob suffix.
+ * https://antigravity.google/docs/permissions?tab=cli
+ */
+export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd: string | null, cwd: string, repoPath?: string): { args: string[]; rules: string[] } {
   validateCommandOptions(options);
   const policy = options.commandPolicy ?? 'ask';
-  if (policy === 'ask') return { args: args.slice(), rules: [] };
-  const rules = policy === 'auto' ? ['command(*)'] : [...new Set([checkCmd, ...(options.allowedCommands ?? [])]
+  const commandRules = policy === 'ask' ? [] : policy === 'auto' ? ['command(*)'] : [...new Set([checkCmd, ...(options.allowedCommands ?? [])]
     .filter((value): value is string => Boolean(value?.trim())).map(command => `command(${command})`))];
+  const rules = [...(repoPath ? [`read_file(${path.win32.resolve(repoPath).replaceAll('\\', '/')})`] : []), ...commandRules];
   if (!rules.length) return { args: args.slice(), rules };
   let settings: Record<string, unknown> = {};
   const remaining: string[] = [];

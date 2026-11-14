@@ -208,7 +208,20 @@ export class ChatController extends EventEmitter {
     const groups = await Promise.all(llm.listProviders().map(async provider => {
       try {
         const models = await Promise.race([llm.listModels(provider.id), new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Model catalog timed out')), 10000); timer.unref?.(); })]);
-        return models.map(model => ({ id: `${provider.id}/${model.id}`, label: model.name ?? model.id, description: model.description ?? model.id, group: provider.name ?? provider.id, provider: provider.id, model: model.id, reasoningLevels: model.reasoning?.efforts?.map(e => e.id) ?? [], favorite: this.preferences.favorites?.includes(`${provider.id}/${model.id}`) === true }));
+        return await Promise.all(models.map(async model => {
+          let reasoning = model.reasoning;
+          // Native listModels() returns display summaries; capabilities belong to the
+          // exact route's resolved metadata. This query never selects/calls a model.
+          if (!Array.isArray(reasoning?.efforts)) {
+            try { reasoning = (await llm.resolveModelInfo(provider.id, model.id, AbortSignal.timeout(10000))).reasoning; }
+            catch (error) { warnings.push(`${provider.id}/${model.id}: ${safeText(error.message)}`); }
+          }
+          return { id: `${provider.id}/${model.id}`, label: model.name ?? model.id, description: model.description ?? model.id,
+            group: provider.name ?? provider.id, provider: provider.id, model: model.id,
+            reasoningLevels: reasoning?.efforts?.map(e => e.id) ?? [],
+            ...(reasoning?.defaultEffort ? { reasoningDefault: reasoning.defaultEffort } : {}),
+            favorite: this.preferences.favorites?.includes(`${provider.id}/${model.id}`) === true };
+        }));
       } catch (error) { warnings.push(`${provider.name ?? provider.id}: ${safeText(error.message)}`); return []; }
     }));
     this.cachedModels = groups.flat();
@@ -478,10 +491,12 @@ export class ChatController extends EventEmitter {
   }
   async waitForIdle(agent) {
     const children = this.ctx.get('subagents');
+    // rc.2 renamed the tree-drain API; rc.1 profiles still use waitForChildren.
+    const waitForChildren = children?.waitForTreeWork ?? children?.waitForChildren;
     while (!this.closed) {
       await agent.whenIdle();
       const seq = agent.session.seq;
-      if (!await children?.waitForChildren(agent) && agent.status === 'idle' && agent.session.seq === seq) break;
+      if (!await waitForChildren?.call(children, agent) && agent.status === 'idle' && agent.session.seq === seq) break;
     }
     if (this.agent === agent && !this.closed) { this.state.status = 'idle'; await this.ctx.get('sessions').flush(agent.session); this.changed(); }
   }

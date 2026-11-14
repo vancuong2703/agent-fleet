@@ -33,6 +33,19 @@ function fixture() {
   return { ctx, calls, agent, services, bus };
 }
 
+for (const method of ['waitForChildren', 'waitForTreeWork']) {
+  test(`waits for descendant work with native ${method} API`, async () => {
+    const f = fixture();
+    let calls = 0;
+    f.services.subagents = { [method]: async agent => { assert.equal(agent, f.agent); return ++calls === 1; } };
+    const controller = new ChatController(f.ctx);
+    await controller.start();
+    await controller.waitForIdle(f.agent);
+    assert.equal(calls, 2);
+    await controller.close();
+  });
+}
+
 test('unknown slash commands never consume a model request; native commands use the registry', async () => {
   const f = fixture(), c = new ChatController(f.ctx);
   await c.start();

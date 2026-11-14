@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, test, vi } from 'vitest';
 import { applyReasoningArg, reasoningOptions } from '../../server/reasoning.js';
+import { REASONING_LEVELS } from '../../shared/reasoning.js';
 vi.mock('node:child_process', async () => ({ ...await vi.importActual<typeof import('node:child_process')>('node:child_process'), execFile: vi.fn() }));
 const dirs: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -44,6 +45,61 @@ test.each([
   expect(applyReasoningArg(agent, old, 'high', 'sample')).toEqual(['--x', ...tail]);
   expect(old).toContain('low');
   expect(applyReasoningArg(agent, old, null, null)).toBe(old);
+});
+
+test.each([
+  ['Qwen4-Max-Preview', ['off', 'low', 'high', 'xhigh']],
+  ['Qwen3.8-Flash', ['off', 'low', 'medium', 'xhigh']],
+  ['Kimi-K3.1-Pro', ['off', 'low', 'high', 'max']],
+  ['Kimi-K2.8-Preview', ['off', 'low', 'high', 'max']],
+  ['GLM-5.3-Flash', ['off', 'high', 'max']],
+  ['DeepSeek-Flash', ['off', 'low', 'high', 'max']],
+  ['MiniMax-M3.1-Flash', ['off', 'low', 'medium', 'high', 'xhigh', 'max']],
+  ['Ultimate', ['off', 'low', 'medium', 'high', 'xhigh', 'max']],
+])('Qoder %s exposes only verified per-model thinking levels', async (model, levels) => {
+  expect((await reasoningOptions('qodercli', '', model)).levels).toEqual(levels);
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+test('Qoder unknown models stay conservative and off disables thinking rather than passing an invalid effort', async () => {
+  expect((await reasoningOptions('qodercli', '', 'future-model')).levels).toEqual([]);
+  for (const model of ['Auto', 'Fast', 'Efficient']) expect((await reasoningOptions('qodercli', '', model)).levels).toEqual([]);
+  const args = ['--thinking=adaptive', '--thinking-budget', '4000', '--reasoning-effort', 'max', '--x'];
+  expect(applyReasoningArg('qodercli', args, 'off', 'Qwen3.8-Flash')).toEqual(['--x', '--thinking', 'disabled']);
+  expect(applyReasoningArg('qodercli', args, 'low', 'Qwen3.8-Flash')).toEqual(['--x', '--reasoning-effort', 'low']);
+});
+
+test.each(['low', 'medium', 'high', 'xhigh', 'max'])('Qoder %s does not enter fixed-budget thinking mode', effort => {
+  // Qoder 1.1.86 rejects --thinking enabled without --thinking-budget before any task starts.
+  const old = ['--model', 'Qwen4-Max-Preview', '--thinking', 'enabled', '--thinking-budget=8000', '--reasoning-effort', 'low'];
+  const args = applyReasoningArg('qodercli', old, effort, 'Qwen4-Max-Preview');
+  expect(args).toEqual(['--model', 'Qwen4-Max-Preview', '--reasoning-effort', effort]);
+  expect(args).not.toContain('--thinking');
+  expect(args.some(arg => arg.startsWith('--thinking-budget'))).toBe(false);
+});
+
+test('Qoder mapping matches the captured exact-model panels, excluding workflow-only Ultracode', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../server/adapters/__fixtures__/qodercli/thinking-1.1.86.json', import.meta.url), 'utf8')) as { models: Record<string, { displayedValues: string[] }> };
+  for (const [model, row] of Object.entries(fixture.models)) {
+    const levels = row.displayedValues.map(label => label.replace(/\s*\(Default\)/, '').trim())
+      .map(label => label === 'None' ? 'off' : label === 'Extra High' ? 'xhigh' : label.toLowerCase());
+    expect((await reasoningOptions('qodercli', '', model)).levels, model).toEqual(REASONING_LEVELS.filter(level => levels.includes(level)));
+  }
+});
+
+test('DSH keeps exact route capabilities and advertised default from the CLI catalog', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fleet-effort-')); dirs.push(dir); vi.stubEnv('FLEET_DATA_DIR', dir);
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(null, JSON.stringify({ items: [
+      { id: 'provider-a/model', reasoningLevels: ['off', 'high', 'max', 'invalid'], reasoningDefault: 'high' },
+      { id: 'provider-b/model', reasoningLevels: ['low'], reasoningDefault: 'max' },
+    ] }), ''));
+    return { stdin: new PassThrough() };
+  }) as unknown as typeof execFile);
+  expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', 'provider-a/model')).toMatchObject({ levels: ['off', 'high', 'max'], current: 'high' });
+  expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', 'provider-a/model#off')).toMatchObject({ current: 'off' });
+  expect(await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', 'provider-b/model')).toMatchObject({ levels: ['low'], current: null });
+  expect((await reasoningOptions('dsh', 'C:\\fixture\\dsh.exe', 'provider-a/unknown')).levels).toEqual([]);
 });
 test('OpenCode uses its model variant suffix, preserving unrelated config', () => {
   expect(applyReasoningArg('opencode', ['--model', 'provider/sample#low', '--x'], 'high', 'provider/sample#low')).toEqual(['--x', '--model', 'provider/sample#high']);

@@ -42,20 +42,34 @@ export async function reasoningOptions(agent: AgentId, bin: string, model: strin
   }
   if (!model || agent === 'fake') return unknown();
   if (agent === 'qodercli') {
-    // Official Qoder model parameter table, checked 2026-11-13. Unknown models keep CLI defaults.
+    // Exact /effort panels from Qoder 1.1.86, checked 2026-11-14.
+    // "None" is the thinking toggle; Ultracode is workflow orchestration, not an effort flag.
     const name = model.toLowerCase().replace(/[^a-z0-9]/g, '');
     const known: Record<string, string[]> = {
-      qwen38max: ['low', 'medium', 'xhigh'], kimik3: ['low', 'high', 'max'], glm53: ['low', 'high', 'max'],
-      glm52: ['high', 'max'], deepseekv4pro: ['high', 'max'], deepseekv4flash: ['low', 'high', 'max'],
+      ultimate: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+      sonus: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+      cantus: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+      qwen4maxpreview: ['off', 'low', 'high', 'xhigh'],
+      qwen38max: ['off', 'low', 'medium', 'xhigh'], qwen38flash: ['off', 'low', 'medium', 'xhigh'],
+      kimik31pro: ['off', 'low', 'high', 'max'], kimik28preview: ['off', 'low', 'high', 'max'],
+      glm53: ['off', 'low', 'high', 'max'], glm53flash: ['off', 'high', 'max'],
+      deepseekv4pro: ['off', 'high', 'max'], deepseekflash: ['off', 'low', 'high', 'max'],
+      minimaxm31flash: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
     };
-    return known[name] ? { levels: known[name]!, current: null, source: 'docs.qoder.com/cli/model · 2026-11-13' } : unknown();
+    if (known[name]) return { levels: known[name]!, current: null, source: 'Qoder 1.1.86 /effort · 2026-11-14' };
+    // Preserve documented support for older catalog names, without guessing new aliases.
+    const documented: Record<string, string[]> = { kimik3: ['low', 'high', 'max'], glm52: ['high', 'max'], deepseekv4flash: ['low', 'high', 'max'] };
+    return documented[name] ? { levels: documented[name]!, current: null, source: 'docs.qoder.com/cli/model · 2026-11-14' } : unknown();
   }
   if (agent === 'opencode' || agent === 'dsh') {
     const list = await listAgentModels(agent, bin);
     const row = list.ids.find(row => row.id === model.split('#')[0]);
     const variants = list.ids.filter(row => row.id.startsWith(`${model.split('#')[0]}#`)).map(row => row.id.split('#')[1]).filter(isReasoningLevel);
     const levels = row?.reasoningLevels?.filter(isReasoningLevel) ?? variants;
-    return levels.length ? { levels, current: null, source: 'CLI model catalog' } : unknown();
+    const selected = model.split('#')[1];
+    const current = selected && levels.includes(selected) ? selected
+      : row?.reasoningDefault && levels.includes(row.reasoningDefault) ? row.reasoningDefault : null;
+    return levels.length ? { levels, current, source: 'CLI model catalog' } : unknown();
   }
   const key = JSON.stringify([dataDir(), agent, bin, model, process.env.USERPROFILE, process.env.LOCALAPPDATA]);
   const previous = cache.get(key);
@@ -92,12 +106,18 @@ export function applyReasoningArg(agent: AgentId, args: string[], effort: string
     const arg = args[index]!;
     if (['--effort', '--reasoning-effort'].includes(arg)) { index++; continue; }
     if (/^--(?:effort|reasoning-effort)=/.test(arg)) continue;
+    if (agent === 'qodercli' && ['--thinking', '--thinking-budget'].includes(arg)) { index++; continue; }
+    if (agent === 'qodercli' && /^--thinking(?:-budget)?=/.test(arg)) continue;
     if (['-c', '--config'].includes(arg) && /^model_reasoning_effort\s*=/.test(args[index + 1] ?? '')) { index++; continue; }
     result.push(arg);
   }
   if (agent === 'codex') return [...result, '-c', `model_reasoning_effort="${effort}"`];
   if (agent === 'agy' || agent === 'dsh') return [...result, '--effort', effort];
-  if (agent === 'qodercli') return [...result, '--reasoning-effort', effort];
+  if (agent === 'qodercli') return effort === 'off' || effort === 'none'
+    ? [...result, '--thinking', 'disabled']
+    // "enabled" is fixed-budget mode in Qoder and requires --thinking-budget.
+    // Effort-based thinking uses the CLI's model-aware mode without a token budget.
+    : [...result, '--reasoning-effort', effort];
   const selectedModel = model ?? configuredModel(args);
   if (agent === 'opencode' && selectedModel) return applyModelArg(result, `${selectedModel.split('#')[0]}#${effort}`);
   throw new Error('Thinking override is not supported by this agent');

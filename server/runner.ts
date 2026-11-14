@@ -270,6 +270,7 @@ export async function runAttempt(o: {
       bin: o.bin, extraArgs: o.extraArgs, brief: o.prompt ?? o.brief, briefFile, cwd: path.win32.resolve(o.cwd),
       sessionId: o.sessionId ?? null,
     });
+    if (o.adapter.id === 'codex' && spec.env?.NPM_CONFIG_CACHE) await mkdir(spec.env.NPM_CONFIG_CACHE, { recursive: true });
     if ([spec.cmd, ...spec.args].join(' ').length > 30_000) {
       throw new Error(`Brief quá dài cho dòng lệnh của ${o.adapter.id} (giới hạn ~32k ký tự trên Windows)`);
     }
