@@ -6,18 +6,20 @@ import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
 import { isReasoningLevel, type ReasoningOptions } from '../shared/reasoning.js';
 import { applyModelArg, configuredModel } from './adapters/metadata.js';
-import { listAgentModels } from './model-list.js';
+import { codexDefaultModel, dshDefaultModel, listAgentModels } from './model-list.js';
 import { dataDir } from './paths.js';
 
 const pending = new Map<string, Promise<ReasoningOptions>>();
 const cache = new Map<string, { at: number; options: ReasoningOptions }>();
 const unknown = (): ReasoningOptions => ({ levels: [], current: null, source: 'Chưa có metadata thinking cho model này; dùng mặc định CLI.' });
-export async function reasoningOptions(agent: AgentId, bin: string, model: string | null): Promise<ReasoningOptions> {
+export async function reasoningOptions(agent: AgentId, bin: string, model?: string | null): Promise<ReasoningOptions> {
+  const requested = model && model.trim() ? model : null;
+  const resolved = requested ?? (agent === 'codex' ? await codexDefaultModel() : agent === 'dsh' ? await dshDefaultModel(bin) : null);
   if (agent === 'codex') {
     try {
       const home = process.env.CODEX_HOME ?? path.join(process.env.USERPROFILE ?? homedir(), '.codex');
       const data = JSON.parse(await readFile(path.join(home, 'models_cache.json'), 'utf8'));
-      const row = data.models?.find((row: { slug: string }) => row.slug === model);
+      const row = data.models?.find((row: { slug: string }) => row.slug === resolved);
       return { levels: (row?.supported_reasoning_levels ?? []).map((row: { effort: unknown }) => row.effort).filter(isReasoningLevel),
         current: isReasoningLevel(row?.default_reasoning_level) ? row.default_reasoning_level : null, source: 'Codex models_cache.json' };
     } catch { return unknown(); }
@@ -29,7 +31,7 @@ export async function reasoningOptions(agent: AgentId, bin: string, model: strin
       const file = process.env.OPENCODE_CONFIG ?? path.join(process.env.USERPROFILE ?? homedir(), '.config', 'opencode', 'opencode.json');
       const config = JSON.parse(await readFile(file, 'utf8'));
       // A #variant override needs an explicit model argument; CLI defaults can change.
-      const selected = model;
+      const selected = resolved;
       const slash = selected?.indexOf('/') ?? -1;
       if (selected && slash > 0) {
         const provider = selected.slice(0, slash), name = selected.slice(slash + 1).split('#')[0]!;
@@ -40,11 +42,11 @@ export async function reasoningOptions(agent: AgentId, bin: string, model: strin
       }
     } catch { /* Missing/invalid metadata uses CLI defaults. */ }
   }
-  if (!model || agent === 'fake') return unknown();
+  if (!resolved || agent === 'fake') return unknown();
   if (agent === 'qodercli') {
     // Exact /effort panels from Qoder 1.1.86, checked 2026-11-14.
     // "None" is the thinking toggle; Ultracode is workflow orchestration, not an effort flag.
-    const name = model.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const name = resolved.toLowerCase().replace(/[^a-z0-9]/g, '');
     const known: Record<string, string[]> = {
       ultimate: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
       sonus: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -63,22 +65,22 @@ export async function reasoningOptions(agent: AgentId, bin: string, model: strin
   }
   if (agent === 'opencode' || agent === 'dsh') {
     const list = await listAgentModels(agent, bin);
-    const row = list.ids.find(row => row.id === model.split('#')[0]);
-    const variants = list.ids.filter(row => row.id.startsWith(`${model.split('#')[0]}#`)).map(row => row.id.split('#')[1]).filter(isReasoningLevel);
+    const row = list.ids.find(row => row.id === resolved.split('#')[0]);
+    const variants = list.ids.filter(row => row.id.startsWith(`${resolved.split('#')[0]}#`)).map(row => row.id.split('#')[1]).filter(isReasoningLevel);
     const levels = row?.reasoningLevels?.filter(isReasoningLevel) ?? variants;
-    const selected = model.split('#')[1];
+    const selected = resolved.split('#')[1];
     const current = selected && levels.includes(selected) ? selected
       : row?.reasoningDefault && levels.includes(row.reasoningDefault) ? row.reasoningDefault : null;
     return levels.length ? { levels, current, source: 'CLI model catalog' } : unknown();
   }
-  const key = JSON.stringify([dataDir(), agent, bin, model, process.env.USERPROFILE, process.env.LOCALAPPDATA]);
+  const key = JSON.stringify([dataDir(), agent, bin, resolved, process.env.USERPROFILE, process.env.LOCALAPPDATA]);
   const previous = cache.get(key);
   if (previous && Date.now() - previous.at < 24 * 3_600_000) return structuredClone(previous.options);
   if (pending.has(key)) return structuredClone(await pending.get(key)!);
   const cwd = path.join(dataDir(), 'status-workspaces', 'agy');
   mkdirSync(cwd, { recursive: true });
   const request = new Promise<ReasoningOptions>(resolve => {
-    const child = execFile(bin, ['--model', model, '-p', '/effort', '--output-format', 'json', '--print-timeout', '5s'],
+    const child = execFile(bin, ['--model', resolved, '-p', '/effort', '--output-format', 'json', '--print-timeout', '5s'],
       { cwd, windowsHide: true, shell: false, timeout: 20_000, maxBuffer: 128_000, encoding: 'utf8' }, (error, stdout) => {
         try {
           const report = JSON.parse(stdout);

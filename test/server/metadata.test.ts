@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { FleetEvent } from '../../shared/types.js';
-import { configuredModel, withMetadata } from '../../server/adapters/metadata.js';
+import { configuredModel, reportedConcreteModel, withMetadata } from '../../server/adapters/metadata.js';
 import { getAdapter } from '../../server/adapters/index.js';
 
 const usage = (events: FleetEvent[]) => events.filter((event) => event.kind === 'usage');
@@ -81,5 +81,84 @@ describe('explicit model and provider usage metadata', () => {
     const parse = withMetadata(getAdapter('opencode').createParser(), 'opencode');
     expect(parse('{"type":"step_start","part":{"model":{"modelID":"small","providerID":"vendor"}}}', 'stdout')[0])
       .toEqual({ kind: 'model', model: 'small', provider: 'vendor', source: 'reported' });
+  });
+});
+
+describe('Qoder auto must not mask the concrete reported model (#11)', () => {
+  const qoder = () => withMetadata(getAdapter('qodercli').createParser(), 'qodercli');
+  const init = (model: string) => JSON.stringify({ type: 'system', subtype: 'init', model, session_id: 's1' });
+  const assistant = (id: string, model: string, credits = 0.5) =>
+    JSON.stringify({ type: 'assistant', message: { id, model, usage: { credits, billable: true }, content: [] } });
+
+  test('a later auto label keeps the concrete model for attribution and emits no auto event', () => {
+    const parse = qoder();
+    parse(init('Qwen3.8-Flash'), 'stdout');
+    const events = parse(assistant('m1', 'Auto'), 'stdout');
+    expect(events.some(event => event.kind === 'model')).toBe(false);
+    expect(usage(events)[0]).toMatchObject({ kind: 'usage', credits: 0.5, model: 'Qwen3.8-Flash' });
+  });
+
+  test('auto reported before any concrete model is still surfaced, then the concrete model wins', () => {
+    const parse = qoder();
+    const first = parse(assistant('m1', 'auto', 0.2), 'stdout');
+    expect(first[0]).toEqual({ kind: 'model', model: 'auto', source: 'reported' });
+    const second = parse(assistant('m2', 'qfmodel', 0.3), 'stdout');
+    expect(second[0]).toEqual({ kind: 'model', model: 'qfmodel', source: 'reported' });
+    expect(usage(second)[0]).toMatchObject({ model: 'qfmodel', credits: 0.3 });
+  });
+
+  test('result.modelUsage drops the auto key when a concrete model is known', () => {
+    const parse = qoder();
+    parse(init('Qwen3.8-Flash'), 'stdout');
+    const events = parse(JSON.stringify({ type: 'result', total_credits: 1, modelUsage: { auto: { credits: 1 }, qfmodel: { credits: 1 } } }), 'stdout');
+    const models = events.filter(event => event.kind === 'model').map(event => (event as { model: string }).model);
+    expect(models).toContain('qfmodel');
+    expect(models).not.toContain('auto');
+  });
+
+  test('result.modelUsage with only auto and no concrete model still reports auto', () => {
+    const parse = qoder();
+    const events = parse(JSON.stringify({ type: 'result', total_credits: 1, modelUsage: { auto: { credits: 1 } } }), 'stdout');
+    expect(events.filter(event => event.kind === 'model')).toEqual([{ kind: 'model', model: 'auto', source: 'reported' }]);
+  });
+
+  test('the real fixture stream attributes credits to qfmodel, never auto', () => {
+    const parse = qoder();
+    const lines = [
+      { type: 'assistant', message: { id: 'flash-1', model: 'qfmodel', content: [{ type: 'text', text: 'Checking.' }] } },
+      { type: 'assistant', message: { id: 'flash-2', model: 'auto', usage: { credits: 0.1247, billable: true }, content: [{ type: 'text', text: 'Ready.' }] } },
+      { type: 'result', total_credits: 0.1247, result: 'OK' },
+    ];
+    const events = lines.flatMap(line => parse(JSON.stringify(line), 'stdout'));
+    expect(events.filter(event => event.kind === 'model').map(event => (event as { model: string }).model)).toEqual(['qfmodel']);
+    expect(usage(events).find(event => event.credits === 0.1247 && event.usageScope !== 'cumulative')).toMatchObject({ model: 'qfmodel' });
+  });
+});
+
+describe('reportedConcreteModel extracts the real CLI model (#11)', () => {
+  const reported = (model: string): FleetEvent => ({ kind: 'model', model, source: 'reported' });
+
+  test('prefers a concrete display name over auto/unknown and internal aliases', () => {
+    expect(reportedConcreteModel([reported('auto'), reported('Qwen3.8-Flash'), { kind: 'usage', model: 'qfmodel' }])).toBe('Qwen3.8-Flash');
+  });
+
+  test('falls back to the internal reported id when only aliases were reported', () => {
+    expect(reportedConcreteModel([reported('auto'), reported('dfmodel')])).toBe('dfmodel');
+    expect(reportedConcreteModel([reported('qfmodel')])).toBe('qfmodel');
+  });
+
+  test('surfaces a report that differs from the explicitly selected model', () => {
+    expect(reportedConcreteModel([reported('dfmodel')], 'Qwen4-Max-Preview')).toBe('dfmodel');
+  });
+
+  test('ignores selected/configured echoes and returns null when nothing concrete was reported', () => {
+    expect(reportedConcreteModel([{ kind: 'model', model: 'Qwen4-Max-Preview', source: 'selected' }, reported('dfmodel')])).toBe('dfmodel');
+    expect(reportedConcreteModel([reported('auto'), { kind: 'usage', model: 'unknown' }])).toBeNull();
+    expect(reportedConcreteModel([])).toBeNull();
+  });
+
+  test('uses the selection only to break ties between equally concrete reports', () => {
+    expect(reportedConcreteModel([reported('DeepSeek-Flash'), reported('Qwen3.8-Flash')], 'Qwen3.8-Flash')).toBe('Qwen3.8-Flash');
+    expect(reportedConcreteModel([reported('DeepSeek-Flash'), reported('Qwen3.8-Flash')], null)).toBe('DeepSeek-Flash');
   });
 });

@@ -6,6 +6,9 @@ type UsageEvent = Extract<FleetEvent, { kind: 'usage' }>;
 
 const asBoolean = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
+/** Qoder's generic routing label; it must never mask a concrete reported model. */
+const isAutoModel = (model: string): boolean => /^auto$/i.test(model.trim());
+
 /**
  * Adds reported model identity and Qoder account credits on top of a raw CLI
  * parser. It only reports what the CLI actually states: an unknown model stays
@@ -39,13 +42,16 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
         ?? (modelObject ? asString(modelObject.providerID) : undefined);
 
       if (model && model.length <= 200) {
-        // The active model changes even when its identity was already reported.
-        currentModel = model;
-        currentProvider = provider ?? null;
-        const key = `${provider ?? ''}/${model}`;
-        if (!seenModels.has(key)) {
-          seenModels.add(key);
-          events.push({ kind: 'model', model, source: 'reported', ...(provider ? { provider } : {}) });
+        // A generic "auto" label must not overwrite or obscure a concrete model already reported.
+        if (!(isAutoModel(model) && currentModel !== null && !isAutoModel(currentModel))) {
+          // The active model changes even when its identity was already reported.
+          currentModel = model;
+          currentProvider = provider ?? null;
+          const key = `${provider ?? ''}/${model}`;
+          if (!seenModels.has(key)) {
+            seenModels.add(key);
+            events.push({ kind: 'model', model, source: 'reported', ...(provider ? { provider } : {}) });
+          }
         }
       }
 
@@ -96,8 +102,11 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
         }
         // Every model named in modelUsage is reported, even without a run total.
         const modelUsage = asRecord(record.modelUsage);
-        for (const name of modelUsage ? Object.keys(modelUsage) : []) {
+        const names = modelUsage ? Object.keys(modelUsage) : [];
+        const concreteKnown = (currentModel !== null && !isAutoModel(currentModel)) || names.some(name => name && !isAutoModel(name));
+        for (const name of names) {
           if (!name || name.length > 200 || seenModels.has(`/${name}`)) continue;
+          if (isAutoModel(name) && concreteKnown) continue;
           seenModels.add(`/${name}`);
           events.push({ kind: 'model', model: name, source: 'reported' });
         }
@@ -113,6 +122,33 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
     });
     return [...events, ...parsed];
   };
+}
+
+/**
+ * The concrete model the CLI actually reported, for `run.reportedModel`. Prefers a
+ * display name (Qwen3.8-Flash) over an internal id (dfmodel/qfmodel) and never
+ * returns the generic "auto"/"unknown" labels. The selection only breaks ties
+ * between equally concrete reports; a differing report is surfaced, not masked.
+ */
+export function reportedConcreteModel(events: readonly FleetEvent[], selectedModel?: string | null): string | null {
+  const names: string[] = [];
+  const add = (value: unknown): void => {
+    if (typeof value !== 'string') return;
+    const name = value.trim();
+    if (!name || /^(?:auto|unknown)$/i.test(name) || names.includes(name)) return;
+    names.push(name);
+  };
+  for (const event of events) {
+    if (event.kind === 'model' && event.source === 'reported') add(event.model);
+    else if (event.kind === 'usage') add(event.model);
+  }
+  const concrete = names.filter(name => !/^(?:q\w*model|dfmodel)$/i.test(name));
+  const pool = concrete.length ? concrete : names;
+  if (selectedModel && selectedModel.trim()) {
+    const match = pool.find(name => name.toLowerCase() === selectedModel.trim().toLowerCase());
+    if (match) return match;
+  }
+  return pool[0] ?? null;
 }
 
 /** Last explicit model flag wins; a configured value is distinct from a report. */

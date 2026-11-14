@@ -1,8 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { listAgentModels } from '../../server/model-list.js';
+import { dshDefaultModel, listAgentModels } from '../../server/model-list.js';
 import { opencodeNoMcpEnv } from '../../server/adapters/opencode.js';
 import { cleanupProcessTree } from '../../server/process.js';
 
@@ -13,11 +16,31 @@ vi.mock('node:child_process', async () => ({
 vi.mock('../../server/adapters/opencode.js', () => ({ opencodeNoMcpEnv: vi.fn() }));
 vi.mock('../../server/process.js', () => ({ cleanupProcessTree: vi.fn() }));
 
+const dirs: string[] = [];
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(opencodeNoMcpEnv).mockReturnValue({ OPENCODE_CONFIG_CONTENT: '{"mcp":{"fixture":{"enabled":false}}}' });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function tempHome(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fleet-model-list-'));
+  dirs.push(dir);
+  vi.stubEnv('FLEET_DATA_DIR', dir);
+  vi.stubEnv('DSH_HOME', path.join(dir, 'dsh'));
+  return dir;
+}
+function writeHeadlessProfile(dir: string, yaml: string): void {
+  const headless = path.join(dir, 'dsh', 'profiles', 'headless');
+  mkdirSync(headless, { recursive: true });
+  writeFileSync(path.join(headless, 'cordis.patch.yml'), yaml);
+}
+function dshListing(payload: unknown, error: Error | null = null) {
+  vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
+    queueMicrotask(() => (args.at(-1) as Function)(error, typeof payload === 'string' ? payload : JSON.stringify(payload), ''));
+    return { pid: 12345 };
+  }) as typeof execFile);
+}
 
 function listing(error: Error | null = null) {
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
@@ -120,3 +143,48 @@ test('native cleanup finds a surviving child after the launcher exited and leave
     if (orphan && isAlive(orphan)) process.kill(orphan);
   }
 }, 15_000);
+
+test('dshDefaultModel reads the headless profile even when bin is empty (#14)', async () => {
+  const dir = tempHome();
+  writeHeadlessProfile(dir, '- id: agent-default-model\n  provider: tokenharbor\n  model: deepseek-v4.1-flash:free\n');
+  expect(await dshDefaultModel('')).toBe('tokenharbor/deepseek-v4.1-flash:free');
+  expect(await dshDefaultModel()).toBe('tokenharbor/deepseek-v4.1-flash:free');
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+test('dshDefaultModel falls back to the first catalog route when the profile is unconfigured (#14)', async () => {
+  tempHome();
+  dshListing({ items: [{ id: 'provider-a/model', label: 'A' }, { id: 'provider-b/model', label: 'B' }] });
+  expect(await dshDefaultModel('C:\\bin\\DeepSeek Harness.exe')).toBe('provider-a/model');
+});
+
+test('dshDefaultModel uses the curated fallback when the CLI is unavailable (#14)', async () => {
+  tempHome();
+  dshListing('', new Error('spawn failed'));
+  expect(await dshDefaultModel('C:\\bin\\DeepSeek Harness.exe')).toBe('tokenharbor/deepseek-v4.1-flash:free');
+});
+
+test('listAgentModels serves a curated unverified DSH catalog on a clean install (#14)', async () => {
+  tempHome();
+  dshListing('', new Error('Missing executable'));
+  const result = await listAgentModels('dsh', 'C:\\clean\\DeepSeek Harness.exe', { refresh: true });
+  expect(result.verified).toBe(false);
+  expect(result.ids.length).toBeGreaterThan(0);
+  expect(result.ids[0]).toMatchObject({ id: 'tokenharbor/deepseek-v4.1-flash:free' });
+});
+
+test('listAgentModels keeps mocked DSH CLI results authoritative over the curated fallback (#14)', async () => {
+  tempHome();
+  dshListing({ items: [{ id: 'local-test/code', label: 'Local Code' }] });
+  expect(await listAgentModels('dsh', 'C:\\mocked\\DeepSeek Harness.exe', { refresh: true }))
+    .toMatchObject({ verified: true, ids: [{ id: 'local-test/code', label: 'Local Code' }] });
+});
+
+test('a stale DSH catalog is retained unverified instead of the curated fallback (#14)', async () => {
+  tempHome();
+  dshListing({ items: [{ id: 'provider/old' }] });
+  await listAgentModels('dsh', 'C:\\stale\\DeepSeek Harness.exe', { refresh: true });
+  dshListing('', new Error('timeout'));
+  expect(await listAgentModels('dsh', 'C:\\stale\\DeepSeek Harness.exe', { refresh: true }))
+    .toMatchObject({ verified: false, ids: [{ id: 'provider/old' }] });
+});
