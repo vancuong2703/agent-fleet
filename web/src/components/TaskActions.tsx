@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 
-import type { CommandPolicy, Run, Task } from '../../../shared/types.js';
+import type { CommandPolicy, MergeResult, Run, Task } from '../../../shared/types.js';
 import type { AgentModelList } from '../../../shared/model-data.js';
+import { parseDurationMinutes } from '../../../shared/run-diagnostics.js';
 import { api } from '../api.js';
 import { mergeErrorMessage, needsForceMerge, taskActions } from '../store.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -44,6 +45,10 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const [retryModelsLoading, setRetryModelsLoading] = useState(false);
   const [retryModelsError, setRetryModelsError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dirtyResult, setDirtyResult] = useState<{ ok: false; reason: 'dirty'; files?: string[]; message?: string; overlapping?: string[] } | null>(null);
+  const [triedAllowDirty, setTriedAllowDirty] = useState(false);
+  const [retryTimeout, setRetryTimeout] = useState('');
+  const [retryAllowedReadDirs, setRetryAllowedReadDirs] = useState('');
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -58,6 +63,10 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     setPending(null);
     setMenuOpen(false);
     setMessage(null);
+    setDirtyResult(null);
+    setTriedAllowDirty(false);
+    setRetryTimeout(run?.timeoutMin ? `${run.timeoutMin}m` : '');
+    setRetryAllowedReadDirs((run?.allowedReadDirs ?? []).join('\n'));
     setRetryPolicy(run?.commandPolicy ?? 'ask');
     setRetryAllowed((run?.allowedCommands ?? []).join('\n'));
     setResumeSession(true);
@@ -81,7 +90,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   useEffect(() => {
     let active = true;
     setMergeDiff(null);
-    if (task.status === 'review' || task.status === 'done') void api.diff(task.id).then(
+    if (['review', 'done', 'failed', 'timeout', 'quota'].includes(task.status)) void api.diff(task.id).then(
       diff => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: diff.files.length, failed: false }); },
       () => { if (active) setMergeDiff({ taskId: task.id, runId: run?.id, count: null, failed: true }); },
     );
@@ -126,10 +135,23 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     }
   };
 
-  const merge = (force = false): Promise<void> =>
+  const merge = (force = false, allowDirtyUnrelated = false): Promise<void> =>
     invoke(async () => {
-      const result = await api.merge(task.id, force ? { force: true } : undefined);
-      if (!result.ok) setMessage(mergeErrorMessage(result, baseBranch));
+      setDirtyResult(null);
+      const result = await api.merge(task.id, {
+        ...(force ? { force: true } : {}),
+        ...(allowDirtyUnrelated ? { allowDirtyUnrelated: true } : {}),
+      });
+      if (!result.ok) {
+        if (result.reason === 'dirty') {
+          setDirtyResult({ ...result, reason: 'dirty' });
+          setTriedAllowDirty(allowDirtyUnrelated);
+        }
+        setMessage(mergeErrorMessage(result, baseBranch));
+      } else {
+        setDirtyResult(null);
+        setTriedAllowDirty(false);
+      }
     });
 
   // A live agent must stop before the user takes the worktree over; a finished
@@ -141,7 +163,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
 
   const confirm = (() => {
     if (pending === 'merge') {
-      const force = needsForceMerge(run);
+      const force = needsForceMerge(run) || ['failed', 'timeout', 'quota'].includes(task.status);
       return {
         title: force ? t('Merge anyway?', 'Vẫn merge?') : t('Merge this branch?', 'Merge nhánh này?'),
         message: force
@@ -193,7 +215,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               {task.status === 'running' ? t('Take over terminal', 'Tiếp quản terminal') : t('Open CLI', 'Mở terminal')}
             </button>
           )}
-          {['review', 'done', 'merged', 'failed', 'timeout', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
+          {['review', 'done', 'merged', 'failed', 'timeout', 'quota', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
           {actions.includes('discard') && <div className="task-overflow">
             <button ref={menuButton} type="button" className="action-btn task-overflow-trigger" aria-label="Thao tác khác" title="Thao tác khác" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={busy}
               onClick={() => setMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMenuOpen(true); } }}>
@@ -243,20 +265,54 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
         </div>
       </div>
       {actions.includes('merge') && mergeDisabledReason && <div className="task-merge-help"><span id={mergeReasonId} role="tooltip">{mergeDisabledReason}</span>{currentDiff?.failed && !busy && <button type="button" className="text-button" onClick={() => setDiffRevision(value => value + 1)}>Tải lại thay đổi</button>}</div>}
-      {message !== null && <p className="action-message" role="alert">{message}</p>}
+      {message !== null && (
+        <div className="action-message-box" role="alert">
+          <p className="action-message">{message}</p>
+          {dirtyResult && !triedAllowDirty && (
+            <div className="dirty-merge-actions" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="action-btn action-sm"
+                disabled={busy}
+                onClick={() => {
+                  const force = needsForceMerge(run) || ['failed', 'timeout', 'quota'].includes(task.status);
+                  void merge(force, true);
+                }}
+              >
+                {t('Merge ignoring unrelated files', 'Merge bỏ qua file không liên quan')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {retryOpen && (
         <form
           className="retry-form"
           onSubmit={(event) => {
             event.preventDefault();
+            let parsedTimeout: number | undefined;
+            if (retryTimeout.trim()) {
+              const val = parseDurationMinutes(retryTimeout.trim());
+              if (val === null) {
+                setMessage(t('Invalid timeout duration (e.g. 45m, 1h)', 'Thời gian giới hạn không hợp lệ (vd: 45m, 1h)'));
+                return;
+              }
+              parsedTimeout = val;
+            }
             const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+            const allowedReadDirs = retryAllowedReadDirs.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
             void invoke(async () => {
               await api.retry(task.id, {
                 note: retryNote,
                 resumeSession: run?.sessionId ? resumeSession : false,
                 ...(retryModel ? { model: retryModel } : {}),
                 reasoningEffort: retryEffort,
-                ...(task.agent === 'agy' ? { commandPolicy: retryPolicy, ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}) } : {})
+                ...(parsedTimeout !== undefined ? { timeoutMin: parsedTimeout } : {}),
+                ...(task.agent === 'agy' ? {
+                  commandPolicy: retryPolicy,
+                  ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}),
+                  ...(allowedReadDirs.length > 0 ? { allowedReadDirs } : {}),
+                } : {})
               });
               setRetryOpen(false);
             });
@@ -274,6 +330,19 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               required
               rows={2}
               onChange={(event) => setRetryNote(event.target.value)}
+            />
+          </div>
+          <div className="field-card">
+            <div className="field-card-head">
+              <label htmlFor="retry-timeout-input" className="field-card-label">{t('Timeout (optional)', 'Thời gian giới hạn (tuỳ chọn)')}</label>
+            </div>
+            <input
+              id="retry-timeout-input"
+              aria-label={t('Timeout (optional)', 'Thời gian giới hạn (tuỳ chọn)')}
+              value={retryTimeout}
+              onChange={(event) => setRetryTimeout(event.target.value)}
+              placeholder={t('Default (e.g. 45m)', 'Mặc định (vd: 45m)')}
+              spellCheck={false}
             />
           </div>
           {run?.sessionId && (
@@ -313,6 +382,18 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
                   />
                 </div>
               )}
+              <div className="field-card" style={{ marginTop: 8 }}>
+                <div className="field-card-head">
+                  <label htmlFor="retry-allowed-read-dirs" className="field-card-label">{t('Extra read directories (one per line)', 'Thư mục đọc thêm (mỗi dòng 1 đường dẫn)')}</label>
+                </div>
+                <textarea
+                  id="retry-allowed-read-dirs"
+                  rows={2}
+                  value={retryAllowedReadDirs}
+                  onChange={(event) => setRetryAllowedReadDirs(event.target.value)}
+                  placeholder={'C:\\docs\nC:\\shared-data'}
+                />
+              </div>
               <p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p>
             </div>
           )}

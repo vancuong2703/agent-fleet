@@ -33,6 +33,7 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'fleet-model-select-'));
   vi.stubEnv('FLEET_DATA_DIR', root);
   vi.stubEnv('CODEX_HOME', root);
+  vi.stubEnv('DSH_HOME', root);
   vi.mocked(execFile).mockReset();
   cliOutput('', new Error('Stubbed CLI unavailable'));
 });
@@ -110,6 +111,20 @@ test.each(['qodercli', 'dsh'] as const)('%s reasoning API validates exact model 
     const retry = await h.post(`/api/tasks/${id}/retry`, { note: 'retain thinking' });
     expect(retry.statusCode).toBe(200);
     expect(retry.json()).toMatchObject({ model, reasoningEffort: 'off' });
+  } finally { await h.close(); }
+});
+
+test('DSH reasoning API accepts blank model and resolves default catalog model', async () => {
+  const h = await harness('dsh');
+  cliOutput(JSON.stringify({ items: [{ id: 'provider/default-dsh', reasoningLevels: ['low', 'high'], reasoningDefault: 'low' }] }));
+  try {
+    const blank = await h.app.inject({ url: '/api/agents/dsh/reasoning?model=', headers: h.headers });
+    expect(blank.statusCode).toBe(200);
+    expect(blank.json()).toMatchObject({ levels: ['low', 'high'], current: 'low' });
+
+    const models = await h.app.inject({ url: '/api/agents/dsh/models', headers: h.headers });
+    expect(models.statusCode).toBe(200);
+    expect(models.json().defaultModel).toBe('provider/default-dsh');
   } finally { await h.close(); }
 });
 

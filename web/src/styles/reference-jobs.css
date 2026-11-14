@@ -77,6 +77,10 @@ table.jobs td { padding: 10px 6px; vertical-align: middle; overflow: hidden; }
 .job-id, .job-when, .job-sep, .job-tokens { flex: none; }
 .job-plan, .job-model { flex: 0 1 auto; min-width: 0; }
 .job-model { flex: 1 1 60px; }
+.job-model.is-mismatch { color: var(--warn); font-weight: 600; }
+.model-mismatch { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.model-mismatch .model-actual { font-weight: 700; color: var(--ink); }
+.branch-diff { color: var(--warn); font-weight: 600; }
 .status-cell { white-space: nowrap; }
 .run-result {
   display: inline-flex; align-items: center; gap: 3px; margin-left: 5px;

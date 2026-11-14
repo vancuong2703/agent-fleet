@@ -1,5 +1,6 @@
 import type {
   AgentId,
+  DepsMode,
   DiffFile,
   MergeResult,
   Plan,
@@ -123,6 +124,7 @@ export const api = {
     name: string;
     repoPath: string;
     baseBranch?: string;
+    depsMode?: DepsMode;
   }): Promise<Plan> => request('/api/plans', jsonInit('POST', body)),
 
   tasks: (filter?: { planId?: string; status?: TaskStatus }): Promise<Task[]> =>
@@ -137,6 +139,10 @@ export const api = {
     allowedCommands?: string[];
     model?: string;
     reasoningEffort?: string | null;
+    depsMode?: DepsMode;
+    timeoutMin?: number;
+    allowedReadDirs?: string[];
+    retryOnQuota?: boolean;
   }): Promise<Task> => request('/api/tasks', jsonInit('POST', body)),
   task: (id: string): Promise<TaskResult> => request(`/api/tasks/${id}`),
   runs: (id: string): Promise<Run[]> => request(`/api/tasks/${id}/runs`),
@@ -163,17 +169,36 @@ export const api = {
   ): Promise<StoredEvent[]> => request(`/api/runs/${runId}/events${query(options)}`),
   diff: (id: string): Promise<DiffResult> => request(`/api/tasks/${id}/diff`),
 
-  wait: (ids: string[], timeoutMs: number): Promise<TaskResult[]> =>
-    request('/api/wait', jsonInit('POST', { ids, timeoutMs })),
-  retry: (id: string, body: { agent?: AgentId; note: string; commandPolicy?: 'ask' | 'check-only' | 'auto'; allowedCommands?: string[]; resumeSession?: boolean; model?: string; reasoningEffort?: string | null }): Promise<Run> =>
+  wait: (ids: string[], timeoutMs: number, options?: { any?: boolean } | boolean): Promise<TaskResult[]> => {
+    const any = typeof options === 'boolean' ? options : options?.any;
+    return request('/api/wait', jsonInit('POST', { ids, timeoutMs, ...(typeof any === 'boolean' ? { any } : {}) }));
+  },
+  retry: (id: string, body: {
+    agent?: AgentId;
+    note: string;
+    commandPolicy?: 'ask' | 'check-only' | 'auto';
+    allowedCommands?: string[];
+    resumeSession?: boolean;
+    model?: string;
+    reasoningEffort?: string | null;
+    timeoutMin?: number;
+    allowedReadDirs?: string[];
+    retryOnQuota?: boolean;
+  }): Promise<Run> =>
     request(`/api/tasks/${id}/retry`, jsonInit('POST', body)),
   stop: (id: string): Promise<void> => request(`/api/tasks/${id}/stop`, jsonInit('POST')),
   takeover: (id: string): Promise<void> =>
     request(`/api/tasks/${id}/takeover`, jsonInit('POST')),
   markDone: (id: string): Promise<void> =>
     request(`/api/tasks/${id}/done`, jsonInit('POST')),
-  merge: (id: string, options?: { force?: boolean }): Promise<MergeResult> =>
-    request(`/api/tasks/${id}/merge`, jsonInit('POST', options?.force ? { force: true } : {})),
+  merge: (id: string, options?: { force?: boolean; allowDirtyUnrelated?: boolean }): Promise<MergeResult> =>
+    request(
+      `/api/tasks/${id}/merge`,
+      jsonInit('POST', {
+        ...(options?.force ? { force: true } : {}),
+        ...(options?.allowDirtyUnrelated ? { allowDirtyUnrelated: true } : {}),
+      }),
+    ),
   discard: (id: string): Promise<void> =>
     request(`/api/tasks/${id}/discard`, jsonInit('POST')),
 

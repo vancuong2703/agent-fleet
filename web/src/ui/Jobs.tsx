@@ -19,6 +19,7 @@ import { UNKNOWN_GROUP_ID, groupJobs, type JobGroup } from './job-groups.js';
 import { TokenTab } from './TokenTab.js';
 import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
 import { summarizeFiles, type TaskFileCount } from '../../../shared/file-counts.js';
+import { modelDisplaySummary } from '../../../shared/run-diagnostics.js';
 import { runOutcomeChip, statusTone } from '../store.js';
 
 const EMPTY_RUNS: Run[] = [];
@@ -41,7 +42,7 @@ const COLLAPSED_GROUPS_KEY = 'fleet.jobs.collapsedGroups';
 const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'quota', 'interrupted', 'discarded'];
 const GROUP_STATUS_LABELS: Record<TaskStatus, [en: string, vi: string]> = {
   running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
-  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], quota: ['quota', 'hết hạn mức'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
+  merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], quota: ['quota', 'hết quota'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
 };
 
 function readGrouping(): boolean {
@@ -103,8 +104,13 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = tr
   const totalTokens = usage?.totalTokens ?? null;
   const measured = usage?.measured === true;
   const tokenText = totalTokens === null ? '—' : `${measured ? '≈' : ''}${compact(totalTokens)} token`;
-  const model = latest?.model ?? usage?.model ?? '—';
+  const modelsFromUsage = usage?.model ? [usage.model] : undefined;
+  const summary = latest ? modelDisplaySummary(latest, modelsFromUsage) : null;
+  const model = summary?.label || latest?.model || usage?.model || '—';
   const effort = latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || null);
+  const modelDisplay = summary?.mismatch && summary.requested && summary.actual
+    ? `${summary.requested} → ${t('actual: ', 'thật: ')}${summary.actual}`
+    : model;
   const running = entry.status === 'running';
   // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
   const assigned = assignedAt(entry.createdAt, now ?? Date.now());
@@ -115,9 +121,9 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = tr
     </td>
     <td className="job-name">
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
-      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${model} · thinking ${effort ?? t('CLI default', 'mặc định CLI')} · ${tokenText}`}>
+      <span className="cellsub job-meta" title={`${entry.id} · ${planName ?? '—'} · ${assigned} · ${runText} · ${modelDisplay} · thinking ${effort ?? t('CLI default', 'mặc định CLI')} · ${tokenText}`}>
         {/* Model first so a narrow list never clips it; the batch header already names the plan when grouped. */}
-        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className="job-model" title={model}>{model}</span><span className="job-thinking" title={t("Thinking level", "Mức thinking")}> · thinking {effort ?? t("CLI default", "mặc định CLI")}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
+        <span className="job-id">{entry.id}</span><span className="job-sep">·</span><span className={`job-model${summary?.mismatch ? ' is-mismatch' : ''}`} title={summary?.mismatch && summary.requested && summary.actual ? t(`Model mismatch: requested ${summary.requested}, actual ${summary.actual}`, `Lệch model: yêu cầu ${summary.requested}, thực tế ${summary.actual}`) : model}>{modelDisplay}</span><span className="job-thinking" title={t("Thinking level", "Mức thinking")}> · thinking {effort ?? t("CLI default", "mặc định CLI")}</span><span className="job-sep">·</span><span className="job-tokens">{tokenText}</span>{showPlan && <><span className="job-sep">·</span><span className="job-plan">{planName ?? '—'}</span></>}<span className="job-sep job-time-inline">·</span><span className="job-when job-time-inline">{assigned} · {runText}</span>
       </span>
     </td>
     <td className="status-cell">
@@ -299,6 +305,9 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   const taskObservation = latest ? observationByRun.get(latest.id) : undefined;
   const pageError = error && errorCode === 'db_corrupt' ? `${error} ${t('Run `fleet db check` to inspect the database.', 'Chạy `fleet db check` để kiểm tra cơ sở dữ liệu.')}` : error;
   const countText = loaded ? `${visible.length} / ${tasks.length}` : '— / —';
+  const detailUsage = task ? usageFor(task.id) : undefined;
+  const detailSummary = task && latest ? modelDisplaySummary(latest, detailUsage?.model ? [detailUsage.model] : undefined) : null;
+  const detailModel = detailSummary?.label || latest?.model || detailUsage?.model || '—';
   const renderJob = (entry: Task, groupColor?: string) => {
     const entryLatest = state.runsByTask[entry.id]?.at(-1);
     const stalled = entry.status === 'running' && entryLatest !== undefined && progressOf(observationByRun.get(entryLatest.id)?.silentForMs).kind === 'stalled';
@@ -343,10 +352,14 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
       <div className="detail-top">
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
-        <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span></p>
-        <p className="model-chip" title={`${agentNames[task.agent]} · ${latest?.model ?? '—'}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span><code>{latest?.model ?? '—'}</code><span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
+        <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span>{task.actualBranch && task.actualBranch !== task.branch && <span className="branch-diff" title={t(`Agent worked on branch ${task.actualBranch} (expected ${task.branch})`, `Agent làm việc trên nhánh ${task.actualBranch} (dự kiến ${task.branch})`)}> · <span className="branch-warning-text">{task.actualBranch}</span></span>}</p>
+        <p className="model-chip" title={`${agentNames[task.agent]} · ${detailSummary?.mismatch ? `${detailSummary.requested} -> thật: ${detailSummary.actual}` : detailModel}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span>{detailSummary?.mismatch && detailSummary.requested && detailSummary.actual ? <code className="model-mismatch"><span>{detailSummary.requested}</span> → <span className="model-actual" title={t('Actual model used', 'Model thực tế được dùng')}>{t('actual: ', 'thật: ')}{detailSummary.actual}</span></code> : <code>{detailModel}</code>}<span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
         <div className="detail-title"><h2>{task.title}</h2><Status task={task} /><RunResultChip task={task} run={latest} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
+        {latest?.quotaResetText && <div className="banner banner-warn quota-reset-banner" role="status"><Icon name="warning" size={14} /><span>{t(`Quota resets at: ${latest.quotaResetText}`, `Hạn mức mở lại: ${latest.quotaResetText}`)}</span></div>}
+        {latest?.branchWarning && <div className="banner banner-warn branch-warning-banner" role="alert"><Icon name="warning" size={14} /><span>{latest.branchWarning}</span></div>}
+        {task.actualBranch && task.actualBranch !== task.branch && !latest?.branchWarning && <div className="banner banner-warn branch-warning-banner" role="alert"><Icon name="warning" size={14} /><span>{t(`Branch mismatch: expected ${task.branch}, agent worked on ${task.actualBranch}`, `Lệch nhánh: dự kiến ${task.branch}, agent làm việc trên ${task.actualBranch}`)}</span></div>}
+        {latest?.wipCommitted && <div className="banner banner-warn wip-committed-banner" role="status"><Icon name="info" size={14} /><span>{t('Saved WIP commit on timeout', 'Đã lưu WIP khi timeout')}</span></div>}
         {task.status === 'running' && <ProgressLine row={taskObservation} />}
         <JobCheck run={latest} /><TaskActions key={task.id} task={task} run={latest} baseBranch={plan?.baseBranch ?? ''} terminalHeight={320} onTerminalHeight={() => {}} />
       </div>

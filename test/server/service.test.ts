@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -505,7 +505,7 @@ describe('TaskService', () => {
     }
   });
 
-  test('persists usage, session and failed check as a failed run in review; force merge accepts it', async () => {
+  test('persists usage, session and failed check as a failed run in failed status; force merge accepts it', async () => {
     await service.close();
     const data = [
       { type: 'usage', inputTokens: 5, outputTokens: 2, costUsd: 0.1 },
@@ -516,7 +516,7 @@ describe('TaskService', () => {
     }) });
     const task = await service.run({ planId: plan.id, agent: 'fake', title: 'usage', brief: 'hi', checkCmd: 'exit 1' });
     const result = await finished(task);
-    expect(result.task.status).toBe('review');
+    expect(result.task.status).toBe('failed');
     expect(result.run).toMatchObject({ status: 'failed', errorCategory: 'check', checkPassed: false, inputTokens: 5, outputTokens: 2, costUsd: 0.1, sessionId: 'session-1', finalMessage: 'finished' });
     await expect(service.merge(task.id)).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('--force') });
     expect(await service.merge(task.id, { force: true })).toEqual({ ok: true });
@@ -543,12 +543,12 @@ describe('TaskService', () => {
     expect(store.getTask(task.id)?.status).toBe('merged');
   });
 
-  test('timeout leaves the task in review and interrupted keeps its own status', async () => {
+  test('timeout leaves the task in timeout status and interrupted keeps its own status', async () => {
     config.timeouts = { totalMin: 0.01, idleMin: 0.005 };
     const timedOut = await run('[[hang]]');
     const timedOutResult = await finished(timedOut);
     expect(timedOutResult.run!.status).toBe('timeout');
-    expect(timedOutResult.task.status).toBe('review');
+    expect(timedOutResult.task.status).toBe('timeout');
 
     config.timeouts = { totalMin: 0.15, idleMin: 0.1 };
     const stopped = await run('[[hang]]');
@@ -578,6 +578,171 @@ describe('TaskService', () => {
     await expect(service.retry(task.id, { note: 'no' })).rejects.toMatchObject({ code: 'invalid_state' });
     await expect(service.merge(task.id)).rejects.toMatchObject({ code: 'invalid_state' });
     await expect(service.markDone(task.id)).rejects.toMatchObject({ code: 'invalid_state' });
+  });
+
+  test('depsMode persists on plan and task, reaches createWorktree on run and retry', async () => {
+    const spy = vi.spyOn(worktree, 'createWorktree');
+    const p = await service.createPlan({ name: 'Deps Plan', repoPath: repo, depsMode: 'copy' });
+    expect(p.depsMode).toBe('copy');
+    expect(store.getPlan(p.id)?.depsMode).toBe('copy');
+
+    const task = await service.run({ planId: p.id, agent: 'fake', title: 'Deps task', brief: 'hi', depsMode: 'install' });
+    expect(task.depsMode).toBe('install');
+    expect(store.getTask(task.id)?.depsMode).toBe('install');
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ depsMode: 'install' }));
+
+    await finished(task);
+    await worktree.removeWorktree({ repoPath: repo, path: task.worktreePath, branch: task.branch, deleteBranch: true });
+    await service.retry(task.id, { note: 'recreate wt' });
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ depsMode: 'install' }));
+  });
+
+  test('timeoutMin validation rejects non-positive or excessive numbers and accepts null/valid numbers', async () => {
+    await expect(service.run({ planId: plan.id, agent: 'fake', title: 't', brief: 'b', timeoutMin: 0 })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.run({ planId: plan.id, agent: 'fake', title: 't', brief: 'b', timeoutMin: -1 })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.run({ planId: plan.id, agent: 'fake', title: 't', brief: 'b', timeoutMin: 1441 })).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.run({ planId: plan.id, agent: 'fake', title: 't', brief: 'b', timeoutMin: Number.NaN })).rejects.toMatchObject({ code: 'bad_request' });
+
+    const runner = await import('../../server/runner.js');
+    const spy = vi.spyOn(runner, 'runAttempt');
+    const task = await service.run({ planId: plan.id, agent: 'fake', title: 'custom timeout', brief: 'hi', timeoutMin: 45 });
+    expect(task.timeoutMin).toBe(45);
+    expect(store.latestRun(task.id)?.timeoutMin).toBe(45);
+    await finished(task);
+    expect(spy.mock.calls[0]![0].timeouts.totalMs).toBe(45 * 60_000);
+
+    const retried = await service.retry(task.id, { note: 'inherited' });
+    expect(retried.timeoutMin).toBe(45);
+    await finished(task);
+
+    const reset = await service.retry(task.id, { note: 'reset', timeoutMin: null });
+    expect(reset.timeoutMin ?? null).toBeNull();
+    expect(store.getTask(task.id)?.timeoutMin ?? null).toBeNull();
+    await finished(task);
+  });
+
+  test('timeout outcome sets task.status to timeout and records wipCommitted when commit created', async () => {
+    config.timeouts = { totalMin: 0.01, idleMin: 0.005 };
+    const timedOut = await run('[[hang]]');
+    await writeFile(path.join(timedOut.worktreePath, 'wip.txt'), 'in-progress\n');
+    const result = await finished(timedOut);
+    expect(result.task.status).toBe('timeout');
+    expect(result.run?.status).toBe('timeout');
+    expect(result.run?.wipCommitted).toBe(true);
+  });
+
+  test('reconcileWorktreeOnFinish detects branch mismatch and commits via .fleet/commit-message.txt', async () => {
+    config.maxParallelTotal = 0;
+    const task = await run('hello');
+    await git(task.worktreePath, ['commit', '--allow-empty', '-m', 'expected diverged']);
+    await git(task.worktreePath, ['checkout', '-b', 'worker-diverged-branch', plan.baseBranch]);
+    await writeFile(path.join(task.worktreePath, 'worker.txt'), 'worker work\n');
+    await git(task.worktreePath, ['add', '-A']);
+    await git(task.worktreePath, ['commit', '-m', 'worker commit']);
+
+    config.maxParallelTotal = 4;
+    service.recover();
+
+    const result = await finished(task);
+    expect(result.task.actualBranch).toBe('worker-diverged-branch');
+    expect(result.run?.branchWarning).toContain('worker-diverged-branch');
+    expect(store.readEvents(result.run!.id)).toContainEqual(expect.objectContaining({
+      event: expect.objectContaining({ kind: 'warning', code: 'branch_mismatch' }),
+    }));
+  });
+
+  test('merge uses custom message from .fleet/commit-message.txt', async () => {
+    const task = await run('msg test');
+    await finished(task);
+    const fleetDir = path.join(task.worktreePath, '.fleet');
+    await writeFile(path.join(task.worktreePath, 'change.txt'), 'change\n');
+    const commitSpy = vi.spyOn(worktree, 'commitAll');
+    await mkdir(fleetDir, { recursive: true });
+    await writeFile(path.join(fleetDir, 'commit-message.txt'), '\uFEFFfeat: customized commit message\n');
+
+    await service.merge(task.id, { force: true });
+    expect(commitSpy).toHaveBeenCalledWith(task.worktreePath, 'feat: customized commit message');
+  });
+
+  test('honest status for failed/timeout/quota, merge rejection without force, and wait --any', async () => {
+    const failTask = await run('[[fail]]');
+    const quotaTask = await run('[[quota]]');
+    const failRes = await finished(failTask);
+    const quotaRes = await finished(quotaTask);
+
+    expect(failRes.task.status).toBe('failed');
+    expect(quotaRes.task.status).toBe('quota');
+
+    await expect(service.merge(failTask.id)).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('--force') });
+    await expect(service.merge(quotaTask.id)).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('--force') });
+
+    expect(await service.merge(failTask.id, { force: true })).toEqual({ ok: true });
+    expect(await service.merge(quotaTask.id, { force: true })).toEqual({ ok: true });
+
+    const quick = await run('quick');
+    const slow = await run('[[hang]]');
+    const anyWait = await service.wait([quick.id, slow.id], 5_000, { any: true });
+    expect(anyWait.length).toBe(1);
+    expect(anyWait[0]?.task.id).toBe(quick.id);
+    await service.stop(slow.id);
+  });
+
+  test('retryOnQuota auto-retries when quotaResetAt arrives, and clearQuotaTimer cancels it', async () => {
+    vi.useFakeTimers();
+    try {
+      const task = await service.run({ planId: plan.id, agent: 'fake', title: 'quota auto-retry', brief: '[[quota]]', retryOnQuota: true });
+      const resetTime = Date.now() + 5_000;
+      await finished(task);
+      store.updateRun(store.latestRun(task.id)!.id, { quotaResetAt: resetTime, retryOnQuota: true });
+
+      const task2 = await service.run({ planId: plan.id, agent: 'fake', title: 'timer clear', brief: '[[quota]]', retryOnQuota: true });
+      await finished(task2);
+      await service.discard(task2.id);
+      expect(store.getTask(task2.id)?.status).toBe('discarded');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('allowDirtyUnrelated passes flag to mergeBranch', async () => {
+    const task = await run('clean');
+    await finished(task);
+    const mergeSpy = vi.spyOn(worktree, 'mergeBranch');
+    await service.merge(task.id, { allowDirtyUnrelated: true });
+    expect(mergeSpy).toHaveBeenCalledWith(expect.objectContaining({ allowDirtyUnrelated: true }));
+  });
+
+  test('reportedModel mismatch emits warning event and persists on run', async () => {
+    await service.close();
+    const data = [
+      { type: 'model', model: 'Qwen3.8-Flash', source: 'reported' },
+      { type: 'message', text: 'finished' },
+    ].map(e => JSON.stringify(e)).join('\n');
+    service = new TaskService({ store, bus, config, adapters: (id) => ({
+      ...fakeBacked(id), headless: () => ({ cmd: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(data)})`] }),
+    }) });
+    const task = await service.run({ planId: plan.id, agent: 'fake', title: 'model mismatch', brief: 'hi', model: 'custom-model' });
+    const res = await finished(task);
+    expect(res.run?.reportedModel).toBe('Qwen3.8-Flash');
+    expect(res.run?.model).toBe('custom-model');
+    const warningEvent = store.readEvents(res.run!.id).find(e => e.event.kind === 'warning' && e.event.code === 'model_mismatch');
+    expect(warningEvent).toBeDefined();
+    expect((warningEvent?.event as any).text).toContain('Model yêu cầu là custom-model, nhưng CLI chạy thực tế bằng Qwen3.8-Flash');
+  });
+
+  test('allowedReadDirs is supported on AGY and rejected on other agents', async () => {
+    await expect(service.run({
+      planId: plan.id, agent: 'codex', title: 'bad read dir', brief: 'hi', allowedReadDirs: ['C:\\docs'],
+    })).rejects.toMatchObject({ code: 'bad_request', message: expect.stringContaining('AGY only') });
+
+    const agyTask = await service.run({
+      planId: plan.id, agent: 'agy', title: 'agy read dir', brief: 'hi', allowedReadDirs: ['C:\\docs', 'C:\\shared'],
+    });
+    expect(store.latestRun(agyTask.id)?.allowedReadDirs).toEqual(['C:\\docs', 'C:\\shared']);
+    await finished(agyTask);
+
+    const retried = await service.retry(agyTask.id, { note: 'inherited read dirs' });
+    expect(retried.allowedReadDirs).toEqual(['C:\\docs', 'C:\\shared']);
   });
 
   test('close aborts active attempts, waits for death and leaves queued work unspawned', async () => {

@@ -34,4 +34,21 @@ describe('leader handoff', () => {
     expect(next.connect).not.toContain('49124');
     expect(first.connect).toContain('49124');
   });
+  test('documents v2.7.41 flags and features across leader and CLI guides', () => {
+    const guide = leaderGuide(49123);
+    expect(guide.content).toContain('fleet connect --auto');
+    expect(guide.content).toContain('dsh');
+    expect(guide.content).toContain('--deps');
+    expect(guide.content).toContain('node_modules');
+    expect(guide.content).toContain('timeout_approaching');
+    expect(guide.content).toContain('wip: timeout -');
+    expect(guide.content).toContain('.fleet/commit-message.txt');
+    expect(guide.content).toContain('--any');
+    expect(guide.content).toContain('quota reset:');
+    expect(guide.content).toContain('--retry-on-quota');
+    expect(guide.content).toContain('--force');
+    expect(guide.content).toContain('--allow-dirty-unrelated');
+    expect(guide.content).toContain('--allow-read');
+    expect(guide.content).toContain('.fleet-tmp');
+  });
 });

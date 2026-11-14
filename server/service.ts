@@ -1,27 +1,29 @@
 import { existsSync } from 'node:fs';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentId, FleetEvent, Plan, Run, Task, TaskResult } from '../shared/types.js';
+import type { AgentId, DepsMode, FleetEvent, Plan, Run, Task, TaskResult, TaskStatus } from '../shared/types.js';
 import { getAdapter, getAdapterConfig } from './adapters/index.js';
 import type { AgentAdapter } from './adapters/types.js';
 import type { Bus } from './bus.js';
 import type { FleetConfig } from './config.js';
 import { newId } from './ids.js';
-import { agyCommandArgs, validateCommandOptions, type CommandOptions } from './command-permissions.js';
+import { agyCommandArgs, validateAllowedReadDirs, validateCommandOptions, type CommandOptions } from './command-permissions.js';
 import { dataDir, files } from './paths.js';
 import { isAlive, killTree, processImage } from './process.js';
 import { runAttempt, type RunOutcome } from './runner.js';
 import type { Store } from './store.js';
-import { applyModelArg, isValidModelId, configuredModel } from './adapters/metadata.js';
-import { listAgentModels, codexDefaultModel } from './model-list.js';
+import { applyModelArg, isValidModelId, configuredModel, reportedConcreteModel } from './adapters/metadata.js';
+import { listAgentModels, codexDefaultModel, dshDefaultModel } from './model-list.js';
 import { applyReasoningArg, reasoningOptions } from './reasoning.js';
 import { isReasoningLevel } from '../shared/reasoning.js';
+import { modelDisplaySummary } from '../shared/run-diagnostics.js';
 import { codexStatus } from './codex-status.js';
 import type { QuotaWindow } from '../shared/dashboard.js';
 import { buildDashboardCheck } from './dashboard.js';
 import { agyQuotaSnapshot, buildQuotaSamples, readCodexRollout, type QuotaWindowInput } from './quota-sampler.js';
 import { createUsageRecorder } from './usage-recorder.js';
 import {
-  commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, removeWorktree,
+  commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, reconcileWorktreeOnFinish, removeWorktree, stripBom,
   type MergeResult,
 } from './worktree.js';
 
@@ -39,7 +41,7 @@ interface ActiveAttempt {
 
 /** Mirrors config.ts DEFAULT_NETWORK_MIN for injected configs that omit networkMin. */
 const DEFAULT_NETWORK_MIN = 5;
-const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged', 'review']);
+const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged', 'review', 'quota']);
 const pending = (task: Task): boolean => task.status === 'queued' || task.status === 'running';
 // These are the quota groups exposed by the existing AGY status parser.
 function agyQuotaGroup(model: string): string {
@@ -59,6 +61,7 @@ export class TaskService {
   private readonly active = new Map<string, ActiveAttempt>();
   private readonly taskLocks = new Map<string, Promise<void>>();
   private readonly worktreeGuards = new Set<(taskId: string) => Promise<void> | void>();
+  private readonly quotaTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
   private codexSnapshot: { at: number; windows: QuotaWindow[] } | null = null;
   private readonly pendingSamples = new Set<Promise<void>>();
@@ -69,6 +72,21 @@ export class TaskService {
     this.config = o.config;
     this.adapters = o.adapters ?? getAdapter;
     this.onBeforeWorktreeChange = o.onBeforeWorktreeChange;
+  }
+
+  private clearQuotaTimer(taskId: string): void {
+    const timer = this.quotaTimers.get(taskId);
+    if (timer) {
+      clearTimeout(timer);
+      this.quotaTimers.delete(taskId);
+    }
+  }
+
+  private assertTimeoutMin(timeoutMin: number | null | undefined): void {
+    if (timeoutMin === undefined || timeoutMin === null) return;
+    if (typeof timeoutMin !== 'number' || !Number.isFinite(timeoutMin) || timeoutMin <= 0 || timeoutMin > 1440) {
+      throw new FleetError('bad_request', 'Invalid timeout: must be a positive number up to 1440 minutes');
+    }
   }
 
   /** Extra terminal owners can register cleanup without replacing the task PTY hook. */
@@ -82,7 +100,7 @@ export class TaskService {
     for (const guard of this.worktreeGuards) await guard(taskId);
   }
 
-  async createPlan(i: { name: string; repoPath: string; baseBranch?: string }): Promise<Plan> {
+  async createPlan(i: { name: string; repoPath: string; baseBranch?: string; depsMode?: DepsMode }): Promise<Plan> {
     this.assertOpen();
     const repoPath = path.win32.resolve(i.repoPath);
     let branch: string;
@@ -92,17 +110,38 @@ export class TaskService {
       throw new FleetError('bad_request', `Invalid git repository: ${String(error)}`);
     }
     if (!i.baseBranch && !branch) throw new FleetError('bad_request', 'Repository has no current branch');
-    const plan = this.store.createPlan({ name: i.name, repoPath, baseBranch: i.baseBranch ?? branch });
+    const plan = this.store.createPlan({
+      name: i.name,
+      repoPath,
+      baseBranch: i.baseBranch ?? branch,
+      ...(i.depsMode !== undefined ? { depsMode: i.depsMode } : {}),
+    });
     this.bus.emit({ type: 'plan', plan });
     return plan;
   }
 
-  async run(i: { planId: string; agent: AgentId; title: string; brief: string; checkCmd?: string; model?: string; reasoningEffort?: string | null } & CommandOptions): Promise<Task & { verified?: boolean }> {
+  async run(i: {
+    planId: string;
+    agent: AgentId;
+    title: string;
+    brief: string;
+    checkCmd?: string;
+    model?: string;
+    reasoningEffort?: string | null;
+    depsMode?: DepsMode;
+    timeoutMin?: number | null;
+    retryOnQuota?: boolean;
+  } & CommandOptions): Promise<Task & { verified?: boolean }> {
     this.assertOpen();
     this.assertModelId(i.model);
+    this.assertTimeoutMin(i.timeoutMin);
     try { validateCommandOptions(i); } catch (error) { throw new FleetError('bad_request', String(error)); }
     if (i.agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
       throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
+    }
+    const allowedReadDirs = validateAllowedReadDirs(i.allowedReadDirs);
+    if (i.agent !== 'agy' && allowedReadDirs.length > 0) {
+      throw new FleetError('bad_request', 'Extra read directories are currently supported by AGY only');
     }
     const plan = this.plan(i.planId);
     const verified = await this.verifyModel(i.agent, i.model ?? null);
@@ -116,19 +155,57 @@ export class TaskService {
     }
     const branch = `fleet/${plan.slug}/${id}`;
     const worktreePath = files.worktree(path.basename(plan.repoPath), id);
+    const depsMode = i.depsMode ?? plan.depsMode ?? 'link';
     // A failed git operation must never leave a task visible in the store.
-    await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch, path: worktreePath });
-    const task = this.store.createTask({ id, planId: plan.id, agent: i.agent, title: i.title, branch, worktreePath, checkCmd: i.checkCmd ?? null });
+    await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch, path: worktreePath, depsMode });
+    const task = this.store.createTask({
+      id,
+      planId: plan.id,
+      agent: i.agent,
+      title: i.title,
+      branch,
+      worktreePath,
+      checkCmd: i.checkCmd ?? null,
+      ...(i.depsMode !== undefined ? { depsMode: i.depsMode } : {}),
+      ...(i.timeoutMin !== undefined && i.timeoutMin !== null ? { timeoutMin: i.timeoutMin } : {}),
+    });
     this.bus.emit({ type: 'task', task });
-    this.createRun({ taskId: id, agent: i.agent, model: i.model ?? null, reasoningEffort: i.reasoningEffort ?? null, brief: i.brief, note: null, commandPolicy: i.commandPolicy, allowedCommands: i.allowedCommands });
+    this.createRun({
+      taskId: id,
+      agent: i.agent,
+      model: i.model ?? null,
+      reasoningEffort: i.reasoningEffort ?? null,
+      brief: i.brief,
+      note: null,
+      commandPolicy: i.commandPolicy,
+      allowedCommands: i.allowedCommands,
+      allowedReadDirs: allowedReadDirs.length > 0 ? allowedReadDirs : undefined,
+      timeoutMin: i.timeoutMin !== undefined ? i.timeoutMin : undefined,
+      retryOnQuota: i.retryOnQuota ? true : undefined,
+    });
     this.schedule();
     return { ...this.task(id), ...(i.model !== undefined ? { verified } : {}) };
   }
 
-  retry(taskId: string, i: { agent?: AgentId; note: string; resumeSession?: boolean; model?: string; reasoningEffort?: string | null } & CommandOptions): Promise<Run & { verified?: boolean }> {
-    try { this.assertModelId(i.model); validateCommandOptions(i); } catch (error) { return Promise.reject(new FleetError('bad_request', String(error))); }
+  retry(taskId: string, i: {
+    agent?: AgentId;
+    note: string;
+    resumeSession?: boolean;
+    model?: string;
+    reasoningEffort?: string | null;
+    timeoutMin?: number | null;
+    retryOnQuota?: boolean;
+  } & CommandOptions): Promise<Run & { verified?: boolean }> {
+    try {
+      this.assertModelId(i.model);
+      this.assertTimeoutMin(i.timeoutMin);
+      validateCommandOptions(i);
+    } catch (error) {
+      return Promise.reject(new FleetError('bad_request', String(error)));
+    }
     return this.withTask(taskId, async () => {
       this.assertOpen();
+      this.clearQuotaTimer(taskId);
       const task = this.task(taskId);
       this.requireState(task, retryable);
       const agent = i.agent ?? task.agent;
@@ -140,23 +217,41 @@ export class TaskService {
       const reasoningEffort = i.reasoningEffort !== undefined ? i.reasoningEffort : previous.agent === agent && model === previous.model ? previous.reasoningEffort ?? null : null;
       await this.verifyReasoning(agent, model, reasoningEffort, i.reasoningEffort === undefined && previous.agent === agent && model === previous.model);
       await this.prepareWorktree(taskId);
+      const plan = this.plan(task.planId);
       if (!existsSync(task.worktreePath)) {
-        const plan = this.plan(task.planId);
-        await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch, path: task.worktreePath });
+        const depsMode = task.depsMode ?? plan.depsMode ?? 'link';
+        await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch, path: task.worktreePath, depsMode });
       }
       if (agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
         throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
+      }
+      const rawAllowedReadDirs = i.allowedReadDirs !== undefined ? i.allowedReadDirs : previous.agent === agent ? previous.allowedReadDirs : undefined;
+      const allowedReadDirs = validateAllowedReadDirs(rawAllowedReadDirs);
+      if (agent !== 'agy' && allowedReadDirs.length > 0) {
+        throw new FleetError('bad_request', 'Extra read directories are currently supported by AGY only');
       }
       await this.available(agent);
       const original = this.store.listRuns({ taskId })[0];
       if (!original) throw new FleetError('invalid_state', 'Task has no original run');
       const attempt = this.latest(taskId).attempt + 1;
       const sessionId = i.resumeSession !== false && previous.agent === agent ? previous.sessionId : null;
-      const run = this.createRun({ taskId, agent, model, reasoningEffort, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
+      const timeoutMin = i.timeoutMin !== undefined ? i.timeoutMin : task.timeoutMin ?? previous.timeoutMin ?? null;
+      const retryOnQuota = i.retryOnQuota !== undefined ? Boolean(i.retryOnQuota) : Boolean(previous.retryOnQuota);
+      const run = this.createRun({
+        taskId, agent, model, reasoningEffort, note: i.note, brief: `${original.brief}\n\n## Ghi chú lần thử ${attempt}\n${i.note}`,
         commandPolicy: i.commandPolicy ?? (previous.agent === agent ? previous.commandPolicy : 'ask'),
         allowedCommands: i.allowedCommands ?? (previous.agent === agent ? previous.allowedCommands : []),
-        sessionId });
-      this.updateTask(taskId, { agent, status: 'queued', finishedAt: null });
+        allowedReadDirs: allowedReadDirs.length > 0 ? allowedReadDirs : undefined,
+        sessionId,
+        timeoutMin,
+        retryOnQuota: retryOnQuota ? true : undefined,
+      });
+      this.updateTask(taskId, {
+        agent,
+        status: 'queued',
+        finishedAt: null,
+        ...(i.timeoutMin !== undefined ? { timeoutMin: i.timeoutMin } : {}),
+      });
       this.schedule();
       return { ...this.store.getRun(run.id)!, ...(model !== null ? { verified } : {}) };
     });
@@ -183,24 +278,43 @@ export class TaskService {
     });
   }
 
-  merge(taskId: string, options: { force?: boolean } = {}): Promise<MergeResult> {
+  merge(taskId: string, options: { force?: boolean; allowDirtyUnrelated?: boolean } = {}): Promise<MergeResult> {
     return this.withTask(taskId, async () => {
+      this.clearQuotaTimer(taskId);
       await this.prepareWorktree(taskId);
       const task = this.task(taskId);
       // `done` is accepted for tasks written by older servers.
-      this.requireState(task, new Set(['review', 'done']));
+      this.requireState(task, new Set(['review', 'done', 'failed', 'timeout', 'quota']));
       // A failed check, an agent error or a timeout must be acknowledged by a
       // person. The run keeps its true outcome; only the merge gate changes.
       const run = this.latest(taskId);
-      const risky = run.checkPassed === false || run.errorCategory !== null || run.status !== 'done';
+      const risky = task.status === 'failed' || task.status === 'timeout' || task.status === 'quota' || run.checkPassed === false || run.errorCategory !== null || run.status !== 'done';
       if (risky && options.force !== true) {
         throw new FleetError('invalid_state', 'Task has a failed check or agent error; review the run, then retry or pass --force to merge anyway');
       }
       const plan = this.plan(task.planId);
       // Capture the file list before the merge commit makes the branch diff empty.
       await this.captureFiles(task);
-      await commitAll(task.worktreePath, `fleet: ${task.title}`);
-      const result = await mergeBranch({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch });
+      let commitMessage = `fleet: ${task.title}`;
+      const msgFile = path.join(task.worktreePath, '.fleet', 'commit-message.txt');
+      try {
+        if (existsSync(msgFile)) {
+          const raw = stripBom(await readFile(msgFile, 'utf8')).trim();
+          if (raw) commitMessage = raw;
+          await rm(msgFile, { force: true });
+          try {
+            const fleetDir = path.join(task.worktreePath, '.fleet');
+            if ((await readdir(fleetDir)).length === 0) await rm(fleetDir, { recursive: true, force: true });
+          } catch { /* directory already gone */ }
+        }
+      } catch { /* fallback to default */ }
+      await commitAll(task.worktreePath, commitMessage);
+      const result = await mergeBranch({
+        repoPath: plan.repoPath,
+        baseBranch: plan.baseBranch,
+        branch: task.branch,
+        allowDirtyUnrelated: options.allowDirtyUnrelated === true,
+      });
       if (result.ok) {
         this.updateTask(taskId, { status: 'merged' });
         try { await this.remove(task, plan); }
@@ -212,6 +326,7 @@ export class TaskService {
 
   discard(taskId: string): Promise<void> {
     return this.withTask(taskId, async () => {
+      this.clearQuotaTimer(taskId);
       await this.prepareWorktree(taskId);
       const task = this.task(taskId);
       if (task.status === 'merged' || task.status === 'discarded') throw new FleetError('invalid_state', `Task is ${task.status}`);
@@ -223,17 +338,26 @@ export class TaskService {
     });
   }
 
-  async wait(ids: string[], timeoutMs: number): Promise<TaskResult[]> {
+  async wait(ids: string[], timeoutMs: number, options?: { any?: boolean }): Promise<TaskResult[]> {
     ids.forEach((id) => this.task(id));
     await new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const complete = () => { off(); clearTimeout(timer); resolve(); };
-      const check = () => { if (ids.every((id) => !pending(this.task(id)))) complete(); };
+      const check = () => {
+        if (options?.any ? ids.some((id) => !pending(this.task(id))) : ids.every((id) => !pending(this.task(id)))) {
+          complete();
+        }
+      };
       const off = this.bus.on((message) => { if (message.type === 'task') check(); });
       timer = setTimeout(complete, Math.max(0, timeoutMs));
       check();
     });
-    return Promise.all(ids.map((id) => this.result(id)));
+    const results = await Promise.all(ids.map((id) => this.result(id)));
+    if (options?.any) {
+      const finished = results.filter((r) => !pending(r.task));
+      if (finished.length > 0) return finished;
+    }
+    return results;
   }
 
   async result(taskId: string): Promise<TaskResult> {
@@ -258,6 +382,8 @@ export class TaskService {
 
   async close(): Promise<void> {
     this.closed = true;
+    for (const timer of this.quotaTimers.values()) clearTimeout(timer);
+    this.quotaTimers.clear();
     const attempts = [...this.active.values()];
     for (const attempt of attempts) attempt.controller.abort();
     await Promise.all(attempts.map((attempt) => attempt.done));
@@ -293,6 +419,7 @@ export class TaskService {
   }
 
   private async execute(run: Run, task: Task, signal: AbortSignal): Promise<void> {
+    const effectiveTimeoutMin = run.timeoutMin ?? this.config.timeouts.totalMin;
     const cfg = getAdapterConfig(run.agent, this.config);
     const recorder = createUsageRecorder(this.store, { runId: run.id, taskId: task.id, agent: run.agent, selectedModel: run.model }, row => {
       this.bus.emit({ type: 'modelUsage', taskId: task.id, row });
@@ -300,18 +427,19 @@ export class TaskService {
     const codexBefore = this.codexSnapshot && Date.now() - this.codexSnapshot.at < 60_000 ? this.codexSnapshot : null;
     let before: Promise<{ at: number; windows: QuotaWindow[] } | null> = Promise.resolve(null);
     let outcome: RunOutcome;
+    const observedEvents: FleetEvent[] = [];
     try {
       const args = applyReasoningArg(run.agent, applyModelArg(cfg.extraArgs, run.model), run.reasoningEffort, run.model);
-      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath, this.store.getPlan(task.planId)!.repoPath) : { args, rules: [] };
+      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath, this.store.getPlan(task.planId)!.repoPath, run.allowedReadDirs) : { args, rules: [] };
       if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
       if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
       const withBudget = (text: string) => run.agent === 'fake' ? text
-        : `Time budget: at most ${this.config.timeouts.totalMin} minutes for this attempt.\n\n${text}`;
+        : `Time budget: at most ${effectiveTimeoutMin} minutes for this attempt.\n\n${text}`;
       outcome = await runAttempt({
         adapter: this.adapters(run.agent), bin: cfg.bin!, extraArgs: approval.args,
         brief: withBudget(run.brief), briefFile: files.brief(run.id), cwd: task.worktreePath, checkCmd: task.checkCmd,
         timeouts: {
-          totalMs: this.config.timeouts.totalMin * 60_000, idleMs: this.config.timeouts.idleMin * 60_000,
+          totalMs: effectiveTimeoutMin * 60_000, idleMs: this.config.timeouts.idleMin * 60_000,
           networkMs: (this.config.timeouts.networkMin ?? DEFAULT_NETWORK_MIN) * 60_000,
         },
         signal,
@@ -320,6 +448,7 @@ export class TaskService {
         onEvent: (event) => {
           // The runner sees the injected flag as configured; selection was already recorded above.
           if (run.model !== null && event.kind === 'model' && event.source === 'configured') return;
+          observedEvents.push(event);
           const stored = this.event(run, event);
           recorder.record(event, stored.ts);
         },
@@ -335,10 +464,58 @@ export class TaskService {
     }
     const endedAt = Date.now();
     recorder.finalize();
+
+    const reportedModel = reportedConcreteModel(observedEvents, run.model) ?? recorder.observedReportedModels[0] ?? null;
+    const summary = modelDisplaySummary({ model: run.model, reportedModel });
+    if (summary.mismatch) {
+      this.event(run, { kind: 'warning', code: 'model_mismatch', text: `Model yêu cầu là ${summary.requested}, nhưng CLI chạy thực tế bằng ${summary.actual}` });
+    }
+
+    let branchWarning: string | null = null;
+    let wipCommitted = false;
+
+    if (!signal.aborted && (outcome.status as string) !== 'taken_over' && outcome.status !== 'interrupted' && existsSync(task.worktreePath)) {
+      try {
+        const plan = this.plan(task.planId);
+        const rec = await reconcileWorktreeOnFinish({
+          repoPath: plan.repoPath,
+          worktreePath: task.worktreePath,
+          baseBranch: plan.baseBranch,
+          expectedBranch: task.branch,
+          wipOnTimeout: outcome.status === 'timeout',
+          fallbackMessage: `fleet: ${task.title}`,
+        });
+        if (!rec.reconciled && rec.actualBranch && rec.actualBranch !== task.branch) {
+          this.updateTask(task.id, { actualBranch: rec.actualBranch });
+        } else if (rec.reconciled && task.actualBranch) {
+          this.updateTask(task.id, { actualBranch: null });
+        }
+        if (rec.warning) {
+          branchWarning = rec.warning;
+          this.event(run, { kind: 'warning', code: 'branch_mismatch', text: rec.warning });
+        }
+        if (outcome.status === 'timeout' && rec.commitCreated) {
+          wipCommitted = true;
+        }
+      } catch (recError) {
+        console.error(`reconcileWorktreeOnFinish failed for task ${task.id}:`, recError);
+      }
+    }
+
     const sample = !signal.aborted && (outcome.status === 'done' || outcome.status === 'failed');
     if (signal.aborted) outcome = { ...outcome, status: 'interrupted' };
     // A store failure here (for example a corrupt database) must not become an unhandled rejection.
-    try { this.finish(this.store.getRun(run.id)!, { ...outcome, endedAt }); }
+    try {
+      this.finish(this.store.getRun(run.id)!, {
+        ...outcome,
+        endedAt,
+        reportedModel,
+        ...(branchWarning ? { branchWarning } : {}),
+        ...(wipCommitted ? { wipCommitted: true } : {}),
+        quotaResetAt: outcome.quotaResetAt ?? null,
+        quotaResetText: outcome.quotaResetText ?? null,
+      });
+    }
     catch (error) { console.error(`Could not record the outcome of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`); }
     // Sampling may open a PTY for several seconds; it runs after the run is finished so it never
     // holds a parallel slot or delays the task status.
@@ -422,6 +599,7 @@ export class TaskService {
   }
 
   private async stopAttempt(task: Task): Promise<void> {
+    this.clearQuotaTimer(task.id);
     this.requireState(task, new Set(['queued', 'running']));
     const run = this.latest(task.id);
     const attempt = this.active.get(run.id);
@@ -439,13 +617,43 @@ export class TaskService {
     const endedAt = patch.endedAt ?? Date.now();
     const updated = this.updateRun(run.id, { ...patch, endedAt, durationMs: run.startedAt === null ? null : endedAt - run.startedAt });
     const task = this.task(run.taskId);
+    let status: TaskStatus = task.status;
     if (this.latest(task.id).id === run.id && task.status !== 'merged' && task.status !== 'discarded') {
       // A listener reviews every finished result, including a failed check or a
       // timeout. A newer queued run is not touched: `latest` is that new run.
-      const status = updated.status === 'done' || updated.status === 'failed' || updated.status === 'timeout' ? 'review' : updated.status;
+      status = updated.status === 'done'
+        ? 'review'
+        : updated.status === 'timeout'
+          ? 'timeout'
+          : updated.status === 'failed' && updated.errorCategory === 'quota'
+            ? 'quota'
+            : updated.status;
       this.updateTask(task.id, { status, finishedAt: endedAt });
     }
     this.event(run, { kind: 'status', status: updated.status });
+
+    if (
+      status === 'quota' &&
+      updated.retryOnQuota &&
+      typeof updated.quotaResetAt === 'number' &&
+      Number.isFinite(updated.quotaResetAt) &&
+      !this.closed
+    ) {
+      const now = Date.now();
+      if (updated.quotaResetAt <= now + 12 * 3_600_000) {
+        const delay = Math.max(50, Math.min(updated.quotaResetAt - now + 1_000, 12 * 3_600_000));
+        this.clearQuotaTimer(task.id);
+        const timer = setTimeout(() => {
+          this.quotaTimers.delete(task.id);
+          if (!this.closed && this.store.getTask(task.id)?.status === 'quota') {
+            void this.retry(task.id, { note: 'Tự động chạy lại sau khi reset hạn mức' }).catch((err) => {
+              console.error(`Auto-retry for task ${task.id} failed:`, err);
+            });
+          }
+        }, delay);
+        this.quotaTimers.set(task.id, timer);
+      }
+    }
   }
 
   private event(run: Run, event: FleetEvent) {
@@ -454,7 +662,14 @@ export class TaskService {
     return stored;
   }
 
-  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & { sessionId?: string | null; model?: string | null; reasoningEffort?: string | null }): Run {
+  private createRun(input: Pick<Run, 'taskId' | 'agent' | 'brief' | 'note' | 'commandPolicy' | 'allowedCommands'> & {
+    sessionId?: string | null;
+    model?: string | null;
+    reasoningEffort?: string | null;
+    allowedReadDirs?: string[];
+    timeoutMin?: number | null;
+    retryOnQuota?: boolean;
+  }): Run {
     const run = this.store.createRun(input);
     this.bus.emit({ type: 'run', run });
     return run;
@@ -507,7 +722,7 @@ export class TaskService {
     if (effort == null) return;
     if (!isReasoningLevel(effort)) throw new FleetError('bad_request', 'Invalid thinking level');
     const cfg = getAdapterConfig(agent, this.config);
-    const selected = model ?? configuredModel(cfg.extraArgs) ?? (agent === 'codex' ? await codexDefaultModel() : null);
+    const selected = model ?? configuredModel(cfg.extraArgs) ?? (agent === 'codex' ? await codexDefaultModel() : agent === 'dsh' ? await dshDefaultModel(cfg.bin ?? '') : null);
     const options = await reasoningOptions(agent, cfg.bin ?? '', selected);
     if (inherited && !options.levels.length) return;
     if (!options.levels.includes(effort)) throw new FleetError('bad_request', 'Thinking level is not supported by the selected model');

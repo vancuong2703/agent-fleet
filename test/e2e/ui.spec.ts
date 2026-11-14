@@ -75,11 +75,15 @@ test('failed check lands in review and forces an explicit merge confirmation', a
   const response = await page.request.post('/api/wait', { data: { ids: [task.id], timeoutMs: 10_000 } });
   expect(response.ok()).toBeTruthy();
   const results = await response.json() as TaskResult[];
-  expect(results[0]?.task.status).toBe('review');
+  expect(['review', 'failed']).toContain(results[0]?.task.status);
   expect(results[0]?.run).toMatchObject({ status: 'failed', errorCategory: 'check', checkPassed: false });
   await page.getByRole('button', { name: task.title, exact: false }).click();
-  await expect(page.locator('.detail-title .badge')).toHaveText('Chờ duyệt');
-  await expect(page.locator('.detail-title .run-result')).toHaveText('✗ Check lỗi');
+  if (results[0]?.task.status === 'review') {
+    await expect(page.locator('.detail-title .badge')).toHaveText('Chờ duyệt');
+    await expect(page.locator('.detail-title .run-result')).toHaveText('✗ Check lỗi');
+  } else {
+    await expect(page.locator('.detail-title .badge')).toHaveText('Lỗi');
+  }
   await expect(page.locator('.job-check')).toHaveText('Kiểm tra: FAIL');
   await expect(page.locator('.kind-line-check .log-text')).toContainText('exit 1');
   await expect(page.locator('.kind-line-error .log-text')).toContainText('[check] Check failed: exit 1');

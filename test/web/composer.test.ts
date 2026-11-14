@@ -180,6 +180,32 @@ describe('composerTaskBody', () => {
     const body = composerTaskBody({ ...base, agent: 'agy', checkCmd: 'npm test', commandPolicy: 'check-only', allowedCommands: ['npm test'], model: 'g' });
     expect(body).toMatchObject({ checkCmd: 'npm test', commandPolicy: 'check-only', allowedCommands: ['npm test'], model: 'g' });
   });
+
+  test('supports depsMode, timeoutMin, and allowedReadDirs for AGY', () => {
+    const body = composerTaskBody({
+      ...base,
+      agent: 'agy',
+      depsMode: 'copy',
+      timeoutMin: 45,
+      allowedReadDirs: ['C:\\docs'],
+      retryOnQuota: true,
+    });
+    expect(body).toMatchObject({
+      depsMode: 'copy',
+      timeoutMin: 45,
+      allowedReadDirs: ['C:\\docs'],
+      retryOnQuota: true,
+    });
+  });
+
+  test('omits allowedReadDirs when agent is not agy', () => {
+    const body = composerTaskBody({
+      ...base,
+      agent: 'codex',
+      allowedReadDirs: ['C:\\docs'],
+    });
+    expect(body).not.toHaveProperty('allowedReadDirs');
+  });
 });
 
 describe('terminal preferences and tab keyboard model', () => {

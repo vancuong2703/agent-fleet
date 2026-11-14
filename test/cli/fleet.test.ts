@@ -182,12 +182,12 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(await readFile(path.join(repo, 'fake.txt'), 'utf8')).toContain('fake agent completed');
   });
 
-  test('wait on a failed run exits 1, leaves the task in review and preserves API JSON', async () => {
+  test('wait on a failed run exits 1, leaves the task in failed status and preserves API JSON', async () => {
     const task = await run('[[fail]] x');
     const response = await cli('wait', task.id, '--json');
     expect(response.code).toBe(1);
     const results: TaskResult[] = JSON.parse(response.stdout);
-    expect(results[0]?.task.status).toBe('review');
+    expect(results[0]?.task.status).toBe('failed');
     expect(results[0]?.run).toMatchObject({ status: 'failed' });
     expect(response.stdout).toBe(JSON.stringify(results, null, 2) + '\n');
   });

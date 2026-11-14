@@ -15,7 +15,7 @@ const STATUS_META: Record<TaskStatus, { label: string; icon: IconName }> = {
   done: { label: 'xong', icon: 'status-done' },
   failed: { label: 'lỗi', icon: 'status-failed' },
   timeout: { label: 'quá hạn', icon: 'status-timeout' },
-  quota: { label: 'hết hạn mức', icon: 'status-failed' },
+  quota: { label: 'hết quota', icon: 'status-failed' },
   interrupted: { label: 'bị dừng', icon: 'status-interrupted' },
   taken_over: { label: 'tiếp quản', icon: 'status-taken-over' },
   merged: { label: 'đã merge', icon: 'status-merged' },
@@ -89,9 +89,10 @@ export function taskActions(status: TaskStatus): TaskAction[] {
       return ['markDone'];
     case 'review':
     case 'done':
-      return ['merge', 'discard'];
     case 'failed':
     case 'timeout':
+    case 'quota':
+      return ['merge', 'discard'];
     case 'interrupted':
       return ['discard'];
     default:
@@ -105,8 +106,15 @@ export function mergeErrorMessage(result: MergeResult, baseBranch: string): stri
   switch (result.reason) {
     case 'error':
       return `Merge lỗi: ${result.message ?? ''}`;
-    case 'dirty':
-      return 'Repo gốc còn thay đổi chưa commit';
+    case 'dirty': {
+      if (result.overlapping && result.overlapping.length > 0) {
+        return `Repo gốc còn file chưa commit trùng với thay đổi của task: ${result.overlapping.join(', ')}`;
+      }
+      if (result.files && result.files.length > 0) {
+        return `Repo gốc còn thay đổi chưa commit: ${result.files.join(', ')}`;
+      }
+      return result.message || 'Repo gốc còn thay đổi chưa commit';
+    }
     case 'wrong_branch':
       return `Repo gốc không ở nhánh ${baseBranch}`;
     case 'conflict': {

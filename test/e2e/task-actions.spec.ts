@@ -168,6 +168,36 @@ test('a passing review run merges without force', async ({ page }) => {
   expect(body).toEqual({});
 });
 
+test('dirty merge offers inline action to merge ignoring unrelated files', async ({ page }) => {
+  await selectedTask(page, 'Dirty merge flow');
+  let mergeCalls = 0;
+  let lastPayload: unknown;
+  await page.route('**/api/tasks/*/merge', async route => {
+    mergeCalls += 1;
+    lastPayload = route.request().postDataJSON();
+    if (mergeCalls === 1) {
+      await route.fulfill({ json: { ok: false, reason: 'dirty' } });
+    } else {
+      await route.fulfill({ json: { ok: true } });
+    }
+  });
+
+  const opener = page.getByRole('button', { name: 'Merge', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Repo gốc còn thay đổi chưa commit');
+  const ignoreBtn = page.getByRole('button', { name: 'Merge bỏ qua file không liên quan', exact: true });
+  await expect(ignoreBtn).toBeVisible();
+
+  await ignoreBtn.click();
+  await expect.poll(() => mergeCalls).toBe(2);
+  expect(lastPayload).toEqual({ allowDirtyUnrelated: true });
+});
+
 test('actions and confirmation fit three widths in both themes', async ({ page }) => {
   test.setTimeout(60_000);
   await selectedTask(page, 'Action layout matrix');

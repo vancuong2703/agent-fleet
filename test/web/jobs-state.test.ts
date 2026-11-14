@@ -6,6 +6,8 @@ import { ApiError, api } from '../../web/src/api.js';
 import { errorMessage, joinWorktreePath } from '../../web/src/desktop.js';
 import { STALL_AFTER_MS, progressOf, progressText } from '../../web/src/stuck.js';
 import { buildLogRows, describeFailure, extendLogRows, loadRuns } from '../../web/src/store.js';
+import { modelDisplaySummary } from '../../shared/run-diagnostics.js';
+import { Jobs } from '../../web/src/ui/Jobs.js';
 import type { FleetEvent, Run, StoredEvent } from '../../shared/types.js';
 
 const run = (id: string, taskId: string): Run => ({
@@ -150,5 +152,93 @@ describe('DiffView sections', () => {
     const html = render(1);
     expect(html).toContain('aria-label="Sao chép đường dẫn"');
     expect(html).not.toContain('disabled');
+  });
+});
+
+describe('modelDisplaySummary and job details', () => {
+  test('detects model mismatch when requested and actual differ', () => {
+    const summary = modelDisplaySummary({ model: 'gpt-5.1-codex', reportedModel: 'deepseek-v3' });
+    expect(summary.mismatch).toBe(true);
+    expect(summary.requested).toBe('gpt-5.1-codex');
+    expect(summary.actual).toBe('deepseek-v3');
+    expect(summary.label).toBe('deepseek-v3');
+  });
+
+  test('prefers actual model from usage over "auto"', () => {
+    const summary = modelDisplaySummary({ model: 'auto', reportedModel: 'auto' }, ['claude-3-7-sonnet']);
+    expect(summary.mismatch).toBe(false);
+    expect(summary.actual).toBe('claude-3-7-sonnet');
+    expect(summary.label).toBe('claude-3-7-sonnet');
+  });
+
+  test('renders quotaResetText, branchWarning, wipCommitted and actualBranch in Jobs detail', () => {
+    const task = {
+      id: 't-1',
+      planId: 'p-1',
+      title: 'Warning Job',
+      agent: 'fake' as const,
+      status: 'failed' as const,
+      branch: 'fleet/p-1/t-1',
+      actualBranch: 'fleet/p-1/t-1-custom',
+      worktreePath: 'C:\\wt\\t-1',
+      checkCmd: null,
+      createdAt: 1000,
+      finishedAt: 2000,
+    };
+    const r: Run = {
+      id: 'r-1',
+      taskId: 't-1',
+      attempt: 1,
+      agent: 'fake',
+      model: 'gpt-5.1-codex',
+      reportedModel: 'deepseek-v3',
+      brief: 'test brief',
+      note: null,
+      status: 'failed',
+      pid: 123,
+      exitCode: 1,
+      startedAt: 1000,
+      endedAt: 2000,
+      durationMs: 1000,
+      checkPassed: false,
+      inputTokens: 100,
+      outputTokens: 50,
+      costUsd: 0.01,
+      finalMessage: null,
+      errorCategory: 'quota',
+      sessionId: null,
+      quotaResetText: '2026-11-15T00:00:00Z',
+      branchWarning: 'Agent created branch fleet/p-1/t-1-custom instead of fleet/p-1/t-1',
+      wipCommitted: true,
+    };
+    const state = {
+      plans: [{ id: 'p-1', name: 'Plan 1', slug: 'p-1', repoPath: 'C:\\repo', baseBranch: 'main', createdAt: 0 }],
+      tasks: [task],
+      runsByTask: { 't-1': [r] },
+      eventsByRun: {},
+      modelUsageByTask: {},
+      runsLoadState: { loaded: true, refreshing: false, error: null },
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(Jobs, {
+        state,
+        selectedId: 't-1',
+        onSelect: () => {},
+        onCreate: () => {},
+        loaded: true,
+        error: null,
+        reload: () => {},
+        loadEvents: () => {},
+        logState: () => ({ loaded: true, error: null }),
+        snapshot: null,
+      })
+    );
+
+    expect(html).toContain('Hạn mức mở lại: 2026-11-15T00:00:00Z');
+    expect(html).toContain('Agent created branch fleet/p-1/t-1-custom instead of fleet/p-1/t-1');
+    expect(html).toContain('Đã lưu WIP khi timeout');
+    expect(html).toContain('fleet/p-1/t-1-custom');
+    expect(html).toContain('model-mismatch');
   });
 });

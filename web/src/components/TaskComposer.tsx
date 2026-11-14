@@ -1,8 +1,9 @@
 import { useLanguage } from '../ui/language.js';
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import type { RepositoryValidation } from '../../../shared/repository.js';
-import type { AgentId, Plan, Task } from '../../../shared/types.js';
+import type { AgentId, DepsMode, Plan, Task } from '../../../shared/types.js';
 import type { AgentModelList } from '../../../shared/model-data.js';
+import { parseDurationMinutes } from '../../../shared/run-diagnostics.js';
 import { api, type AgentInfo } from '../api.js';
 import { appStrings } from '../strings.js';
 import { Icon } from './Icon.js';
@@ -147,6 +148,10 @@ export function composerTaskBody(input: {
   allowedCommands?: string[];
   model?: string | null;
   reasoningEffort?: string | null;
+  depsMode?: DepsMode;
+  timeoutMin?: number | null;
+  allowedReadDirs?: string[];
+  retryOnQuota?: boolean;
 }): Parameters<typeof api.createTask>[0] {
   const body: Parameters<typeof api.createTask>[0] = {
     planId: input.planId,
@@ -155,9 +160,13 @@ export function composerTaskBody(input: {
     brief: input.brief,
   };
   if (input.checkCmd) body.checkCmd = input.checkCmd;
-  if (input.agent === 'agy' && input.commandPolicy) {
-    body.commandPolicy = input.commandPolicy;
+  if (input.depsMode) body.depsMode = input.depsMode;
+  if (typeof input.timeoutMin === 'number' && input.timeoutMin > 0) body.timeoutMin = input.timeoutMin;
+  if (input.retryOnQuota) body.retryOnQuota = input.retryOnQuota;
+  if (input.agent === 'agy') {
+    if (input.commandPolicy) body.commandPolicy = input.commandPolicy;
     if (input.commandPolicy === 'check-only' && input.allowedCommands && input.allowedCommands.length > 0) body.allowedCommands = input.allowedCommands;
+    if (input.allowedReadDirs && input.allowedReadDirs.length > 0) body.allowedReadDirs = input.allowedReadDirs;
   }
   const model = input.model?.trim();
   if (model) body.model = model;
@@ -181,6 +190,9 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [depsMode, setDepsMode] = useState<DepsMode | ''>('');
+  const [timeoutInput, setTimeoutInput] = useState('');
+  const [allowedReadDirs, setAllowedReadDirs] = useState('');
   const [detectionError, setDetectionError] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [commandPolicy, setCommandPolicy] = useState<'ask' | 'check-only' | 'auto'>('auto');
@@ -321,11 +333,24 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       setStep(1);
       return;
     }
+    let parsedTimeout: number | undefined;
+    if (timeoutInput.trim()) {
+      const val = parseDurationMinutes(timeoutInput.trim());
+      if (val === null) {
+        setError(t('Invalid timeout duration. Example: 45m, 1h, 90s.', 'Thời gian giới hạn không hợp lệ. Ví dụ: 45m, 1h, 90s.'));
+        return;
+      }
+      parsedTimeout = val;
+    }
     setBusy(true); setError(null);
     try {
       let targetId = planId;
       if (targetId === NEW_PLAN) {
-        const plan = await api.createPlan({ name: planName.trim(), repoPath: canonicalRoot! });
+        const plan = await api.createPlan({
+          name: planName.trim(),
+          repoPath: canonicalRoot!,
+          ...(depsMode ? { depsMode } : {}),
+        });
         targetId = plan.id;
         // Preserve a successful plan if agent startup fails, so retry never creates duplicates.
         setPlanId(plan.id);
@@ -333,7 +358,21 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       }
       saveComposerPrefs({ agent, planId: targetId });
       const allowed = allowedCommands.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      const task = await api.createTask(composerTaskBody({ planId: targetId, agent, title: title.trim(), brief, checkCmd: check.trim() || undefined, commandPolicy, allowedCommands: allowed, model, reasoningEffort }));
+      const readDirs = allowedReadDirs.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      const task = await api.createTask(composerTaskBody({
+        planId: targetId,
+        agent,
+        title: title.trim(),
+        brief,
+        checkCmd: check.trim() || undefined,
+        commandPolicy,
+        allowedCommands: allowed,
+        model,
+        reasoningEffort,
+        depsMode: depsMode || undefined,
+        timeoutMin: parsedTimeout,
+        allowedReadDirs: readDirs.length > 0 ? readDirs : undefined,
+      }));
       onCreated(task);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -424,6 +463,23 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
           <span className="small-note" style={inlineNoteStyle}>{agents.length ? t("From the latest manual check.", "Từ lần kiểm tra thủ công gần nhất.") : t("No CLI check run yet.", "Chưa chạy kiểm tra CLI.")}</span>
           <button type="button" className="text-button" onClick={() => void detect()} disabled={detecting}>{detecting ? t("Checking…", "Đang kiểm tra...") : 'Kiểm tra agent'}</button>
           {selected && !selected.ok && selected.reason && <span className="small-note" style={inlineNoteStyle}>{selected.reason}</span>}
+        </div>
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="composer-deps-mode" className="field-card-label">{t("Dependencies mode", "Chế độ thư viện (depsMode)")}</label>
+            <span className="field-card-meta">node_modules</span>
+          </div>
+          <select
+            id="composer-deps-mode"
+            aria-label={t("Dependencies mode", "Chế độ thư viện (depsMode)")}
+            value={depsMode}
+            onChange={(event) => setDepsMode(event.target.value as DepsMode | '')}
+          >
+            <option value="">{t("Default (link junction)", "Mặc định (link junction)")}</option>
+            <option value="copy">copy</option>
+            <option value="install">install</option>
+            <option value="none">none</option>
+          </select>
         </div>
         <ModelPicker agent={agent} list={modelList} value={model} onChange={value => { setModel(value); setReasoningEffort(null); }} loading={modelLoading} error={modelError} onRefresh={refreshModels} />
         <ThinkingPicker agent={agent} model={model ?? modelList?.defaultModel ?? null} value={reasoningEffort} onChange={setReasoningEffort} />
@@ -516,7 +572,21 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
             spellCheck={false}
           />
         </div>
-        {agent === 'agy' && <fieldset className="command-policy"><legend>Quyền lệnh AGY cho lần chạy này</legend><label className="check-field"><input type="checkbox" checked={commandPolicy === 'auto'} onChange={(event) => setCommandPolicy(event.target.checked ? 'auto' : 'ask')} />Tự duyệt lệnh terminal (công việc này)</label><p className="small-note">Quyền chỉ áp dụng lần chạy này; ghi nhật ký. Agent có thể chạy lệnh trong worktree để hoàn thành công việc.</p>{commandPolicy !== 'auto' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-policy-select" className="field-card-label">Phạm vi cho phép</label></div><select id="composer-policy-select" aria-label="Phạm vi quyền AGY" value={commandPolicy} onChange={(event) => setCommandPolicy(event.target.value as 'ask' | 'check-only')}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option></select></div>}{commandPolicy === 'check-only' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label></div><textarea id="composer-allowed-cmds" rows={3} value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></div>}</fieldset>}
+        <div className="field-card">
+          <div className="field-card-head">
+            <label htmlFor="composer-task-timeout" className="field-card-label">{t("Timeout", "Thời gian giới hạn")}</label>
+            <span className="field-card-meta">({t("optional", "tuỳ chọn")})</span>
+          </div>
+          <input
+            id="composer-task-timeout"
+            aria-label={t("Timeout (optional)", "Thời gian giới hạn (tuỳ chọn)")}
+            value={timeoutInput}
+            onChange={(event) => setTimeoutInput(event.target.value)}
+            placeholder={t("System default (e.g. 45m)", "Mặc định hệ thống (vd: 45m)")}
+            spellCheck={false}
+          />
+        </div>
+        {agent === 'agy' && <fieldset className="command-policy"><legend>Quyền lệnh AGY cho lần chạy này</legend><label className="check-field"><input type="checkbox" checked={commandPolicy === 'auto'} onChange={(event) => setCommandPolicy(event.target.checked ? 'auto' : 'ask')} />Tự duyệt lệnh terminal (công việc này)</label><p className="small-note">Quyền chỉ áp dụng lần chạy này; ghi nhật ký. Agent có thể chạy lệnh trong worktree để hoàn thành công việc.</p>{commandPolicy !== 'auto' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-policy-select" className="field-card-label">Phạm vi cho phép</label></div><select id="composer-policy-select" aria-label="Phạm vi quyền AGY" value={commandPolicy} onChange={(event) => setCommandPolicy(event.target.value as 'ask' | 'check-only')}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option></select></div>}{commandPolicy === 'check-only' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label></div><textarea id="composer-allowed-cmds" rows={3} value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></div>}<div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-read-dirs" className="field-card-label">{t("Extra read directories", "Thư mục đọc thêm (allowedReadDirs, mỗi dòng 1 đường dẫn)")}</label></div><textarea id="composer-allowed-read-dirs" rows={2} value={allowedReadDirs} onChange={(event) => setAllowedReadDirs(event.target.value)} placeholder={'C:\\docs\nC:\\shared-data'} /></div></fieldset>}
         <p className="composer-note">Agent làm việc trong Git worktree riêng. Bạn xem thay đổi và duyệt Merge khi hoàn tất. Nhấn Ctrl+Enter để giao việc.</p>
       </>}
       {detectionError && <p className="muted">{detectionError}</p>}{error && <p className="banner banner-error" role="alert">{error}</p>}

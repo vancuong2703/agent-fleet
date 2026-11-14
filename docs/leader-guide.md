@@ -7,7 +7,7 @@ Có thể dán toàn bộ nội dung này vào CLAUDE.md hoặc AGENTS.md của 
 Dùng fleet để giao các phần việc có phạm vi rõ, tiêu chí kiểm tra cụ thể và có thể
 làm độc lập cho coding agent. Leader chịu trách nhiệm chia task, chọn agent,
 đọc kết quả, review diff và quyết định merge. Các agent: `codex`, `qodercli`,
-`agy`, `opencode`. Mỗi task chạy trong một git worktree riêng.
+`agy`, `opencode`, `dsh`. Mỗi task chạy trong một git worktree riêng.
 
 Không giao đồng thời các task phụ thuộc vào thay đổi chưa merge của nhau.
 Chạy `fleet doctor` để kiểm tra agent đã cài và sẵn sàng; dùng `fleet ui` để
@@ -58,6 +58,18 @@ sao chép lại khối kết nối từ app, không sửa biến bằng tay.
 file token (không bao giờ in giá trị token) và gọi thử một API cần xác thực.
 Đây là bước đầu tiên trong khối kết nối, trước `fleet plan list`.
 
+### Tự động nhận diện server đang mở: `fleet connect`
+
+Khi desktop app khởi động lại hoặc đổi cổng, các biến môi trường cũ (`FLEET_SERVER_URL`, `FLEET_SERVER_INSTANCE`) có thể không còn khớp với phiên server mới. Lệnh `fleet connect --auto` đọc trực tiếp file `server.json` đang hoạt động trong `dataDir()`, bỏ qua các biến môi trường cũ trong shell, xác minh kết nối và in ra các lệnh gán biến môi trường cập nhật cho terminal hiện tại:
+
+```powershell
+fleet connect --auto
+# Hoặc chỉ định shell: --shell powershell (mặc định), --shell bash, --shell cmd
+# Hoặc xuất JSON: fleet connect --auto --json
+```
+
+Trong PowerShell, có thể chạy `fleet connect --auto | Out-String | Invoke-Expression` để nạp ngay các biến môi trường mới vào phiên làm việc mà không cần sao chép thủ công.
+
 ### Lỗi 401: token không khớp (AppData bị chuyển hướng)
 
 Ứng dụng đóng gói (MSIX) có thể ảo hoá `%LOCALAPPDATA%` thành
@@ -89,11 +101,17 @@ chọn "Sao lưu rồi sửa database" trong app desktop.
 
 ## Quy trình giao việc (PowerShell)
 
-Tạo plan trên repo cần sửa; `--base` là nhánh nhận thay đổi:
+Tạo plan trên repo cần sửa; `--base` là nhánh nhận thay đổi; có thể chọn chế độ dependency với `--deps <link|copy|install|none>` (mặc định `link`):
 
 ```powershell
-$plan = fleet plan create "Sửa trình soạn thảo" --repo "C:\du-an\repo" --base main --json | ConvertFrom-Json
+$plan = fleet plan create "Sửa trình soạn thảo" --repo "C:\du-an\repo" --base main --deps link --json | ConvertFrom-Json
 ```
+
+Chế độ dependency `--deps`:
+- `link` (mặc định): tạo thư mục `node_modules` thật trong worktree chứa các junction tới từng package trong `node_modules` của repo chính. Bỏ qua các thư mục cache (`.vite`, `.vitest`, `.cache`). Nhờ vậy các công cụ build/test có thể ghi cache tương đối bên trong worktree mà vẫn tái sử dụng dependency và không làm bẩn repo gốc.
+- `copy`: sao chép toàn bộ thư mục `node_modules` (tốn dung lượng đĩa và thời gian hơn).
+- `install`: chạy `npm ci` hoặc `npm install` cô lập trong worktree với cache riêng.
+- `none`: không liên kết hay cài `node_modules` (cho repo không dùng Node hoặc task độc lập).
 
 Viết brief vào file UTF-8, ví dụ `C:\du-an\brief-editor.md`, theo mẫu:
 
@@ -107,37 +125,48 @@ Nêu kết quả quan sát được, trường hợp biên và giới hạn ph�
 ## Lệnh kiểm tra
 npm test
 ## Ràng buộc
-Không commit. Chỉ sửa trong phạm vi task, giữ thay đổi để leader review.
+Không commit trực tiếp nếu sandbox bị hạn chế. Chỉ sửa trong phạm vi task, giữ thay đổi để leader review.
 Báo cáo file đã sửa, kiểm tra đã chạy và hạn chế còn lại.
 ```
 
-Giao task; `run` trả về ngay, không đợi agent hoàn thành:
+Nếu worker chạy trong sandbox Windows bị hạn chế quyền git (ví dụ Codex/Qoder không tự chạy được `git commit` do khoá index trong worktree liên kết), worker có thể ghi thông điệp commit dự kiến vào file UTF-8 `.fleet/commit-message.txt` trong worktree. Khi hoàn thành task, Fleet sẽ đọc file này, loại bỏ BOM (Byte Order Mark nếu có), tự động commit sạch sẽ và xoá file/thư mục `.fleet`.
+
+Giao task; `run` trả về ngay, không đợi agent hoàn thành. Có thể đặt giới hạn thời gian bằng `--timeout <duration>` (ví dụ `45m`, `2h`), chế độ `--deps`, quyền đọc ngoài `--allow-read <dir>` (lặp lại được) và tự động thử lại khi hết hạn ngạch `--retry-on-quota`:
 
 ```powershell
-$task = fleet run --plan $plan.id --agent codex --title "Sửa editor" --brief "C:\du-an\brief-editor.md" --check "npm test" --json | ConvertFrom-Json
+$task = fleet run --plan $plan.id --agent codex --title "Sửa editor" --brief "C:\du-an\brief-editor.md" --check "npm test" --timeout 45m --deps link --json | ConvertFrom-Json
 fleet wait $task.id --timeout 30m --json
 fleet result $task.id --json
 fleet diff $task.id --stat
 fleet diff $task.id
 ```
 
-Worktree mới chỉ chứa file đã commit: không có `node_modules`, `.env` hay thư mục build.
-Nếu lệnh check cần dependency, cho nó tự cài (ví dụ `--check "npm ci && npm test"`)
-hoặc ghi trong brief để agent cài trước khi làm.
+Cơ chế timeout và bảo toàn công việc dở dang:
+- `--timeout <duration>` (ví dụ `30m`, `45m`, `2h`, `90s`) trên `fleet run`, `fleet retry`, `fleet continue` đặt giới hạn thời gian chạy cho agent.
+- Khi thời gian chạy đạt **80%** hạn mức timeout, Fleet tự động gửi sự kiện cảnh báo `timeout_approaching` (`kind: warning`) để nhắc agent nhanh chóng kiểm tra và commit.
+- Nếu hết thời gian timeout mà thay đổi trong worktree vẫn chưa được commit, Fleet tự động commit bảo toàn công việc dở dang với thông điệp `wip: timeout - <fallbackMessage>` (`wipCommitted: true`).
 
-Chọn agent khác bằng `--agent qodercli`, `--agent agy` hoặc `--agent opencode`.
-Có thể chờ nhiều task: `fleet wait <id1> <id2> --timeout 30m --json`.
-`wait` hết hạn có thể trả về task còn chạy; đọc `task.status` trước khi hành động.
-Mã thoát của `wait` là 0 khi mọi task `done`, không có lỗi agent và không có
-check thất bại; 1 trong các trường hợp còn lại. Từ bản 1.1.0, lỗi agent hoặc
-check thất bại chuyển task sang `failed`, kể cả agent thoát với mã 0. Dữ liệu
-trước 1.1.0 có thể vẫn là `done` kèm check thất bại: luôn đọc `run.checkPassed`
-và `run.errorCategory`. Check PASS không thay thế việc review kết quả.
+Chờ và theo dõi task:
+- Chọn agent: `--agent codex`, `--agent qodercli`, `--agent agy`, `--agent opencode`, hoặc `--agent dsh`.
+- Chờ nhiều task: `fleet wait <id1> <id2> --timeout 30m --json`.
+- Chờ task bất kỳ: thêm cờ `--any` (`fleet wait <id1> <id2> --any --json`) để lệnh trả về ngay khi **bất kỳ task nào trong danh sách hoàn thành**, thay vì phải chờ tất cả kết thúc.
+- `wait` hết hạn có thể trả về task còn chạy; đọc `task.status` trước khi hành động.
+- Mã thoát của `wait` là 0 khi mọi task kết thúc thành công (trạng thái `review` hoặc `done`), không có lỗi agent và check passed; 1 trong các trường hợp còn lại.
 
-Nếu chưa đạt, gửi ghi chú cụ thể rồi đợi và review lại:
+Các trạng thái kết thúc trung thực (honest terminal states) trong `fleet result` và `fleet list`:
+- `'review'`: chỉ xuất hiện khi lượt chạy thành công hoàn toàn (check lệnh pass, không có lỗi kỹ thuật, quota hay timeout). Đây là trạng thái duy nhất sẵn sàng để leader review và merge bình thường.
+- `'failed'`: khi check thất bại (`checkPassed: false`), agent báo lỗi kỹ thuật hoặc thoát bất thường.
+- `'timeout'`: khi lượt chạy vượt quá hạn giờ đã đặt (thay đổi dở dang được bảo toàn qua WIP commit nếu có).
+- `'quota'`: khi agent cạn kiệt hạn mức sử dụng (402, 429, usage limit). Kết quả hiển thị thời điểm mở lại: `quota reset: <thời điểm>` (từ `run.quotaResetText`). Nếu có cờ `--retry-on-quota`, task sẽ tự động được lên lịch chạy lại khi quota phục hồi.
+
+Thông tin chẩn đoán nâng cao trong `fleet result`:
+- `model`: hiển thị model thực tế đã chạy. Nếu model thực tế khác với model yêu cầu ban đầu (ví dụ CLI tự chọn hoặc fallback), Fleet hiển thị cảnh báo mismatch rõ ràng: `<model yêu cầu> (thật: <model thực tế>)`.
+- `actualBranch` / `branchWarning`: ghi nhận nhánh git thực tế trong worktree. Nếu agent tạo hoặc chuyển sang nhánh khác, Fleet tự động đối soát (reconcile) về nhánh dự kiến nếu an toàn, hoặc phát cảnh báo `branchWarning` nếu nhánh đã rẽ hướng (diverged).
+
+Nếu chưa đạt, gửi ghi chú cụ thể rồi đợi và review lại (hỗ trợ các cờ `--timeout`, `--deps`, `--allow-read`, `--retry-on-quota`):
 
 ```powershell
-fleet retry $task.id --note "Bổ sung xử lý file rỗng và chạy lại npm test" --json
+fleet retry $task.id --note "Bổ sung xử lý file rỗng và chạy lại npm test" --timeout 30m --json
 fleet wait $task.id --timeout 30m --json
 fleet result $task.id --json
 fleet diff $task.id
@@ -145,6 +174,7 @@ fleet diff $task.id
 
 Retry tạo lần chạy mới trong cùng worktree, giữ brief gốc và thêm ghi chú.
 Có thể đổi agent: `fleet retry <id> --agent qodercli --note "Sửa lỗi còn lại" --json`.
+Dùng `fleet continue <id> --note "..."` khi muốn tiếp tục phiên làm việc hiện tại của agent để giữ ngữ cảnh hội thoại.
 
 ## AGY và quyền chạy lệnh
 
@@ -153,6 +183,10 @@ nhưng một số lệnh cần người dùng duyệt. Chế độ headless khô
 nên AGY có thể từ chối lệnh rồi vẫn thoát 0. Fleet nhận diện trường hợp này là
 `failed`, `errorCategory: permission`; log giữ nguyên thông báo bị từ chối.
 Check độc lập của fleet có thể PASS trong khi agent vẫn bị lỗi quyền.
+
+Từ Fleet 2.7.41, có thể dùng cờ `--allow-read <dir>` (có thể truyền lặp lại nhiều lần trên `fleet run`, `fleet retry`, `fleet continue`):
+- Fleet tự động chuẩn hoá đường dẫn sang định dạng POSIX, khử trùng lặp và sinh rule `read_file(<dir>)` trong `--settings` cấp riêng cho phiên làm việc của AGY.
+- Cho phép AGY quyền đọc an toàn (read-only) các tài liệu tham khảo, thư mục chia sẻ, thư viện ngoài worktree/repo mà không cần can thiệp file cấu hình toàn cục và không cấp quyền ghi.
 
 Để duyệt tương tác, mở `fleet ui`, chọn task, bấm **Mở terminal** để tiếp tục
 phiên cũ. Nếu task còn chạy, dừng agent qua luồng tiếp quản trước khi thao tác.
@@ -242,6 +276,13 @@ fleet merge $task.id --json
 Fleet tự commit thay đổi của worktree rồi merge vào nhánh gốc. Nếu repo bẩn,
 sai nhánh hoặc có conflict, đọc lý do, giải quyết nguyên nhân rồi review lại;
 không coi merge thất bại là hoàn tất.
+
+Các cờ hỗ trợ khi merge:
+- `fleet merge <id> --force`: cho phép ép merge task ở trạng thái `'failed'`, `'timeout'`, hoặc `'quota'` sau khi leader đã tự review cẩn thận mã nguồn và xác nhận kết quả đạt yêu cầu dù check tự động hoặc agent gặp sự cố.
+- `fleet merge <id> --allow-dirty-unrelated`: cho phép merge khi repo chính đang có các file bẩn hoặc untracked chưa commit, với 2 điều kiện an toàn:
+  1. Các file bẩn/untracked này **hoàn toàn không trùng lặp** với bất kỳ file nào mà task thay đổi.
+  2. **Không có thay đổi nào đang được staged** trong git index của repo chính (nếu có staged changes, lệnh merge luôn bị chặn để tránh commit nhầm).
+  Nếu có file trùng lặp hoặc staged changes, lệnh merge sẽ từ chối và liệt kê cụ thể các file xung đột (`overlapping` hoặc `files`).
 
 Nếu bỏ kết quả, xoá worktree và nhánh task (lịch sử vẫn được giữ):
 

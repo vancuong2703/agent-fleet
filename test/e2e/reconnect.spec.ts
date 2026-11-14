@@ -42,7 +42,7 @@ test('reconnect recovers missed tasks, terminal status and log without page relo
   await context.setOffline(false);
   await expect(page.locator('.connection')).toHaveAttribute('title','Đã kết nối');
   await expect(page.getByRole('button',{name:'Created during disconnection',exact:false})).toBeVisible();
-  await expect(page.locator('.detail-title .badge')).toHaveText('interrupted');
+  await expect(page.locator('.detail-title .badge')).toHaveText('Bị dừng');
   await expect(page.locator('.kind-line-status .log-text').last()).toContainText('interrupted');
   expect(navigations).toBe(0);
 });

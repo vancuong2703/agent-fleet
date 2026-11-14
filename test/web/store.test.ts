@@ -203,6 +203,16 @@ describe('review status', () => {
     expect(html).not.toContain('badge bad');
   });
 
+  test('renders localized badges for timeout and quota with bad tone', () => {
+    const timeoutHtml = renderToStaticMarkup(createElement(Status, { task: taskWith('timeout') }));
+    expect(timeoutHtml).toContain('Quá hạn');
+    expect(timeoutHtml).toContain('badge bad');
+
+    const quotaHtml = renderToStaticMarkup(createElement(Status, { task: taskWith('quota') }));
+    expect(quotaHtml).toContain('Hết quota');
+    expect(quotaHtml).toContain('badge bad');
+  });
+
   test.each([
     [{ status: 'done', checkPassed: true }, '✓ Check đạt'],
     [{ status: 'failed', checkPassed: false, errorCategory: 'check' }, '✗ Check lỗi'],
@@ -407,8 +417,9 @@ describe('taskActions', () => {
     expect(taskActions('taken_over')).toEqual(['markDone']);
     expect(taskActions('review')).toEqual(['merge', 'discard']);
     expect(taskActions('done')).toEqual(['merge', 'discard']);
-    expect(taskActions('failed')).toEqual(['discard']);
-    expect(taskActions('timeout')).toEqual(['discard']);
+    expect(taskActions('failed')).toEqual(['merge', 'discard']);
+    expect(taskActions('timeout')).toEqual(['merge', 'discard']);
+    expect(taskActions('quota')).toEqual(['merge', 'discard']);
     expect(taskActions('interrupted')).toEqual(['discard']);
   });
 
@@ -445,6 +456,12 @@ describe('mergeErrorMessage', () => {
     expect(mergeErrorMessage({ ok: false, reason: 'dirty' }, 'main')).toBe(
       'Repo gốc còn thay đổi chưa commit',
     );
+    expect(
+      mergeErrorMessage({ ok: false, reason: 'dirty', overlapping: ['a.ts', 'b.ts'] }, 'main'),
+    ).toBe('Repo gốc còn file chưa commit trùng với thay đổi của task: a.ts, b.ts');
+    expect(
+      mergeErrorMessage({ ok: false, reason: 'dirty', files: ['c.ts'] }, 'main'),
+    ).toBe('Repo gốc còn thay đổi chưa commit: c.ts');
     expect(mergeErrorMessage({ ok: false, reason: 'wrong_branch' }, 'main')).toBe(
       'Repo gốc không ở nhánh main',
     );

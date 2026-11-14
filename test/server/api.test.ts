@@ -47,6 +47,8 @@ test('leader instructions require authentication, reflect this profile and conta
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'fleet api-'));
   vi.stubEnv('FLEET_DATA_DIR', root);
+  vi.stubEnv('CODEX_HOME', root);
+  vi.stubEnv('DSH_HOME', root);
   repo = await makeTempRepo();
   const agent = { bin: null, maxParallel: 2, extraArgs: [] };
   const config: FleetConfig = {
@@ -71,6 +73,8 @@ test.each(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK', 'EADDRINUSE'] as const)('s
     close: vi.fn(async () => { order.push('service.close'); }),
   };
   const entryApp = {
+    inject: vi.fn(async () => ({ json: () => ({ instanceId: 'test-instance' }) })),
+    server: { address: () => ({ port: 4567 }) },
     listen: vi.fn(async () => {
       order.push('listen');
       if (signal === 'EADDRINUSE') throw Object.assign(new Error('busy'), { code: 'EADDRINUSE' });
@@ -280,7 +284,7 @@ describe('HTTP and WebSocket API', () => {
     expect(status).toBe(403);
   });
 
-  test.each(['queued', 'running', 'merged', 'discarded', 'taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
+  test.each(['queued', 'running', 'merged', 'discarded', 'taken_over', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
     const plan = store.createPlan({ name: 'pty', repoPath: repo, baseBranch: 'main' });
     const task = store.createTask({ planId: plan.id, title: 'pty', agent: 'fake', branch: 'unused', worktreePath: repo, checkCmd: null });
     store.updateTask(task.id, { status });
@@ -288,7 +292,7 @@ describe('HTTP and WebSocket API', () => {
     await app.close();
     app = buildServer({ service, store, bus, token, ptyManager: { open } as unknown as PtyManager });
     const socket = await connect(`/pty?taskId=${task.id}&token=${token}`);
-    const allowed = ['taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'].includes(status);
+    const allowed = ['taken_over', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted'].includes(status);
     if (allowed) {
       await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
       expect(open).toHaveBeenCalledWith(task.id, 80, 24);
@@ -482,12 +486,12 @@ describe('HTTP and WebSocket API', () => {
     const plan = (await post('/api/plans', { name: 'Force merge', repoPath: repo })).json<Plan>();
     const task = (await post('/api/tasks', { planId: plan.id, agent: 'fake', title: 'Force merge', brief: 'hi', checkCmd: 'exit 1' })).json<Task>();
     const result = await wait(task);
-    expect(result.task.status).toBe('review');
+    expect(result.task.status).toBe('failed');
     expect(result.run).toMatchObject({ status: 'failed', checkPassed: false, errorCategory: 'check' });
     const refused = await post(`/api/tasks/${task.id}/merge`);
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ error: 'invalid_state', message: expect.stringContaining('--force') });
-    expect(store.getTask(task.id)?.status).toBe('review');
+    expect(store.getTask(task.id)?.status).toBe('failed');
     expect((await post(`/api/tasks/${task.id}/merge`, { force: true })).json()).toEqual({ ok: true });
     expect(store.getTask(task.id)?.status).toBe('merged');
   });
@@ -518,7 +522,12 @@ describe('HTTP and WebSocket API', () => {
 
   test.each([
     ['POST', '/api/plans', {}],
+    ['POST', '/api/plans', { name: 'x', repoPath: repo, depsMode: 'bogus' }],
     ['POST', '/api/tasks', { planId: 'x', agent: 'unknown', title: 'x', brief: 'x' }],
+    ['POST', '/api/tasks', { planId: 'x', agent: 'codex', title: 'x', brief: 'x', timeoutMin: -5 }],
+    ['POST', '/api/tasks', { planId: 'x', agent: 'codex', title: 'x', brief: 'x', allowedReadDirs: ['C:\\dir'] }],
+    ['POST', '/api/tasks/missing/merge', { force: 'invalid' }],
+    ['POST', '/api/tasks/missing/merge', { allowDirtyUnrelated: 'invalid' }],
     ['POST', '/api/tasks/missing/retry', {}],
     ['POST', '/api/wait', { ids: 'not-an-array', timeoutMs: 1 }],
     ['POST', '/api/wait', { ids: [], timeoutMs: -1 }],
@@ -589,6 +598,65 @@ describe('HTTP and WebSocket API', () => {
   test('observability rejects an unknown plan or empty plan identifier', async () => {
     expect((await app.inject({ url: '/api/observability?planId=missing', headers })).statusCode).toBe(404);
     expect((await app.inject({ url: '/api/observability?planId=', headers })).statusCode).toBe(400);
+  });
+
+  test('API accepts depsMode, timeoutMin, retryOnQuota, and allowedReadDirs', async () => {
+    const planRes = await post('/api/plans', { name: 'API Deps', repoPath: repo, depsMode: 'copy' });
+    expect(planRes.statusCode).toBe(200);
+    expect(planRes.json()).toMatchObject({ depsMode: 'copy' });
+
+    // Non-AGY rejects allowedReadDirs
+    const rejectDirs = await post('/api/tasks', {
+      planId: planRes.json().id,
+      agent: 'fake',
+      title: 'Reject non-agy dirs',
+      brief: 'hi',
+      allowedReadDirs: ['C:\\docs'],
+    });
+    expect(rejectDirs.statusCode).toBe(400);
+
+    const taskRes = await post('/api/tasks', {
+      planId: planRes.json().id,
+      agent: 'fake',
+      title: 'API options task',
+      brief: 'hi',
+      depsMode: 'install',
+      timeoutMin: 30,
+      retryOnQuota: true,
+    });
+    expect(taskRes.statusCode).toBe(200);
+    expect(taskRes.json()).toMatchObject({ depsMode: 'install', timeoutMin: 30 });
+
+    const finished = await wait(taskRes.json());
+    expect(finished.task.status).toBe('review');
+
+    const retryRes = await post(`/api/tasks/${taskRes.json().id}/retry`, {
+      note: 'retry note',
+      timeoutMin: null,
+      retryOnQuota: false,
+    });
+    expect(retryRes.statusCode).toBe(200);
+
+    const finishedRetry = await wait({ id: taskRes.json().id } as Task);
+    expect(finishedRetry.task.status).toBe('review');
+
+    const mergeRes = await post(`/api/tasks/${taskRes.json().id}/merge`, { allowDirtyUnrelated: true, force: true });
+    expect(mergeRes.statusCode).toBe(200);
+
+    const waitRes = await post('/api/wait', { ids: [taskRes.json().id], timeoutMs: 100, any: true });
+    expect(waitRes.statusCode).toBe(200);
+  });
+
+  test('reasoning API accepts empty or blank model parameter and falls back to default', async () => {
+    const resOmitted = await app.inject({ url: '/api/agents/dsh/reasoning', headers });
+    expect(resOmitted.statusCode).toBe(200);
+    expect(resOmitted.json()).toHaveProperty('levels');
+
+    const resBlank = await app.inject({ url: '/api/agents/dsh/reasoning?model=', headers });
+    expect(resBlank.statusCode).toBe(200);
+
+    const resSpaces = await app.inject({ url: '/api/agents/dsh/reasoning?model=%20%20', headers });
+    expect(resSpaces.statusCode).toBe(200);
   });
 
   test('serves static assets and SPA fallback publicly, with no fallback for API or WS paths', async () => {

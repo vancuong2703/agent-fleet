@@ -349,7 +349,7 @@
           "planId": "p-1",
           "title": "Failed fixture",
           "agent": "fake",
-          "status": "review",
+          "status": "failed",
           "branch": "<task-branch>",
           "worktreePath": "<worktree>",
           "checkCmd": null,
@@ -395,7 +395,7 @@
         "planId": "p-1",
         "title": "Failed fixture",
         "agent": "fake",
-        "status": "review",
+        "status": "failed",
         "branch": "<task-branch>",
         "worktreePath": "<worktree>",
         "checkCmd": null,
@@ -702,6 +702,14 @@
           "name": "createdAt",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "depsMode",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }
@@ -1134,6 +1142,70 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 23,
+          "name": "timeoutMin",
+          "type": "REAL",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 24,
+          "name": "allowedReadDirs",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 25,
+          "name": "quotaResetAt",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 26,
+          "name": "quotaResetText",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 27,
+          "name": "retryOnQuota",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 28,
+          "name": "reportedModel",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 29,
+          "name": "branchWarning",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 30,
+          "name": "wipCommitted",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "task_reviews": [
@@ -1335,6 +1407,30 @@
           "cid": 11,
           "name": "filesSnapshotAt",
           "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "depsMode",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "timeoutMin",
+          "type": "REAL",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "actualBranch",
+          "type": "TEXT",
           "notnull": 0,
           "dflt_value": null,
           "pk": 0

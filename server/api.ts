@@ -5,7 +5,7 @@ import path from 'node:path';
 import fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import type { AgentId, TaskStatus } from '../shared/types.js';
+import type { AgentId, DepsMode, TaskStatus } from '../shared/types.js';
 import { getAdapter, getAdapterConfig } from './adapters/index.js';
 import type { Bus } from './bus.js';
 import { loadConfig } from './config.js';
@@ -25,7 +25,7 @@ import type { DashboardAgent } from '../shared/dashboard.js';
 import type { AgentModel, AgentModelList, ModelRates } from '../shared/model-data.js';
 import { summarizeTaskUsage } from '../shared/model-data.js';
 import { configuredModel, applyModelArg } from './adapters/metadata.js';
-import { codexDefaultModel, listAgentModels } from './model-list.js';
+import { codexDefaultModel, dshDefaultModel, listAgentModels } from './model-list.js';
 import { readModelPrefs, updateModelPref } from './model-catalog.js';
 import { calibratedRates } from './calibration.js';
 import { reasoningOptions, applyReasoningArg } from './reasoning.js';
@@ -34,7 +34,7 @@ import { registerEvalRoutes } from './eval-api.js';
 import { registerUsageReportRoutes } from './usage-report-api.js';
 
 const agentIds = ['codex', 'qodercli', 'agy', 'opencode', 'dsh', 'fake'];
-const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'interrupted', 'taken_over', 'merged', 'discarded'];
+const statuses = ['queued', 'running', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted', 'taken_over', 'merged', 'discarded'];
 const text = { type: 'string' };
 const nonempty = { type: 'string', minLength: 1 };
 const agent = { type: 'string', enum: agentIds };
@@ -44,6 +44,7 @@ const nonnegativeInteger = { type: 'integer', minimum: 0 };
 const commandOptionsSchema = {
   commandPolicy: { type: 'string', enum: ['ask', 'check-only', 'auto'] },
   allowedCommands: { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 2_000, pattern: '^[^\\r\\n\\u0000]+$' } },
+  allowedReadDirs: { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 2_000, pattern: '^[^\\r\\n\\u0000()[\\]]+$' } },
 };
 const objectSchema = (properties: Record<string, object>, required: string[] = []) => ({
   type: 'object', properties, required, additionalProperties: false,
@@ -90,7 +91,7 @@ export function createPtyResolver(store: Store): PtyResolver {
       model: run?.model ?? null,
     });
     spec.args = applyReasoningArg(task.agent, applyModelArg(spec.args, run?.model ?? null), run?.reasoningEffort, run?.model ?? null);
-    const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath, store.getPlan(task.planId)!.repoPath).args : spec.args;
+    const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath, store.getPlan(task.planId)!.repoPath, run.allowedReadDirs).args : spec.args;
     return { cmd: spec.cmd, args, cwd: task.worktreePath };
   };
 }
@@ -184,7 +185,7 @@ export function buildServer(o: {
       const cfg = getAdapterConfig(id, loadConfig());
       const list = await listAgentModels(id, cfg.bin ?? '', { refresh });
       const prefs = readModelPrefs(id);
-      const defaultModel = configuredModel(cfg.extraArgs) ?? (id === 'codex' ? await codexDefaultModel() : null);
+      const defaultModel = configuredModel(cfg.extraArgs) ?? (id === 'codex' ? await codexDefaultModel() : id === 'dsh' ? await dshDefaultModel(cfg.bin ?? '') : null);
       const labels = new Map(list.ids.map(row => [row.id, row.label]));
       // Keep preferences and old selections editable after a model is removed.
       for (const key of [...prefs.pinned, ...prefs.hidden, ...Object.keys(prefs.rates), ...(defaultModel ? [defaultModel] : [])]) {
@@ -208,10 +209,14 @@ export function buildServer(o: {
       schema: { params: modelParams, querystring: objectSchema({ refresh: { type: 'string', enum: ['0', '1'] } }) },
     }, async request => modelsFor(request.params.id, request.query.refresh === '1'));
     routes.get<{ Params: { id: DashboardAgent }; Querystring: { model?: string } }>('/api/agents/:id/reasoning', {
-      schema: { params: objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] } }, ['id']), querystring: objectSchema({ model }) },
+      schema: {
+        params: objectSchema({ id: { type: 'string', enum: ['codex', 'qodercli', 'agy', 'opencode', 'dsh'] } }, ['id']),
+        querystring: objectSchema({ model: { anyOf: [model, { type: 'string', pattern: '^\\s*$' }] } }),
+      },
     }, async request => {
       const cfg = getAdapterConfig(request.params.id, loadConfig());
-      const selected = request.query.model ?? configuredModel(cfg.extraArgs) ?? (request.params.id === 'codex' ? await codexDefaultModel() : null);
+      const requested = request.query.model?.trim() || null;
+      const selected = requested ?? configuredModel(cfg.extraArgs) ?? (request.params.id === 'codex' ? await codexDefaultModel() : request.params.id === 'dsh' ? await dshDefaultModel(cfg.bin ?? '') : null);
       return reasoningOptions(request.params.id, cfg.bin ?? '', selected);
     });
     const rates = { anyOf: [objectSchema({ credit: { type: 'number', minimum: 0 }, pct5h: { type: 'number', minimum: 0 }, pctWeek: { type: 'number', minimum: 0 } }), { type: 'null' }] };
@@ -271,12 +276,20 @@ export function buildServer(o: {
       return observability.snapshot(request.query.planId);
     });
     routes.post<{ Body: Parameters<TaskService['createPlan']>[0] }>('/api/plans', {
-      schema: { body: objectSchema({ name: nonempty, repoPath: nonempty, baseBranch: nonempty }, ['name', 'repoPath']) },
+      schema: { body: objectSchema({ name: nonempty, repoPath: nonempty, baseBranch: nonempty, depsMode: { type: 'string', enum: ['link', 'copy', 'install', 'none'] } }, ['name', 'repoPath']) },
     }, async (request) => service.createPlan(request.body));
 
     routes.post<{ Body: Parameters<TaskService['run']>[0] }>('/api/tasks', {
       preValidation: validateModelBody,
-      schema: { body: objectSchema({ planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text, model, reasoningEffort, ...commandOptionsSchema }, ['planId', 'agent', 'title', 'brief']) },
+      schema: {
+        body: objectSchema({
+          planId: nonempty, agent, title: nonempty, brief: text, checkCmd: text,
+          model, reasoningEffort, depsMode: { type: 'string', enum: ['link', 'copy', 'install', 'none'] },
+          timeoutMin: { anyOf: [{ type: 'number', exclusiveMinimum: 0, maximum: 1440 }, { type: 'null' }] },
+          retryOnQuota: { type: 'boolean' },
+          ...commandOptionsSchema,
+        }, ['planId', 'agent', 'title', 'brief']),
+      },
     }, async (request) => service.run(request.body));
     routes.get<{ Querystring: { planId?: string; status?: TaskStatus } }>('/api/tasks', {
       schema: { querystring: objectSchema({ planId: nonempty, status: { type: 'string', enum: statuses } }) },
@@ -308,7 +321,14 @@ export function buildServer(o: {
     for (const action of ['retry', 'continue']) {
       routes.post<IdParams & { Body: Parameters<TaskService['retry']>[1] }>(`/api/tasks/:id/${action}`, {
         preValidation: validateModelBody,
-        schema: { body: objectSchema({ agent, note: text, model, reasoningEffort, resumeSession: { type: 'boolean' }, ...commandOptionsSchema }, ['note']) },
+        schema: {
+          body: objectSchema({
+            agent, note: text, model, reasoningEffort, resumeSession: { type: 'boolean' },
+            timeoutMin: { anyOf: [{ type: 'number', exclusiveMinimum: 0, maximum: 1440 }, { type: 'null' }] },
+            retryOnQuota: { type: 'boolean' },
+            ...commandOptionsSchema,
+          }, ['note']),
+        },
       }, async (request) => service.retry(request.params.id, request.body));
     }
     for (const [action, method] of [
@@ -319,14 +339,17 @@ export function buildServer(o: {
         return reply.code(204).send();
       });
     }
-    routes.post<IdParams & { Body?: { force?: unknown } }>('/api/tasks/:id/merge', async (request) => {
-      const force = request.body && typeof request.body === 'object' ? (request.body as { force?: unknown }).force : undefined;
+    routes.post<IdParams & { Body?: { force?: unknown; allowDirtyUnrelated?: unknown } }>('/api/tasks/:id/merge', async (request) => {
+      const body = request.body && typeof request.body === 'object' ? (request.body as { force?: unknown; allowDirtyUnrelated?: unknown }) : undefined;
+      const force = body?.force;
+      const allowDirtyUnrelated = body?.allowDirtyUnrelated;
       if (force !== undefined && typeof force !== 'boolean') throw new FleetError('bad_request', 'Invalid force flag');
-      return service.merge(request.params.id, { force: force === true });
+      if (allowDirtyUnrelated !== undefined && typeof allowDirtyUnrelated !== 'boolean') throw new FleetError('bad_request', 'Invalid allowDirtyUnrelated flag');
+      return service.merge(request.params.id, { force: force === true, allowDirtyUnrelated: allowDirtyUnrelated === true });
     });
-    routes.post<{ Body: { ids: string[]; timeoutMs: number } }>('/api/wait', {
-      schema: { body: objectSchema({ ids: { type: 'array', items: nonempty }, timeoutMs: { ...nonnegativeInteger, maximum: 2_147_483_647 } }, ['ids', 'timeoutMs']) },
-    }, async (request) => service.wait(request.body.ids, request.body.timeoutMs));
+    routes.post<{ Body: { ids: string[]; timeoutMs: number; any?: boolean } }>('/api/wait', {
+      schema: { body: objectSchema({ ids: { type: 'array', items: nonempty }, timeoutMs: { ...nonnegativeInteger, maximum: 2_147_483_647 }, any: { type: 'boolean' } }, ['ids', 'timeoutMs']) },
+    }, async (request) => service.wait(request.body.ids, request.body.timeoutMs, { any: request.body.any }));
 
     routes.get('/api/agents', async () => {
       const config = loadConfig();
@@ -370,7 +393,7 @@ export function buildServer(o: {
         let session;
         try {
           const found = task(taskId);
-          if (!['taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'].includes(found.status)) {
+          if (!['taken_over', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted'].includes(found.status)) {
             socket.close(1008, `Task ${taskId} is ${found.status}`);
             return;
           }

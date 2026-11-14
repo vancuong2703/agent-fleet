@@ -142,6 +142,50 @@ describe('api', () => {
     expect(bodies[0]).toMatchObject({ model: 'gpt-5.1-codex' });
     expect(bodies[1]).not.toHaveProperty('model');
   });
+
+  test('payloads support new Batch 3 parameters', async () => {
+    const fetchMock = vi.fn(async () => okJson({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.createPlan({ name: 'p', repoPath: 'C:\\repo', depsMode: 'copy' });
+    await api.createTask({
+      planId: 'p',
+      agent: 'agy',
+      title: 't',
+      brief: 'b',
+      depsMode: 'install',
+      timeoutMin: 45,
+      allowedReadDirs: ['C:\\docs'],
+      retryOnQuota: true,
+    });
+    await api.retry('t-1', {
+      note: 'retry note',
+      timeoutMin: 30,
+      allowedReadDirs: ['C:\\shared'],
+      retryOnQuota: true,
+    });
+    await api.merge('t-1', { force: true, allowDirtyUnrelated: true });
+    await api.wait(['t-1'], 5000, { any: true });
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(5);
+
+    expect(JSON.parse(calls[0][1].body as string)).toMatchObject({ depsMode: 'copy' });
+    expect(JSON.parse(calls[1][1].body as string)).toMatchObject({
+      depsMode: 'install',
+      timeoutMin: 45,
+      allowedReadDirs: ['C:\\docs'],
+      retryOnQuota: true,
+    });
+    expect(JSON.parse(calls[2][1].body as string)).toMatchObject({
+      note: 'retry note',
+      timeoutMin: 30,
+      allowedReadDirs: ['C:\\shared'],
+      retryOnQuota: true,
+    });
+    expect(JSON.parse(calls[3][1].body as string)).toEqual({ force: true, allowDirtyUnrelated: true });
+    expect(JSON.parse(calls[4][1].body as string)).toEqual({ ids: ['t-1'], timeoutMs: 5000, any: true });
+  });
 });
 
 describe('busUrl', () => {
