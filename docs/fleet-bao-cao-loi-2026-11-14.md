@@ -5,6 +5,8 @@ Bối cảnh: một leader (Claude) điều phối khoảng 60 task qua `fleet r
 
 Đường dẫn trong tài liệu dùng `%LOCALAPPDATA%`, không ghi tên người dùng.
 
+> Trạng thái: Đã xử lý trong **Agent Fleet Desktop 2.7.41** (xem [ghi chú phát hành](releases/2.7.41.md)); mục #4 đã xử lý từ 2.7.39.
+
 ---
 
 ## Tóm tắt mức độ
