@@ -13,6 +13,32 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
 
 const RUN_AS_NODE: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
 
+function isInsideOrSame(target: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolves a writable temp root outside `cwd`: DSH's Windows sandbox denies
+ * spawning shell commands when `TMP`/`TEMP` point inside the workspace (e.g.
+ * `.fleet-tmp/tmp`).
+ */
+function externalTempDir(cwd: string): string {
+  const candidates = [
+    process.env.TEMP,
+    process.env.TMP,
+    process.env.TMPDIR,
+    os.tmpdir(),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : undefined,
+    path.join(path.dirname(path.resolve(cwd)), 'fleet-dsh-tmp'),
+  ];
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim();
+    if (trimmed && !isInsideOrSame(trimmed, cwd)) return path.resolve(trimmed);
+  }
+  return os.tmpdir();
+}
+
 /** Label used when the headless profile does not name its default model. */
 export const DSH_UNKNOWN_MODEL = 'dsh-profile';
 
@@ -196,6 +222,7 @@ export const dshAdapter: AgentAdapter = {
 
   headless(i) {
     const launch = dshChatLaunch(i.bin);
+    const tempDir = externalTempDir(i.cwd);
     return {
       cmd: launch.cmd,
       args: [
@@ -206,7 +233,7 @@ export const dshAdapter: AgentAdapter = {
         ...(i.sessionId ? ['--session', i.sessionId] : []),
         '-',
       ],
-      env: { DSH_CHAT_FLEET: '1' },
+      env: { DSH_CHAT_FLEET: '1', TMP: tempDir, TEMP: tempDir, TMPDIR: tempDir },
       stdin: i.brief,
     };
   },

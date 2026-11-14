@@ -420,6 +420,34 @@ describe('runAttempt', () => {
     expect(outcome.finalMessage).toBe(customTmp);
   });
 
+  test('dsh adapter keeps TMP, TEMP and TMPDIR outside .fleet-tmp while keeping package caches isolated', async () => {
+    const fleetTmp = path.join(cwd, '.fleet-tmp');
+    await mkdir(fleetTmp, { recursive: true });
+    const dshEnv = getAdapter('dsh').headless({
+      bin: 'C:\\bin\\agent.exe',
+      extraArgs: [],
+      brief: 'hi',
+      briefFile: path.join(cwd, 'brief.md'),
+      cwd,
+      sessionId: null,
+    }).env;
+    const probeScript = 'console.log(JSON.stringify({ type: "message", text: JSON.stringify({ tmp: process.env.TMP, temp: process.env.TEMP, tmpdir: process.env.TMPDIR, npm: process.env.npm_config_cache, vite: process.env.VITE_CACHE_DIR }) }))';
+    const adapter: AgentAdapter = {
+      ...getAdapter('fake'),
+      id: 'dsh',
+      headless: () => ({ cmd: process.execPath, args: ['-e', probeScript], env: dshEnv }),
+    };
+    const outcome = await attempt('', { adapter });
+    expect(outcome.status).toBe('done');
+    const seen = JSON.parse(outcome.finalMessage ?? '{}') as Record<string, string>;
+    expect(seen.npm).toBe(path.join(path.win32.resolve(cwd), '.fleet-tmp', 'npm-cache'));
+    expect(seen.vite).toBe(path.join(path.win32.resolve(cwd), '.fleet-tmp', 'vite-cache'));
+    for (const key of ['tmp', 'temp', 'tmpdir'] as const) {
+      const rel = path.relative(path.win32.resolve(cwd), path.resolve(seen[key] ?? ''));
+      expect(rel.startsWith('..') || path.isAbsolute(rel), `${key}=${seen[key]} cwd=${cwd}`).toBe(true);
+    }
+  });
+
   test('at ~80% of totalMs before timeout triggers, a timeout_approaching warning is emitted once without leaking timers on early completion', async () => {
     const hangScript = 'setInterval(() => {}, 1000);';
     const outcomeHang = await attempt('', {

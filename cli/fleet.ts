@@ -96,6 +96,7 @@ function printEvents(events: StoredEvent[]): void {
       case 'session': console.log(`session ${event.id}`); break;
       case 'usage': console.log(JSON.stringify(event)); break;
       case 'model': console.log(`model ${event.model}${event.provider ? ` (${event.provider})` : ''}`); break;
+      case 'warning': console.log(`[warning] ${event.text}`); break;
     }
   }
 }

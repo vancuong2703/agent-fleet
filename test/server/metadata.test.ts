@@ -161,4 +161,21 @@ describe('reportedConcreteModel extracts the real CLI model (#11)', () => {
     expect(reportedConcreteModel([reported('DeepSeek-Flash'), reported('Qwen3.8-Flash')], 'Qwen3.8-Flash')).toBe('Qwen3.8-Flash');
     expect(reportedConcreteModel([reported('DeepSeek-Flash'), reported('Qwen3.8-Flash')], null)).toBe('DeepSeek-Flash');
   });
+
+  test('returns "auto" when an explicit non-auto model fell back to CLI auto (#11)', () => {
+    expect(reportedConcreteModel([reported('auto')], 'Qwen4-Max-Preview')).toBe('auto');
+    expect(reportedConcreteModel([reported('auto')], 'auto')).toBeNull();
+    expect(reportedConcreteModel([reported('auto')], null)).toBeNull();
+  });
+
+  test('captures Qoder stderr fallback-to-auto notices without duplicating later auto reports', () => {
+    const parse = withMetadata(getAdapter('qodercli').createParser(), 'qodercli');
+    const notice = 'Model "Qwen4-Max-Preview" is not available right now; using "auto" instead. Use /model to choose another model.';
+    const first = parse(notice, 'stderr');
+    expect(first).toContainEqual({ kind: 'model', model: 'auto', source: 'reported' });
+    expect(first).toContainEqual({ kind: 'raw', stream: 'stderr', text: notice });
+    const second = parse(JSON.stringify({ type: 'assistant', message: { id: 'a1', model: 'auto', content: [{ type: 'text', text: 'ok' }] } }), 'stdout');
+    expect(second.filter((e) => e.kind === 'model')).toEqual([]);
+    expect(reportedConcreteModel([...first, ...second], 'Qwen4-Max-Preview')).toBe('auto');
+  });
 });

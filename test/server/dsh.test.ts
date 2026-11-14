@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FleetEvent } from '../../shared/types.js';
@@ -164,7 +166,17 @@ describe('dsh final error', () => {
   });
 });
 
+function isOutsideCwd(dir: string | undefined, cwd: string): boolean {
+  if (!dir) return false;
+  const rel = path.relative(path.resolve(cwd), path.resolve(dir));
+  return rel.startsWith('..') || path.isAbsolute(rel);
+}
+
 describe('dsh headless command line', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   test('runs DSH Chat through Node, keeping brief on stdin', () => {
     expect(getAdapter('dsh').headless(headlessInput)).toEqual({
       cmd: process.execPath,
@@ -173,9 +185,34 @@ describe('dsh headless command line', () => {
         '--json', '--permission', 'workspace-write', '--cwd', headlessInput.cwd,
         '-',
       ],
-      env: { DSH_CHAT_FLEET: '1' },
+      env: expect.objectContaining({
+        DSH_CHAT_FLEET: '1',
+        TMP: expect.any(String),
+        TEMP: expect.any(String),
+        TMPDIR: expect.any(String),
+      }),
       stdin: headlessInput.brief,
     });
+  });
+
+  test('places TMP, TEMP and TMPDIR strictly outside the workspace cwd', () => {
+    for (const cwd of [headlessInput.cwd, path.join(os.tmpdir(), 'nested-wt'), path.resolve(os.tmpdir())]) {
+      const env = getAdapter('dsh').headless({ ...headlessInput, cwd }).env ?? {};
+      expect(isOutsideCwd(env.TMP, cwd), `TMP=${env.TMP} cwd=${cwd}`).toBe(true);
+      expect(env.TEMP).toBe(env.TMP);
+      expect(env.TMPDIR).toBe(env.TMP);
+    }
+  });
+
+  test('ignores parent env TMP/TEMP/TMPDIR pointing inside the workspace cwd', () => {
+    const inside = path.join(headlessInput.cwd, '.fleet-tmp', 'tmp');
+    vi.stubEnv('TMP', inside);
+    vi.stubEnv('TEMP', inside);
+    vi.stubEnv('TMPDIR', inside);
+    const env = getAdapter('dsh').headless(headlessInput).env ?? {};
+    expect(isOutsideCwd(env.TMP, headlessInput.cwd)).toBe(true);
+    expect(env.TEMP).toBe(env.TMP);
+    expect(env.TMPDIR).toBe(env.TMP);
   });
 
   test('inserts --session and extraArgs before the final -', () => {

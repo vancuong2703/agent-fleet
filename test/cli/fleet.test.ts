@@ -275,6 +275,15 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect((await cli('log', first.id, '--tail', '50')).stdout).toContain('first');
   });
 
+  test('log prints stored warning events', async () => {
+    const task = await run('[[hang]] x', ['--timeout', '1s']);
+    const waited = await cli('wait', task.id, '--timeout', '10s');
+    expect(waited.code).toBe(1);
+    const logged = await cli('log', task.id, '--tail', '50');
+    expect(logged.code, logged.stderr).toBe(0);
+    expect(logged.stdout).toContain('[warning] Cảnh báo:');
+  });
+
   test('log --follow drains the final event and exits when the run stops', async () => {
     const task = await run('[[hang]] x');
     let follower: ReturnType<typeof execFile>;
