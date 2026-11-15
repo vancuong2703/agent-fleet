@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { FleetEvent } from '../../shared/types.js';
-import { configuredModel, reportedConcreteModel, withMetadata } from '../../server/adapters/metadata.js';
+import { configuredModel, isAutoModel, parseFallbackModelNotice, reportedConcreteModel, withMetadata } from '../../server/adapters/metadata.js';
 import { getAdapter } from '../../server/adapters/index.js';
 
 const usage = (events: FleetEvent[]) => events.filter((event) => event.kind === 'usage');
@@ -177,5 +177,53 @@ describe('reportedConcreteModel extracts the real CLI model (#11)', () => {
     const second = parse(JSON.stringify({ type: 'assistant', message: { id: 'a1', model: 'auto', content: [{ type: 'text', text: 'ok' }] } }), 'stdout');
     expect(second.filter((e) => e.kind === 'model')).toEqual([]);
     expect(reportedConcreteModel([...first, ...second], 'Qwen4-Max-Preview')).toBe('auto');
+  });
+
+  test('parseFallbackModelNotice and withMetadata catch "not in the listed models" notice', () => {
+    const notice = 'Model "Qwen4-Max-Preview" is not in the listed models; falling back to auto for this session';
+    expect(parseFallbackModelNotice(notice)).toBe('auto');
+
+    const parse = withMetadata(getAdapter('qodercli').createParser(), 'qodercli', { selectedModel: 'Qwen4-Max-Preview' });
+    const events = parse(notice, 'stderr');
+    expect(events).toContainEqual({ kind: 'model', model: 'auto', source: 'reported' });
+    expect(events).toContainEqual({ kind: 'raw', stream: 'stderr', text: notice });
+    expect(reportedConcreteModel(events, 'Qwen4-Max-Preview')).toBe('auto');
+  });
+
+  test('resumed session scenario (r-0q3y2d): init auto with selectedModel blocks cumulative modelUsage and reports auto', () => {
+    const parse = withMetadata(getAdapter('qodercli').createParser(), 'qodercli', { selectedModel: 'Qwen4-Max-Preview' });
+    const initLine = JSON.stringify({ type: 'system', subtype: 'init', model: 'auto', session_id: 'r-0q3y2d' });
+    const initEvents = parse(initLine, 'stdout');
+    expect(initEvents).toContainEqual({ kind: 'model', model: 'auto', source: 'reported' });
+
+    const resultLine = JSON.stringify({ type: 'result', total_credits: 1, modelUsage: { qmodel_latest: { credits: 1 } } });
+    const resultEvents = parse(resultLine, 'stdout');
+    expect(resultEvents.filter(e => e.kind === 'model')).toEqual([]);
+
+    const stderrNotice = 'Model "Qwen4-Max-Preview" is not available right now; using "auto" instead. Use /model to choose another model.';
+    const stderrEvents = parse(stderrNotice, 'stderr');
+
+    const allEvents = [...initEvents, ...resultEvents, ...stderrEvents];
+    expect(allEvents.filter(e => e.kind === 'model' && (e as { model: string }).model === 'qmodel_latest')).toHaveLength(0);
+    expect(reportedConcreteModel(allEvents, 'Qwen4-Max-Preview')).toBe('auto');
+
+    // ALSO verify even without { selectedModel }, reportedConcreteModel([...resultEvents, ...stderrRawEvent], 'Qwen4-Max-Preview') returns 'auto'
+    const unconfiguredParse = withMetadata(getAdapter('qodercli').createParser(), 'qodercli');
+    unconfiguredParse(initLine, 'stdout');
+    const unconfiguredResult = unconfiguredParse(resultLine, 'stdout');
+    const unconfiguredStderr = unconfiguredParse(stderrNotice, 'stderr');
+    expect(reportedConcreteModel([...unconfiguredResult, ...unconfiguredStderr], 'Qwen4-Max-Preview')).toBe('auto');
+  });
+
+  test('control case: when selectedModel is auto or omitted and init reports auto, result.modelUsage is still emitted', () => {
+    const parseWithAuto = withMetadata(getAdapter('qodercli').createParser(), 'qodercli', { selectedModel: 'auto' });
+    parseWithAuto(JSON.stringify({ type: 'system', subtype: 'init', model: 'auto', session_id: 's2' }), 'stdout');
+    const resultAuto = parseWithAuto(JSON.stringify({ type: 'result', total_credits: 1, modelUsage: { qfmodel: { credits: 1 } } }), 'stdout');
+    expect(resultAuto.filter(e => e.kind === 'model' && (e as { model: string }).model === 'qfmodel')).toHaveLength(1);
+
+    const parseOmitted = withMetadata(getAdapter('qodercli').createParser(), 'qodercli');
+    parseOmitted(JSON.stringify({ type: 'system', subtype: 'init', model: 'auto', session_id: 's3' }), 'stdout');
+    const resultOmitted = parseOmitted(JSON.stringify({ type: 'result', total_credits: 1, modelUsage: { qfmodel: { credits: 1 } } }), 'stdout');
+    expect(resultOmitted.filter(e => e.kind === 'model' && (e as { model: string }).model === 'qfmodel')).toHaveLength(1);
   });
 });

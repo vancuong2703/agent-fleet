@@ -81,6 +81,7 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Credit chỉ có trong stream-json (`credits`, `original_credits`, `total_credits`) hoặc qua PTY `/usage`.
 - Hệ số giá theo model: chưa tìm thấy nguồn không tương tác nào. Xem spike ở T2.
 - Từ Fleet 2.7.41, parser metadata phân biệt nhãn định tuyến `'auto'` của Qoder với model cụ thể (`reportedConcreteModel`, ví dụ `Qwen3.8-Flash`). Nhãn `'auto'` không đè lên hoặc che lấp model thực tế được báo cáo. Khi model thực tế khác với model đã chọn, Fleet hiển thị cảnh báo mismatch rõ ràng.
+- Từ Fleet 2.7.45, xử lý startup race condition của `qodercli 1.1.86` khi truyền `--model Qwen4-Max-Preview` (key nội bộ `qmodel_latest` vs tên hiển thị `Qwen4-Max-Preview`): Fleet tự động chuẩn hoá `Qwen4-Max-Preview` thành `qmodel_latest` trong `server/adapters/qodercli.ts`, đồng thời theo dõi sự kiện `system.init` để phát hiện sớm fallback về `auto` và retry hoặc fail fast thay vì tiếp tục chạy âm thầm trên `auto`.
 
 ## 5. Antigravity (agy)
 - Từ Fleet 2.7.31, check và quota sampler AGY không dùng PTY nữa. Bản 2.7.30 mới bỏ helper khi đóng terminal, chưa đủ theo phản hồi người dùng.

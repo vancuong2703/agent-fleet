@@ -381,6 +381,32 @@ describe('headless command lines', () => {
     expect(own.args).toContain('mine.json');
   });
 
+  test('qodercli normalizes Qwen4-Max-Preview and case variants to qmodel_latest across arg styles', () => {
+    const qoder = getAdapter('qodercli');
+
+    const flagSpace = qoder.headless({ ...headlessInput, extraArgs: ['--model', 'Qwen4-Max-Preview', '--foo'] });
+    expect(flagSpace.args).toContain('--foo');
+    const modelIdx1 = flagSpace.args.indexOf('--model');
+    expect(flagSpace.args[modelIdx1 + 1]).toBe('qmodel_latest');
+
+    const shortFlag = qoder.headless({ ...headlessInput, extraArgs: ['-m', 'qwen4-max-preview', '--bar', 'baz'] });
+    expect(shortFlag.args).toContain('--bar');
+    expect(shortFlag.args).toContain('baz');
+    const modelIdx2 = shortFlag.args.indexOf('-m');
+    expect(shortFlag.args[modelIdx2 + 1]).toBe('qmodel_latest');
+
+    const equalsFlag = qoder.headless({ ...headlessInput, extraArgs: ['--model=Qwen4-Max-Preview'] });
+    expect(equalsFlag.args).toContain('--model=qmodel_latest');
+
+    const mixedCase = qoder.headless({ ...headlessInput, extraArgs: ['--model=qWEN4-mAx-PREview'] });
+    expect(mixedCase.args).toContain('--model=qmodel_latest');
+
+    const otherModel = qoder.headless({ ...headlessInput, extraArgs: ['-m', 'Qwen3.8-Flash', '--model=Qwen3.8-Flash'] });
+    const otherIdx = otherModel.args.indexOf('-m');
+    expect(otherModel.args[otherIdx + 1]).toBe('Qwen3.8-Flash');
+    expect(otherModel.args).toContain('--model=Qwen3.8-Flash');
+  });
+
   test('opencode disables every configured MCP server for the run only', () => {
     const config = JSON.stringify({ model: 'x', mcp: { blender: { type: 'local', command: ['uvx', 'mcp-for-blender'], enabled: true }, off: { type: 'local', command: ['y'], enabled: false } } });
     const env = opencodeNoMcpEnv({ USERPROFILE: 'C:\\Users\\u' }, () => config);

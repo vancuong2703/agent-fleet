@@ -13,7 +13,7 @@ import { describe, expect, test } from 'vitest';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8');
-const RELEASE = '2.7.43';
+const RELEASE = '2.7.45';
 
 describe('release version consistency', () => {
   test('package.json, lockfile, csproj, native marker and server fallback share one version', () => {

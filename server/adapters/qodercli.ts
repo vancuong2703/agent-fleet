@@ -5,6 +5,31 @@ import { asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './uti
 /** Load no MCP servers at all: `--strict-mcp-config` also drops plugin-provided MCPs. */
 export const QODER_NO_MCP_ARGS = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
 
+export const QODER_MODEL_KEY_ALIASES: Readonly<Record<string, string>> = {
+  'qwen4-max-preview': 'qmodel_latest',
+};
+
+export function normalizeQoderCliModelArg(model: string): string {
+  const trimmed = model.trim();
+  return QODER_MODEL_KEY_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function normalizeQoderExtraArgs(extraArgs: string[]): string[] {
+  const result: string[] = [];
+  for (let index = 0; index < extraArgs.length; index++) {
+    const arg = extraArgs[index]!;
+    if ((arg === '-m' || arg === '--model') && extraArgs[index + 1] && !extraArgs[index + 1]!.startsWith('-')) {
+      result.push(arg, normalizeQoderCliModelArg(extraArgs[++index]!));
+    } else if (arg.startsWith('--model=')) {
+      const val = arg.slice('--model='.length);
+      result.push(`--model=${normalizeQoderCliModelArg(val)}`);
+    } else {
+      result.push(arg);
+    }
+  }
+  return result;
+}
+
 function toolDetail(input: Record<string, unknown> | null): string | undefined {
   if (!input) return undefined;
   return (
@@ -114,7 +139,7 @@ export const qodercliAdapter: AgentAdapter = {
         // Headless Fleet runs skip the user's MCP servers and plugin MCPs (~220 MB per run, measured
         // on qodercli 1.1.85). Passing --mcp-config in extraArgs opts back in.
         ...(i.extraArgs.includes('--mcp-config') ? [] : QODER_NO_MCP_ARGS),
-        ...i.extraArgs,
+        ...normalizeQoderExtraArgs(i.extraArgs),
         '--',
         i.brief,
       ],

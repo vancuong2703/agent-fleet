@@ -7,11 +7,12 @@ type UsageEvent = Extract<FleetEvent, { kind: 'usage' }>;
 const asBoolean = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
 /** Qoder's generic routing label; it must never mask a concrete reported model. */
-const isAutoModel = (model: string): boolean => /^auto$/i.test(model.trim());
+export const isAutoModel = (model: string): boolean => /^auto$/i.test(model.trim());
 
-const FALLBACK_MODEL_NOTICE = /\bModel\s+["']([^"']+)["']\s+is\s+not\s+available[^;\r\n]*;\s*using\s+["']([^"']+)["']\s+instead\b/i;
+const FALLBACK_MODEL_NOTICE =
+  /\bModel\s+["']([^"']+)["']\s+is\s+(?:not\s+available[^;\r\n]*;\s*using|not\s+in\s+the\s+listed\s+models;\s*falling\s+back\s+to(?:\s+default\s+model)?)\s+["']?([A-Za-z0-9._:/-]+)["']?(?:\s+instead|\s+for\s+this\s+session)?\b/i;
 
-function parseFallbackModelNotice(line: string): string | undefined {
+export function parseFallbackModelNotice(line: string): string | undefined {
   const match = FALLBACK_MODEL_NOTICE.exec(line);
   const fallback = match?.[2]?.trim();
   return fallback || undefined;
@@ -24,9 +25,11 @@ function parseFallbackModelNotice(line: string): string | undefined {
  * them. Usage events emitted by the wrapped parser inherit the current model so
  * the ledger can attribute them.
  */
-export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
+export function withMetadata(parser: LineParser, agent: AgentId, options?: { selectedModel?: string | null }): LineParser {
+  const requestedConcrete = Boolean(options?.selectedModel?.trim() && !isAutoModel(options.selectedModel));
   let currentModel: string | null = null;
   let currentProvider: string | null = null;
+  let fellBackToAuto = false;
   const seenModels = new Set<string>();
   const creditedMessages = new Set<string>();
   const tokenMessages = new Set<string>();
@@ -39,6 +42,17 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
 
   return (line, stream) => {
     const events: FleetEvent[] = [];
+    const recordAutoFallback = (model: string): void => {
+      if (model.length > 200) return;
+      fellBackToAuto = true;
+      currentModel = model;
+      currentProvider = null;
+      const key = `/${model}`;
+      if (!seenModels.has(key)) {
+        seenModels.add(key);
+        events.push({ kind: 'model', model, source: 'reported' });
+      }
+    };
     const recordModelReport = (model: string, provider?: string): void => {
       if (model.length > 200) return;
       // A generic "auto" label must not overwrite or obscure a concrete model already reported.
@@ -62,7 +76,11 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
       const provider = asString(record.providerID) ?? (part ? asString(part.providerID) : undefined)
         ?? (modelObject ? asString(modelObject.providerID) : undefined);
 
-      if (model) recordModelReport(model, provider);
+      if (record.type === 'system' && record.subtype === 'init' && model && isAutoModel(model) && requestedConcrete) {
+        recordAutoFallback(model);
+      } else if (model) {
+        recordModelReport(model, provider);
+      }
 
       // Qoder's per-message usage carries credits (charged and nominal) and, in
       // some builds, per-message tokens. Repeated streaming snapshots of the same
@@ -109,20 +127,28 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
           // Run-level totals are unattributed; per-message rows carry the models.
           events.push({ kind: 'usage', credits: total, usageScope: 'cumulative', usageId: 'result' });
         }
-        // Every model named in modelUsage is reported, even without a run total.
-        const modelUsage = asRecord(record.modelUsage);
-        const names = modelUsage ? Object.keys(modelUsage) : [];
-        const concreteKnown = (currentModel !== null && !isAutoModel(currentModel)) || names.some(name => name && !isAutoModel(name));
-        for (const name of names) {
-          if (!name || name.length > 200 || seenModels.has(`/${name}`)) continue;
-          if (isAutoModel(name) && concreteKnown) continue;
-          seenModels.add(`/${name}`);
-          events.push({ kind: 'model', model: name, source: 'reported' });
+        if (!fellBackToAuto) {
+          // Every model named in modelUsage is reported, even without a run total.
+          const modelUsage = asRecord(record.modelUsage);
+          const names = modelUsage ? Object.keys(modelUsage) : [];
+          const concreteKnown = (currentModel !== null && !isAutoModel(currentModel)) || names.some(name => name && !isAutoModel(name));
+          for (const name of names) {
+            if (!name || name.length > 200 || seenModels.has(`/${name}`)) continue;
+            if (isAutoModel(name) && concreteKnown) continue;
+            seenModels.add(`/${name}`);
+            events.push({ kind: 'model', model: name, source: 'reported' });
+          }
         }
       }
     } else {
       const fallback = parseFallbackModelNotice(line);
-      if (fallback) recordModelReport(fallback);
+      if (fallback) {
+        if (isAutoModel(fallback)) {
+          recordAutoFallback(fallback);
+        } else {
+          recordModelReport(fallback);
+        }
+      }
     }
 
     // A result record is the run aggregate: it stays unattributed so the
@@ -144,6 +170,15 @@ export function withMetadata(parser: LineParser, agent: AgentId): LineParser {
  * report is surfaced, not masked.
  */
 export function reportedConcreteModel(events: readonly FleetEvent[], selectedModel?: string | null): string | null {
+  const requested = selectedModel?.trim();
+  if (requested && !isAutoModel(requested) && !/^unknown$/i.test(requested)) {
+    for (const event of events) {
+      if (event.kind === 'raw') {
+        const fb = parseFallbackModelNotice(event.text);
+        if (fb && isAutoModel(fb)) return 'auto';
+      }
+    }
+  }
   const names: string[] = [];
   let sawAuto = false;
   const add = (value: unknown): void => {
@@ -168,7 +203,6 @@ export function reportedConcreteModel(events: readonly FleetEvent[], selectedMod
     if (match) return match;
   }
   if (pool[0]) return pool[0];
-  const requested = selectedModel?.trim();
   return sawAuto && requested && !isAutoModel(requested) && !/^unknown$/i.test(requested) ? 'auto' : null;
 }
 

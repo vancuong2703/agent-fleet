@@ -516,6 +516,84 @@ describe('runAttempt', () => {
     expect(outcomeNoReset.quotaResetAt).toBeNull();
     expect(outcomeNoReset.quotaResetText).toBeNull();
   });
+
+  test('qoder fallback early terminates hung fallback process and retries successfully', async () => {
+    const counterFile = path.join(cwd, 'qoder-retry-counter.txt');
+    const script = `
+      const fs = require('node:fs');
+      const counterPath = ${JSON.stringify(counterFile)};
+      let count = 0;
+      try { count = parseInt(fs.readFileSync(counterPath, 'utf8'), 10) || 0; } catch {}
+      fs.writeFileSync(counterPath, String(count + 1));
+      if (count === 0) {
+        console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'auto', session_id: 's1' }));
+        setInterval(() => {}, 1000);
+      } else {
+        console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'Qwen4-Max-Preview', session_id: 's2' }));
+        console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } }));
+        process.exit(0);
+      }
+    `;
+    const adapter: AgentAdapter = {
+      ...getAdapter('qodercli'),
+      headless: () => ({ cmd: process.execPath, args: ['-e', script] }),
+    };
+    const outcome = await attempt('', {
+      adapter,
+      extraArgs: ['--model', 'Qwen4-Max-Preview'],
+      timeouts: { totalMs: 10_000, idleMs: 4_000 },
+    });
+
+    expect(outcome.status).toBe('done');
+    expect(outcome.finalMessage).toBe('ok');
+    expect(pids).toHaveLength(2);
+    const warnings = events.filter((e) => e.kind === 'warning' && e.code === 'model_mismatch');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      kind: 'warning',
+      code: 'model_mismatch',
+      text: expect.stringContaining('Qoder rơi về model "auto" thay vì "Qwen4-Max-Preview"'),
+    });
+  });
+
+  test('qoder fallback exhausts retries and fails fast when every attempt falls back to auto', async () => {
+    const counterFile = path.join(cwd, 'qoder-exhausted-counter.txt');
+    const script = `
+      const fs = require('node:fs');
+      const counterPath = ${JSON.stringify(counterFile)};
+      let count = 0;
+      try { count = parseInt(fs.readFileSync(counterPath, 'utf8'), 10) || 0; } catch {}
+      fs.writeFileSync(counterPath, String(count + 1));
+      console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'auto', session_id: 's-fail' }));
+      setInterval(() => {}, 1000);
+    `;
+    const adapter: AgentAdapter = {
+      ...getAdapter('qodercli'),
+      headless: () => ({ cmd: process.execPath, args: ['-e', script] }),
+    };
+    const outcome = await attempt('', {
+      adapter,
+      extraArgs: ['--model', 'Qwen4-Max-Preview'],
+      timeouts: { totalMs: 10_000, idleMs: 4_000 },
+    });
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome.errorCategory).toBe('agent');
+    expect(pids).toHaveLength(3);
+    const mismatchWarnings = events.filter((e) => e.kind === 'warning' && e.code === 'model_mismatch');
+    expect(mismatchWarnings).toHaveLength(2);
+    const finalError = events.find((e) => e.kind === 'error' && 'text' in e && e.text.includes('Qoder rơi về model "auto"'));
+    expect(finalError).toMatchObject({
+      kind: 'error',
+      category: 'agent',
+      text: expect.stringContaining('Qoder rơi về model "auto" thay vì "Qwen4-Max-Preview" sau 3 lần thử khởi động.'),
+    });
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: 'model',
+      model: 'auto',
+      source: 'reported',
+    }));
+  });
 });
 
 describe('process control', () => {

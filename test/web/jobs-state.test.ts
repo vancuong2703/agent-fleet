@@ -171,6 +171,16 @@ describe('modelDisplaySummary and job details', () => {
     expect(summary.label).toBe('claude-3-7-sonnet');
   });
 
+  test('keeps reported "auto" as actual when explicit non-auto model requested, ignoring usage fallback', () => {
+    const summary = modelDisplaySummary({ model: 'Qwen4-Max-Preview', reportedModel: 'auto' }, ['Qwen4-Max-Preview']);
+    expect(summary).toEqual({
+      requested: 'Qwen4-Max-Preview',
+      actual: 'auto',
+      mismatch: true,
+      label: 'Qwen4-Max-Preview',
+    });
+  });
+
   test('renders quotaResetText, branchWarning, wipCommitted and actualBranch in Jobs detail', () => {
     const task = {
       id: 't-1',
@@ -240,5 +250,7 @@ describe('modelDisplaySummary and job details', () => {
     expect(html).toContain('Đã lưu WIP khi timeout');
     expect(html).toContain('fleet/p-1/t-1-custom');
     expect(html).toContain('model-mismatch');
+    expect(html).toContain('model-mismatch-banner');
+    expect(html).toContain('Lệch model: yêu cầu gpt-5.1-codex, nhưng CLI chạy thực tế bằng deepseek-v3');
   });
 });

@@ -44,8 +44,10 @@ export function modelDisplaySummary(
   modelsFromUsage?: readonly string[],
 ): { requested: string | null; actual: string | null; mismatch: boolean; label: string } {
   const requested = run.model?.trim() || null;
-  let actual = run.reportedModel?.trim() || null;
-  if ((!actual || isAuto(actual)) && modelsFromUsage && modelsFromUsage.length > 0) {
+  const reported = run.reportedModel?.trim() || null;
+  const explicitAutoFallback = Boolean(requested && !isAuto(requested) && reported && isAuto(reported));
+  let actual = reported;
+  if (!explicitAutoFallback && (!actual || isAuto(actual)) && modelsFromUsage && modelsFromUsage.length > 0) {
     const found = modelsFromUsage.find(m => m && m.trim().length > 0 && !isAuto(m))
       ?? modelsFromUsage.find(m => m && m.trim().length > 0);
     if (found) actual = found.trim();

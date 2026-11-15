@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { ErrorCategory, FleetEvent } from '../shared/types.js';
 import type { AgentAdapter, HeadlessSpec } from './adapters/types.js';
-import { configuredModel, withMetadata } from './adapters/metadata.js';
+import { configuredModel, isAutoModel, withMetadata } from './adapters/metadata.js';
 import { killTree, cleanupProcessTree } from './process.js';
 import { codexDefaultModel } from './model-list.js';
 import { parseJsonRecord } from './adapters/util.js';
@@ -31,6 +31,7 @@ const NETWORK_COMMAND = /(?:^|[^\w.-])(?:curl|wget|invoke-webrequest|iwr|invoke-
 const COMMAND_PREVIEW = 120;
 const PROGRESS_KINDS: ReadonlySet<FleetEvent['kind']> = new Set(['message', 'command', 'file_edit', 'tool', 'check', 'status']);
 const SHELL_TOOLS = /^(?:bash|shell|powershell|pwsh|run_?command|execute_?command)$/i;
+const MAX_QODER_MODEL_FALLBACK_RETRIES = 2;
 
 /**
  * The command text of an event that announces a network command before it finishes: a `command`
@@ -328,14 +329,57 @@ export async function runAttempt(o: {
     if ([spec.cmd, ...spec.args].join(' ').length > 30_000) {
       throw new Error(`Brief quá dài cho dòng lệnh của ${o.adapter.id} (giới hạn ~32k ký tự trên Windows)`);
     }
-    const parse = withMetadata(o.adapter.createParser(), o.adapter.id);
-    const meter = o.adapter.id === 'qodercli' ? (await import('./token-meter.js')).createQoderMeter(o.brief) : null;
-    const result = await execute(spec, (line, stream) => {
-      // Qoder's result is a run aggregate, not another per-model delta.
-      const aggregate = o.adapter.id === 'qodercli' && parseJsonRecord(line)?.type === 'result';
-      for (const event of parse(line, stream)) emit(aggregate && event.kind === 'usage' ? { ...event, usageScope: 'cumulative' } : event);
-      if (stream === 'stdout' && meter) for (const event of meter(line)) emit(event);
-    }, undefined, true);
+    const guardModelFallback = o.adapter.id === 'qodercli' && Boolean(model && !isAutoModel(model));
+    const maxAttempts = guardModelFallback ? MAX_QODER_MODEL_FALLBACK_RETRIES + 1 : 1;
+    let result: { code: number | null; error: Error | null } = { code: null, error: null };
+    for (let attemptIdx = 0; attemptIdx < maxAttempts; attemptIdx++) {
+      let abortedForAutoFallback = false;
+      const parse = withMetadata(o.adapter.createParser(), o.adapter.id, { selectedModel: model });
+      const meter = o.adapter.id === 'qodercli' ? (await import('./token-meter.js')).createQoderMeter(o.brief) : null;
+      result = await execute(spec, (line, stream) => {
+        // Qoder's result is a run aggregate, not another per-model delta.
+        const aggregate = o.adapter.id === 'qodercli' && parseJsonRecord(line)?.type === 'result';
+        for (const event of parse(line, stream)) {
+          if (
+            guardModelFallback &&
+            !abortedForAutoFallback &&
+            event.kind === 'model' &&
+            event.source === 'reported' &&
+            isAutoModel(event.model)
+          ) {
+            abortedForAutoFallback = true;
+            terminate();
+            if (attemptIdx < maxAttempts - 1) {
+              emit({
+                kind: 'warning',
+                code: 'model_mismatch',
+                text: `Qoder rơi về model "auto" thay vì "${model}" khi khởi động (lần ${attemptIdx + 1}/${maxAttempts}); đang dừng sớm và thử lại...`,
+              });
+              return;
+            }
+          }
+          if (abortedForAutoFallback && attemptIdx < maxAttempts - 1) continue;
+          emit(aggregate && event.kind === 'usage' ? { ...event, usageScope: 'cumulative' } : event);
+        }
+        if (!abortedForAutoFallback && stream === 'stdout' && meter) {
+          for (const event of meter(line)) emit(event);
+        }
+      }, undefined, true);
+
+      if (abortedForAutoFallback && !stopped && !systemError) {
+        if (attemptIdx < maxAttempts - 1) {
+          currentModel = model;
+          continue;
+        }
+        emit({
+          kind: 'error',
+          category: 'agent',
+          text: `Qoder rơi về model "auto" thay vì "${model}" sau ${maxAttempts} lần thử khởi động.`,
+        });
+        result = { code: 1, error: null };
+      }
+      break;
+    }
     clearTimeout(warnTimer);
     settled = true;
     outcome.exitCode = result.code;

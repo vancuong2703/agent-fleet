@@ -1,5 +1,7 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet 2.7.45 — sửa lỗi Qoder CLI rơi về auto khi gọi --model Qwen4-Max-Preview, phát hiện sớm / retry & cảnh báo lệch model](releases/2.7.45.md)
+- [Agent Fleet 2.7.44 — hoàn thành renew P1 (Gate G1): ConPTY / JobGuard, TermSession, DSH Bridge & Slint 0.1.2](releases/2.7.44.md)
 - [Agent Fleet 2.7.43 — sửa lỗi sandbox DSH, --approval-policy never mặc định an toàn và tùy chọn tắt sandbox per-task](releases/2.7.43.md)
 - [Agent Fleet 2.7.42 — sửa lỗi sandbox DSH windows-acl, nhận fallback "auto" của Qoder và in warning trong fleet log](releases/2.7.42.md)
 - [Agent Fleet 2.7.41 — sửa 13 lỗi vận hành thật từ báo cáo 2026-11-14 (worktree, sandbox, timeout, quota, sticky port, CLI/UI)](releases/2.7.41.md)
@@ -8,7 +10,7 @@
 
 - [Agent Fleet 2.7.39 — sửa Qoder từ chối task khi chọn thinking](releases/2.7.39.md)
 
-- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đang triển khai P0-A](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
+- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đã xong P0-A, P0-B và P1 (Gate G1)](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
 
 - [Agent Fleet 2.7.38 — thinking Qoder/DSH theo đúng model](releases/2.7.38.md)
 
