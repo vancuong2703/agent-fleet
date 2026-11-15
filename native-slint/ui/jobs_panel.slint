@@ -1,6 +1,23 @@
+// P2 · Jobs panel — plan bar, inline plan form, task composer, filters and job list.
+import { LineEdit, TextEdit, ScrollView } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
 import { PlanOption, AgentOption, ModelOption, ThinkingOption, JobRow } from "types.slint";
 import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+
+component FieldLabel inherits Text {
+    font-family: "Segoe UI";
+    font-size: ThemeTokens.font-xs;
+    font-weight: 600;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component MetaText inherits Text {
+    font-family: "Segoe UI";
+    font-size: ThemeTokens.font-xs;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
 
 export component JobsPanel inherits Rectangle {
     in property <[PlanOption]> plans;
@@ -49,14 +66,618 @@ export component JobsPanel inherits Rectangle {
     callback refresh-jobs();
     callback select-job(string);
 
+    property <bool> has-filter: root.status-filter != "all" || root.search-query != "";
+    property <bool> offline: root.offline-notice != "";
+    property <bool> can-submit: root.compose-title != "" && root.compose-brief != "" && !root.compose-submitting && !root.offline;
+
     background: transparent;
+
     VerticalLayout {
         spacing: ThemeTokens.sp-md;
-        Text {
-            text: ThemeTokens.tr("Jobs", "Công việc");
-            color: ThemeTokens.ink;
-            font-size: ThemeTokens.font-h2;
-            font-weight: 600;
+
+        // ---------------------------------------------------------------- plan bar
+        SurfaceCard {
+            VerticalLayout {
+                padding: ThemeTokens.sp-md;
+                spacing: ThemeTokens.sp-sm;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    Text {
+                        text: ThemeTokens.tr("Plan", "Đợt");
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-sm;
+                        font-weight: 600;
+                        color: ThemeTokens.ink;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    FleetButton {
+                        label: root.create-plan-open
+                            ? ThemeTokens.tr("Close form", "Đóng form")
+                            : ThemeTokens.tr("New plan", "Tạo đợt");
+                        variant: "ghost";
+                        compact: true;
+                        clicked => { root.create-plan-open = !root.create-plan-open; }
+                    }
+                }
+
+                if root.plans.length == 0 && !root.create-plan-open: MetaText {
+                    text: ThemeTokens.tr(
+                        "No plan yet. Create one to start handing out tasks.",
+                        "Chưa có đợt nào. Tạo đợt để bắt đầu giao việc.");
+                    wrap: word-wrap;
+                }
+
+                if root.plans.length > 0 && !ThemeTokens.is-compact: HorizontalLayout {
+                    spacing: ThemeTokens.sp-xs;
+                    for plan[i] in root.plans : ChipOption {
+                        label: plan.name;
+                        active: i == root.selected-plan-idx;
+                        clicked => {
+                            root.selected-plan-idx = i;
+                            root.select-plan(i);
+                        }
+                    }
+                }
+
+                if root.plans.length > 0 && ThemeTokens.is-compact: VerticalLayout {
+                    spacing: ThemeTokens.sp-xs;
+                    for plan[i] in root.plans : ChipOption {
+                        label: plan.name;
+                        active: i == root.selected-plan-idx;
+                        clicked => {
+                            root.selected-plan-idx = i;
+                            root.select-plan(i);
+                        }
+                    }
+                }
+
+                for plan[i] in root.plans : MetaText {
+                    visible: i == root.selected-plan-idx && plan.repo-path != "";
+                    text: plan.repo-path + "  ·  " + plan.base-branch;
+                    overflow: elide;
+                }
+
+                if root.create-plan-open: VerticalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    FieldLabel { text: ThemeTokens.tr("Plan name", "Tên đợt"); }
+                    LineEdit {
+                        text: root.draft-plan-name;
+                        placeholder-text: ThemeTokens.tr("Sprint 12 · payments", "Đợt 12 · thanh toán");
+                        edited(value) => { root.draft-plan-name = value; }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Repository path", "Đường dẫn repo"); }
+                    LineEdit {
+                        text: root.draft-repo-path;
+                        placeholder-text: "C:/work/app";
+                        edited(value) => { root.draft-repo-path = value; }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Base branch", "Nhánh gốc"); }
+                    LineEdit {
+                        text: root.draft-base-branch;
+                        placeholder-text: "main";
+                        edited(value) => { root.draft-base-branch = value; }
+                    }
+
+                    if root.plan-error != "": Text {
+                        text: root.plan-error;
+                        color: ThemeTokens.bad-ink;
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        FleetButton {
+                            label: root.plan-submitting
+                                ? ThemeTokens.tr("Creating...", "Đang tạo...")
+                                : ThemeTokens.tr("Create plan", "Tạo đợt");
+                            variant: "primary";
+                            enabled: !root.plan-submitting
+                                && root.draft-plan-name != ""
+                                && root.draft-repo-path != "";
+                            clicked => {
+                                root.create-plan(root.draft-plan-name, root.draft-repo-path, root.draft-base-branch);
+                            }
+                        }
+                        FleetButton {
+                            label: ThemeTokens.tr("Collapse", "Thu gọn");
+                            variant: "ghost";
+                            enabled: !root.plan-submitting;
+                            clicked => { root.create-plan-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- composer
+        SurfaceCard {
+            VerticalLayout {
+                padding: ThemeTokens.sp-md;
+                spacing: ThemeTokens.sp-sm;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    Text {
+                        text: ThemeTokens.tr("New task", "Tạo tác vụ");
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-sm;
+                        font-weight: 600;
+                        color: ThemeTokens.ink;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    FleetButton {
+                        label: root.composer-expanded
+                            ? ThemeTokens.tr("Collapse", "Thu gọn")
+                            : ThemeTokens.tr("Expand", "Mở rộng");
+                        variant: "ghost";
+                        compact: true;
+                        clicked => { root.composer-expanded = !root.composer-expanded; }
+                    }
+                }
+
+                if root.composer-expanded: VerticalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    FieldLabel { text: ThemeTokens.tr("Title", "Tiêu đề"); }
+                    LineEdit {
+                        text: root.compose-title;
+                        placeholder-text: ThemeTokens.tr("Short task title", "Tiêu đề ngắn cho tác vụ");
+                        edited(value) => { root.compose-title = value; }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Brief", "Mô tả"); }
+                    TextEdit {
+                        text: root.compose-brief;
+                        wrap: word-wrap;
+                        min-height: 84px;
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-sm;
+                        edited(value) => { root.compose-brief = value; }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Check command (optional)", "Lệnh kiểm tra (tùy chọn)"); }
+                    LineEdit {
+                        text: root.compose-check-cmd;
+                        placeholder-text: "npx tsc --noEmit";
+                        edited(value) => { root.compose-check-cmd = value; }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Agent", "Agent"); }
+                    if !ThemeTokens.is-compact: HorizontalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for agent[i] in root.agents : ChipOption {
+                            label: agent.available ? agent.label : agent.label + " ✕";
+                            active: i == root.selected-agent-idx;
+                            enabled: agent.available;
+                            clicked => {
+                                root.selected-agent-idx = i;
+                                root.select-agent(i);
+                            }
+                        }
+                    }
+                    if ThemeTokens.is-compact: VerticalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for agent[i] in root.agents : ChipOption {
+                            label: agent.available ? agent.label : agent.label + " ✕";
+                            active: i == root.selected-agent-idx;
+                            enabled: agent.available;
+                            clicked => {
+                                root.selected-agent-idx = i;
+                                root.select-agent(i);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        FieldLabel { text: ThemeTokens.tr("Model", "Model"); horizontal-stretch: 1; }
+                        if root.models-loading: MetaText {
+                            text: ThemeTokens.tr("Loading...", "Đang tải...");
+                        }
+                        FleetButton {
+                            label: ThemeTokens.tr("Refresh", "Làm mới");
+                            variant: "ghost";
+                            compact: true;
+                            enabled: !root.models-loading;
+                            clicked => { root.refresh-models(); }
+                        }
+                    }
+                    if root.models-error != "": Text {
+                        text: root.models-error;
+                        color: ThemeTokens.bad-ink;
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-xs;
+                        wrap: word-wrap;
+                    }
+                    if root.models.length == 0 && !root.models-loading && root.models-error == "": MetaText {
+                        text: ThemeTokens.tr(
+                            "No model list reported for this agent yet.",
+                            "Agent này chưa báo danh sách model.");
+                        wrap: word-wrap;
+                    }
+                    if root.models.length > 0 && !ThemeTokens.is-compact: HorizontalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for model[i] in root.models : ChipOption {
+                            label: model.is-default ? model.label + " · default" : model.label;
+                            active: i == root.selected-model-idx;
+                            clicked => {
+                                root.selected-model-idx = i;
+                                root.select-model(i);
+                            }
+                        }
+                    }
+                    if root.models.length > 0 && ThemeTokens.is-compact: VerticalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for model[i] in root.models : ChipOption {
+                            label: model.is-default ? model.label + " · default" : model.label;
+                            active: i == root.selected-model-idx;
+                            clicked => {
+                                root.selected-model-idx = i;
+                                root.select-model(i);
+                            }
+                        }
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Thinking", "Thinking"); }
+                    if root.thinkings.length > 0 && !ThemeTokens.is-compact: HorizontalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for thinking[i] in root.thinkings : ChipOption {
+                            label: thinking.label;
+                            active: i == root.selected-thinking-idx;
+                            clicked => {
+                                root.selected-thinking-idx = i;
+                                root.select-thinking(i);
+                            }
+                        }
+                    }
+                    if root.thinkings.length > 0 && ThemeTokens.is-compact: VerticalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        for thinking[i] in root.thinkings : ChipOption {
+                            label: thinking.label;
+                            active: i == root.selected-thinking-idx;
+                            clicked => {
+                                root.selected-thinking-idx = i;
+                                root.select-thinking(i);
+                            }
+                        }
+                    }
+                    if root.thinking-note != "": MetaText {
+                        text: root.thinking-note;
+                        wrap: word-wrap;
+                    }
+
+                    FieldLabel { text: ThemeTokens.tr("Command policy", "Chính sách lệnh"); }
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        ChipOption {
+                            label: ThemeTokens.tr("Ask", "Hỏi");
+                            active: root.command-policy == "ask";
+                            clicked => {
+                                root.command-policy = "ask";
+                                root.select-policy("ask");
+                            }
+                        }
+                        ChipOption {
+                            label: ThemeTokens.tr("Check only", "Chỉ kiểm tra");
+                            active: root.command-policy == "check-only";
+                            clicked => {
+                                root.command-policy = "check-only";
+                                root.select-policy("check-only");
+                            }
+                        }
+                        ChipOption {
+                            label: ThemeTokens.tr("Auto", "Tự động");
+                            active: root.command-policy == "auto";
+                            clicked => {
+                                root.command-policy = "auto";
+                                root.select-policy("auto");
+                            }
+                        }
+                    }
+
+                    if root.compose-error != "": Text {
+                        text: root.compose-error;
+                        color: ThemeTokens.bad-ink;
+                        font-family: "Segoe UI";
+                        font-size: ThemeTokens.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        FleetButton {
+                            label: root.compose-submitting
+                                ? ThemeTokens.tr("Sending...", "Đang gửi...")
+                                : ThemeTokens.tr("Create task", "Tạo tác vụ");
+                            variant: "primary";
+                            enabled: root.can-submit;
+                            clicked => {
+                                root.submit-task(root.compose-title, root.compose-brief, root.compose-check-cmd);
+                            }
+                        }
+                        if !root.can-submit && !root.compose-submitting: MetaText {
+                            text: root.offline
+                                ? ThemeTokens.tr("Offline — retry once connected.", "Ngoại tuyến — thử lại khi có kết nối.")
+                                : ThemeTokens.tr("Title and brief are required.", "Cần nhập tiêu đề và mô tả.");
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- filters
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            LineEdit {
+                text: root.search-query;
+                placeholder-text: ThemeTokens.tr("Search tasks", "Tìm tác vụ");
+                horizontal-stretch: 1;
+                edited(value) => {
+                    root.search-query = value;
+                    root.search-changed(value);
+                }
+                accepted(value) => { root.search-changed(value); }
+            }
+            FleetButton {
+                label: ThemeTokens.tr("Refresh", "Tải lại");
+                variant: "secondary";
+                compact: true;
+                enabled: !root.loading;
+                clicked => { root.refresh-jobs(); }
+            }
+        }
+
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            spacing: ThemeTokens.sp-xs;
+            ChipOption {
+                label: ThemeTokens.tr("All", "Tất cả");
+                active: root.status-filter == "all";
+                clicked => {
+                    root.status-filter = "all";
+                    root.filter-changed("all");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Active", "Đang chạy");
+                active: root.status-filter == "active";
+                clicked => {
+                    root.status-filter = "active";
+                    root.filter-changed("active");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Review", "Chờ review");
+                active: root.status-filter == "review";
+                clicked => {
+                    root.status-filter = "review";
+                    root.filter-changed("review");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Failed", "Lỗi");
+                active: root.status-filter == "failed";
+                clicked => {
+                    root.status-filter = "failed";
+                    root.filter-changed("failed");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Done", "Xong");
+                active: root.status-filter == "done";
+                clicked => {
+                    root.status-filter = "done";
+                    root.filter-changed("done");
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        if ThemeTokens.is-compact: VerticalLayout {
+            spacing: ThemeTokens.sp-xs;
+            ChipOption {
+                label: ThemeTokens.tr("All", "Tất cả");
+                active: root.status-filter == "all";
+                clicked => {
+                    root.status-filter = "all";
+                    root.filter-changed("all");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Active", "Đang chạy");
+                active: root.status-filter == "active";
+                clicked => {
+                    root.status-filter = "active";
+                    root.filter-changed("active");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Review", "Chờ review");
+                active: root.status-filter == "review";
+                clicked => {
+                    root.status-filter = "review";
+                    root.filter-changed("review");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Failed", "Lỗi");
+                active: root.status-filter == "failed";
+                clicked => {
+                    root.status-filter = "failed";
+                    root.filter-changed("failed");
+                }
+            }
+            ChipOption {
+                label: ThemeTokens.tr("Done", "Xong");
+                active: root.status-filter == "done";
+                clicked => {
+                    root.status-filter = "done";
+                    root.filter-changed("done");
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- states
+        if root.offline: BannerAlert {
+            tone: "warn";
+            title: ThemeTokens.tr("Offline", "Ngoại tuyến");
+            detail: root.offline-notice;
+            action-label: ThemeTokens.tr("Retry", "Thử lại");
+            action-clicked => { root.refresh-jobs(); }
+        }
+
+        if root.list-error != "": BannerAlert {
+            tone: "error";
+            title: ThemeTokens.tr("Cannot load tasks", "Không tải được danh sách việc");
+            detail: root.list-error;
+            action-label: ThemeTokens.tr("Retry", "Thử lại");
+            action-clicked => { root.refresh-jobs(); }
+        }
+
+        if root.loading && root.jobs.length == 0: SurfaceCard {
+            height: 56px;
+            HorizontalLayout {
+                padding: ThemeTokens.sp-md;
+                spacing: ThemeTokens.sp-sm;
+                MetaText {
+                    text: ThemeTokens.tr("Loading tasks...", "Đang tải công việc...");
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        if !root.loading && root.jobs.length == 0 && root.list-error == "": EmptyState {
+            title: root.has-filter
+                ? ThemeTokens.tr("No task matches the filter", "Không có việc khớp bộ lọc")
+                : ThemeTokens.tr("No task in this plan yet", "Đợt này chưa có việc nào");
+            detail: root.has-filter
+                ? ThemeTokens.tr("Clear the search or pick another status.", "Xoá tìm kiếm hoặc chọn trạng thái khác.")
+                : ThemeTokens.tr(
+                    "Write a clear brief and a check command so the agent can verify its own work.",
+                    "Viết mô tả rõ ràng và lệnh kiểm tra để agent tự xác minh kết quả.");
+            action-label: root.has-filter
+                ? ThemeTokens.tr("Clear filters", "Xoá bộ lọc")
+                : ThemeTokens.tr("New task", "Tạo tác vụ");
+            action-clicked => {
+                if (root.has-filter) {
+                    root.status-filter = "all";
+                    root.search-query = "";
+                    root.filter-changed("all");
+                    root.search-changed("");
+                } else {
+                    root.composer-expanded = true;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- job list
+        if root.jobs.length > 0: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 2px;
+                spacing: ThemeTokens.sp-sm;
+
+                for job[i] in root.jobs : Rectangle {
+                    border-radius: ThemeTokens.r-card;
+                    border-width: root.selected-job-id == job.id || i == root.selected-job-idx ? 2px : 1px;
+                    border-color: root.selected-job-id == job.id || i == root.selected-job-idx
+                        ? ThemeTokens.accent
+                        : ThemeTokens.border;
+                    background: root.selected-job-id == job.id || i == root.selected-job-idx
+                        ? ThemeTokens.accent-soft
+                        : ThemeTokens.surface;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: ThemeTokens.sp-sm;
+                            Text {
+                                text: job.title;
+                                font-family: "Segoe UI";
+                                font-size: ThemeTokens.font-body;
+                                font-weight: 600;
+                                color: ThemeTokens.ink;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            StatusPill {
+                                glyph: job.status-glyph;
+                                label: job.status-label;
+                                tone: job.status-tone;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: ThemeTokens.sp-sm;
+                            MetaText {
+                                text: job.agent;
+                                font-family: "Cascadia Mono";
+                            }
+                            MetaText {
+                                text: job.plan-name;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        if job.outcome-text != "": Text {
+                            text: job.outcome-text;
+                            font-family: "Segoe UI";
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 500;
+                            color: job.outcome-tone == "ok"
+                                ? ThemeTokens.ok-ink
+                                : (job.outcome-tone == "warn"
+                                    ? ThemeTokens.warn-ink
+                                    : (job.outcome-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: ThemeTokens.sp-sm;
+                            MetaText {
+                                text: job.files-label + "  ·  " + job.usage-label + "  ·  " + job.duration-label;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if job.model-mismatch: Text {
+                                text: ThemeTokens.tr("Model mismatch", "Sai model");
+                                font-family: "Segoe UI";
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 600;
+                                color: ThemeTokens.warn-ink;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if job.model-summary != "": MetaText {
+                            text: job.model-summary;
+                            color: job.model-mismatch ? ThemeTokens.warn-ink : ThemeTokens.muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: job.title;
+                        clicked => { root.select-job(job.id); }
+                    }
+                }
+            }
         }
     }
 }
