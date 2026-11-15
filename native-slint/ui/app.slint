@@ -1,17 +1,32 @@
 import { Button, ComboBox, LineEdit, ScrollView, TextEdit, AboutSlint, Palette } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { Job, TerminalCell, TerminalRow, PlanOption, AgentOption, ModelOption, ThinkingOption, JobRow, RunOption, DiffFileRow, ReviewRow, TerminalTabRow, PrefsUi } from "types.slint";
+import { JobsPanel } from "jobs_panel.slint";
+import { JobDetailPanel } from "job_detail.slint";
+import { TerminalPanel } from "terminal_panel.slint";
+import { SettingsPanel } from "settings_panel.slint";
 
-export struct Job { id: string, title: string, detail: string }
-export struct TerminalCell { content: string, foreground: color, background: color, bold: bool, wide: bool, continuation: bool }
-export struct TerminalRow { cells: [TerminalCell] }
+export { Job, TerminalCell, TerminalRow }
 
 export component App inherits Window {
     title: "Agent Fleet · Rust + Slint preview";
     preferred-width: 1100px; preferred-height: 760px;
     min-width: 350px; min-height: 580px;
     in-out property <bool> dark: false;
-    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
-    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        ThemeTokens.dark = root.dark;
+        ThemeTokens.english = root.english;
+        ThemeTokens.viewport-width = root.width;
+    }
+    changed dark => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        ThemeTokens.dark = root.dark;
+    }
+    changed english => { ThemeTokens.english = root.english; }
+    changed width => { ThemeTokens.viewport-width = root.width; }
     in-out property <bool> english: false;
+    in-out property <bool> p2-compile-hook: false;
     in property <[Job]> jobs;
     in-out property <int> selected: -1;
     in property <string> connection: "Đang kết nối…";
@@ -168,5 +183,12 @@ export component App inherits Window {
             Text { text: root.english ? "Isolated CLI workspace · click terminal to type · wheel: history" : "Workspace CLI riêng · bấm terminal để nhập · cuộn chuột: lịch sử"; color: root.muted; font-size: 11px; wrap: word-wrap; }
         }
         Text { text: root.english ? "Native UI preview · existing Fleet server required" : "Bản thử UI native · cần server Fleet hiện tại"; color: root.muted; font-size: 11px; }
+        // Keeps Wave 2 subcomponents type-checked by slint-build during parallel development.
+        if root.p2-compile-hook: VerticalLayout {
+            JobsPanel {}
+            JobDetailPanel {}
+            TerminalPanel {}
+            SettingsPanel {}
+        }
     }
 }

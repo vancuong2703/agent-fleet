@@ -1,0 +1,49 @@
+import { ThemeTokens } from "tokens.slint";
+import { AgentOption, PlanOption, TerminalTabRow, TerminalRow } from "types.slint";
+import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+
+export component TerminalPanel inherits Rectangle {
+    in property <[TerminalTabRow]> tabs;
+    in property <bool> has-active-tab: false;
+    in property <bool> terminal-active: false;
+    in property <string> terminal-status: "Chưa mở phiên";
+    in property <[AgentOption]> agents;
+    in-out property <int> selected-agent-idx: 0;
+    in property <[PlanOption]> plans;
+    in-out property <int> selected-plan-idx: -1;
+    in property <[TerminalRow]> terminal-rows;
+    in property <int> cursor-row: 0;
+    in property <int> cursor-col: 0;
+    in property <bool> cursor-visible: false;
+    in-out property <int> columns: 80;
+    in-out property <int> rows: 24;
+    in property <string> search-status;
+    in property <string> screen-text;
+    in-out property <bool> show-screen-text: false;
+
+    callback select-tab(int);
+    callback close-tab(int);
+    callback open-tab();
+    callback select-agent(int);
+    callback select-plan(int);
+    callback terminal-key(string, bool, bool, bool);
+    callback send-paste(string);
+    callback send-ctrl-c();
+    callback send-enter();
+    callback copy-selection();
+    callback scroll-terminal(int);
+    callback search-changed(string);
+    callback search-next();
+    callback search-prev();
+
+    background: transparent;
+    VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        Text {
+            text: "Terminal";
+            color: ThemeTokens.ink;
+            font-size: ThemeTokens.font-h2;
+            font-weight: 600;
+        }
+    }
+}

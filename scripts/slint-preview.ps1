@@ -13,7 +13,8 @@ if (!(Test-Path -LiteralPath (Join-Path $toolchainRoot '.tmp\rust-portable\toolc
     } else {
         $commonDir = (& git -C $repo rev-parse --git-common-dir 2>$null | Select-Object -First 1)
         if ($LASTEXITCODE -eq 0 -and $commonDir) {
-            $candidate = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetFullPath((Join-Path $repo $commonDir))) '..'))
+            $resolvedCommon = if ([IO.Path]::IsPathRooted($commonDir)) { $commonDir } else { Join-Path $repo $commonDir }
+            $candidate = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetFullPath($resolvedCommon)) '..'))
             if (Test-Path -LiteralPath (Join-Path $candidate '.tmp\rust-portable\toolchain\bin\cargo.exe')) {
                 $toolchainRoot = $candidate
             }

@@ -1,0 +1,62 @@
+import { ThemeTokens } from "tokens.slint";
+import { PlanOption, AgentOption, ModelOption, ThinkingOption, JobRow } from "types.slint";
+import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+
+export component JobsPanel inherits Rectangle {
+    in property <[PlanOption]> plans;
+    in-out property <int> selected-plan-idx: -1;
+    in-out property <bool> create-plan-open: false;
+    in-out property <string> draft-plan-name;
+    in-out property <string> draft-repo-path;
+    in-out property <string> draft-base-branch: "main";
+    in property <string> plan-error;
+    in property <bool> plan-submitting: false;
+    in-out property <bool> composer-expanded: false;
+    in property <[AgentOption]> agents;
+    in-out property <int> selected-agent-idx: 0;
+    in property <[ModelOption]> models;
+    in-out property <int> selected-model-idx: -1;
+    in property <bool> models-loading: false;
+    in property <string> models-error;
+    in property <[ThinkingOption]> thinkings;
+    in-out property <int> selected-thinking-idx: 0;
+    in property <string> thinking-note;
+    in-out property <string> command-policy: "ask";
+    in-out property <string> compose-title;
+    in-out property <string> compose-brief;
+    in-out property <string> compose-check-cmd;
+    in property <bool> compose-submitting: false;
+    in property <string> compose-error;
+    in-out property <string> search-query;
+    in-out property <string> status-filter: "all";
+    in property <[JobRow]> jobs;
+    in property <int> selected-job-idx: -1;
+    in property <string> selected-job-id;
+    in property <bool> loading: false;
+    in property <string> list-error;
+    in property <string> offline-notice;
+
+    callback select-plan(int);
+    callback create-plan(string, string, string);
+    callback select-agent(int);
+    callback select-model(int);
+    callback refresh-models();
+    callback select-thinking(int);
+    callback select-policy(string);
+    callback submit-task(string, string, string);
+    callback search-changed(string);
+    callback filter-changed(string);
+    callback refresh-jobs();
+    callback select-job(string);
+
+    background: transparent;
+    VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        Text {
+            text: ThemeTokens.tr("Jobs", "Công việc");
+            color: ThemeTokens.ink;
+            font-size: ThemeTokens.font-h2;
+            font-weight: 600;
+        }
+    }
+}

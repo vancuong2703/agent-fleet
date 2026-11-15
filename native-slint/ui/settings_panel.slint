@@ -1,0 +1,32 @@
+import { ThemeTokens } from "tokens.slint";
+import { PrefsUi } from "types.slint";
+import { SurfaceCard, FleetButton, ChipOption, BannerAlert } from "widgets.slint";
+
+export component SettingsPanel inherits Rectangle {
+    in property <PrefsUi> prefs;
+    in property <bool> save-ok-notice: false;
+    in property <string> server-url;
+    in property <string> instance-id;
+    in property <string> ws-status;
+    in property <string> data-dir;
+
+    callback set-theme(string);
+    callback set-style(string);
+    callback set-language(string);
+    callback set-size(string);
+    callback set-motion(string);
+    callback set-font(string);
+    callback retry-save();
+    callback reconnect-clicked();
+
+    background: transparent;
+    VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        Text {
+            text: ThemeTokens.tr("Settings", "Cài đặt");
+            color: ThemeTokens.ink;
+            font-size: ThemeTokens.font-h2;
+            font-weight: 600;
+        }
+    }
+}

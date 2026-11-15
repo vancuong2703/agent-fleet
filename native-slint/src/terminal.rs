@@ -946,6 +946,8 @@ mod tests {
                             let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
                             loop {
                                 match ws.read() {
+                                    Err(tungstenite::Error::Io(ref err))
+                                        if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
                                     Ok(Message::Close(_)) | Err(_) => break,
                                     Ok(_) => {}
                                 }
@@ -968,6 +970,8 @@ mod tests {
                             let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
                             loop {
                                 match ws.read() {
+                                    Err(tungstenite::Error::Io(ref err))
+                                        if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
                                     Ok(Message::Close(_)) | Err(_) => break,
                                     Ok(_) => {}
                                 }
@@ -1135,10 +1139,13 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let session_posts = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
         let posts = session_posts.clone();
+        let server_stop = stop.clone();
         let server = std::thread::spawn(move || {
             let mut pty_sockets = 0usize;
             for incoming in listener.incoming() {
+                if server_stop.load(Ordering::SeqCst) { break; }
                 let Ok(mut stream) = incoming else { break };
                 let mut peek = [0u8; 512];
                 let n = stream.peek(&mut peek).unwrap_or(0);
@@ -1146,6 +1153,7 @@ mod tests {
                 if head.starts_with("GET /ws/pty?taskId=") {
                     pty_sockets += 1;
                     let idx = pty_sockets;
+                    let ws_stop = server_stop.clone();
                     std::thread::spawn(move || {
                         let mut ws = tungstenite::accept(stream).unwrap();
                         if idx == 1 {
@@ -1157,8 +1165,10 @@ mod tests {
                             // which is exactly why the pre-disconnect buffer must be replaced.
                             let _ = ws.send(Message::Text(r#"{"t":"out","d":"OWNER\r\nREJOINED\r\n"}"#.into()));
                             let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
-                            loop {
+                            while !ws_stop.load(Ordering::SeqCst) {
                                 match ws.read() {
+                                    Err(tungstenite::Error::Io(ref err))
+                                        if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
                                     Ok(Message::Close(_)) | Err(_) => break,
                                     Ok(_) => {}
                                 }
@@ -1176,7 +1186,6 @@ mod tests {
                     } else {
                         send_http(&mut stream, "404 Not Found", "{}");
                     }
-                    if pty_sockets >= 2 { break; }
                 }
             }
         });
@@ -1201,7 +1210,12 @@ mod tests {
         assert!(!session_posts.load(Ordering::SeqCst), "task takeover must not POST terminal-sessions");
         let _ = tx.send(Command::Stop);
         wait_until(|| !state.lock().unwrap().active, Duration::from_secs(5), "pty shutdown");
+        stop.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(addr);
         server.join().unwrap();
+
+        let empty = TerminalManager::new();
+        assert!(!empty.send_to_active(Command::Input("x".into())));
     }
 
     #[test]

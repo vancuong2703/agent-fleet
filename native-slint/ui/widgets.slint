@@ -1,0 +1,301 @@
+import { ThemeTokens } from "tokens.slint";
+
+export component SurfaceCard inherits Rectangle {
+    in property <bool> selected: false;
+    background: ThemeTokens.surface;
+    border-radius: ThemeTokens.r-card;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? ThemeTokens.accent : ThemeTokens.border;
+    animate border-color { duration: ThemeTokens.anim-duration; }
+}
+
+export component FleetButton inherits Rectangle {
+    in property <string> label;
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "danger" | "ghost"
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover;
+    property <bool> pressed: touch.pressed;
+    property <bool> has-focus: focus.has-focus;
+
+    min-height: root.compact ? 30px : 34px;
+    border-radius: ThemeTokens.r-control;
+    border-width: root.has-focus ? 2px : (root.variant == "ghost" ? 0px : 1px);
+    border-color: root.has-focus
+        ? ThemeTokens.accent
+        : (root.variant == "primary"
+            ? ThemeTokens.accent-fill
+            : (root.variant == "danger" ? ThemeTokens.bad-border : ThemeTokens.border));
+    background: !root.enabled
+        ? ThemeTokens.surface-2
+        : (root.variant == "primary"
+            ? (root.pressed || root.hovered ? ThemeTokens.accent-hover : ThemeTokens.accent-fill)
+            : (root.variant == "danger"
+                ? ThemeTokens.bad-soft
+                : (root.hovered ? ThemeTokens.surface-3 : (root.variant == "ghost" ? transparent : ThemeTokens.surface))));
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 10px : 12px;
+        padding-right: root.compact ? 10px : 12px;
+        padding-top: root.compact ? 4px : 6px;
+        padding-bottom: root.compact ? 4px : 6px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.variant == "primary" ? 600 : 500;
+            color: !root.enabled
+                ? ThemeTokens.muted
+                : (root.variant == "primary"
+                    ? ThemeTokens.on-accent
+                    : (root.variant == "danger" ? ThemeTokens.bad-ink : ThemeTokens.ink));
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component ChipOption inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-height: 30px;
+    border-radius: 999px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus
+        ? ThemeTokens.accent
+        : (root.active ? ThemeTokens.accent : ThemeTokens.border);
+    background: root.active
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover && root.enabled ? ThemeTokens.surface-3 : ThemeTokens.surface-2);
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-xs;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: checkbox;
+        accessible-label: root.label;
+        accessible-checked: root.active;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <string> tone: "plain"; // "ok" | "warn" | "bad" | "plain"
+
+    min-height: 24px;
+    border-radius: 999px;
+    border-width: 1px;
+    border-color: root.tone == "ok"
+        ? ThemeTokens.ok-border
+        : (root.tone == "warn"
+            ? ThemeTokens.warn-border
+            : (root.tone == "bad" ? ThemeTokens.bad-border : ThemeTokens.border));
+    background: root.tone == "ok"
+        ? ThemeTokens.ok-soft
+        : (root.tone == "warn"
+            ? ThemeTokens.warn-soft
+            : (root.tone == "bad" ? ThemeTokens.bad-soft : ThemeTokens.surface-2));
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: 4px;
+        alignment: center;
+        if root.glyph != "": Text {
+            text: root.glyph;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            color: root.tone == "ok"
+                ? ThemeTokens.ok-ink
+                : (root.tone == "warn"
+                    ? ThemeTokens.warn-ink
+                    : (root.tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            color: root.tone == "ok"
+                ? ThemeTokens.ok-ink
+                : (root.tone == "warn"
+                    ? ThemeTokens.warn-ink
+                    : (root.tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.ink));
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component BannerAlert inherits Rectangle {
+    in property <string> tone: "info"; // "info" | "warn" | "error" | "ok"
+    in property <string> title;
+    in property <string> detail;
+    in property <string> action-label;
+    callback action-clicked();
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.tone == "error"
+        ? ThemeTokens.bad-border
+        : (root.tone == "warn"
+            ? ThemeTokens.warn-border
+            : (root.tone == "ok" ? ThemeTokens.ok-border : ThemeTokens.info-border));
+    background: root.tone == "error"
+        ? ThemeTokens.bad-soft
+        : (root.tone == "warn"
+            ? ThemeTokens.warn-soft
+            : (root.tone == "ok" ? ThemeTokens.ok-soft : ThemeTokens.info-soft));
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            if root.title != "": Text {
+                text: root.title;
+                font-family: "Segoe UI";
+                font-size: ThemeTokens.font-sm;
+                font-weight: 600;
+                color: root.tone == "error"
+                    ? ThemeTokens.bad-ink
+                    : (root.tone == "warn"
+                        ? ThemeTokens.warn-ink
+                        : (root.tone == "ok" ? ThemeTokens.ok-ink : ThemeTokens.info-ink));
+                wrap: word-wrap;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-family: "Segoe UI";
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ink;
+                wrap: word-wrap;
+            }
+        }
+        if root.action-label != "": FleetButton {
+            label: root.action-label;
+            compact: true;
+            variant: root.tone == "error" ? "danger" : "secondary";
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+export component EmptyState inherits SurfaceCard {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> action-label;
+    callback action-clicked();
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 8px;
+        alignment: center;
+        Text {
+            text: root.title;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-body;
+            font-weight: 600;
+            color: ThemeTokens.ink;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            font-family: "Segoe UI";
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.action-label != "": HorizontalLayout {
+            alignment: center;
+            FleetButton {
+                label: root.action-label;
+                variant: "primary";
+                clicked => { root.action-clicked(); }
+            }
+        }
+    }
+}

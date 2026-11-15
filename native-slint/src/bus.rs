@@ -3,7 +3,8 @@
 
 use crate::backend::Backend;
 use crate::protocol::{
-    BusMsg, Plan, Run, StoredEvent, Task, TaskFileCount, TaskUsageSummary, format_event_line,
+    BusMsg, Plan, Run, RunModelUsage, StoredEvent, Task, TaskFileCount, TaskUsageSummary,
+    format_event_line,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -71,6 +72,7 @@ pub struct FleetCache {
     pub logs_by_run: HashMap<String, RunLogBuffer>,
     pub file_counts: HashMap<String, TaskFileCount>,
     pub usage_by_task: HashMap<String, TaskUsageSummary>,
+    pub usage_rows_by_task: HashMap<String, Vec<RunModelUsage>>,
     pub last_refresh_error: Option<String>,
     pub last_sync_ts: Option<u64>,
     pub dirty: bool,
@@ -87,6 +89,7 @@ impl Default for FleetCache {
             logs_by_run: HashMap::new(),
             file_counts: HashMap::new(),
             usage_by_task: HashMap::new(),
+            usage_rows_by_task: HashMap::new(),
             last_refresh_error: None,
             last_sync_ts: None,
             dirty: false,
@@ -146,19 +149,30 @@ impl FleetCache {
                 buffer.push(stored);
             }
             BusMsg::ModelUsage { task_id, row } => {
-                let total = row.input_tokens.unwrap_or(0)
-                    + row.cached_input_tokens.unwrap_or(0)
-                    + row.output_tokens.unwrap_or(0)
-                    + row.reasoning_tokens.unwrap_or(0);
-                let entry = self.usage_by_task.entry(task_id.clone()).or_insert_with(|| TaskUsageSummary {
-                    task_id,
-                    total_tokens: None,
-                    measured: false,
-                    model: None,
-                });
-                entry.total_tokens = Some(entry.total_tokens.unwrap_or(0) + total);
-                entry.measured = true;
-                entry.model = Some(row.model);
+                let rows = self.usage_rows_by_task.entry(task_id.clone()).or_default();
+                match rows.iter_mut().find(|existing| existing.run_id == row.run_id && existing.model == row.model) {
+                    Some(existing) => *existing = row,
+                    None => rows.push(row),
+                }
+                let known = rows.iter().any(|r| r.input_tokens.is_some() || r.output_tokens.is_some());
+                let sum: u64 = rows
+                    .iter()
+                    .map(|r| r.input_tokens.unwrap_or(0).saturating_add(r.output_tokens.unwrap_or(0)))
+                    .sum();
+                let measured = rows.iter().any(|r| r.token_source == "measured");
+                let model = rows
+                    .last()
+                    .map(|r| r.model.clone())
+                    .filter(|m| !m.is_empty());
+                self.usage_by_task.insert(
+                    task_id.clone(),
+                    TaskUsageSummary {
+                        task_id,
+                        total_tokens: if known { Some(sum) } else { None },
+                        measured,
+                        model,
+                    },
+                );
             }
             BusMsg::Task { task } => self.upsert_task(task),
             BusMsg::Run { run } => self.upsert_run(run),
@@ -259,6 +273,7 @@ fn refresh_snapshot(backend: &Backend, cache: &Arc<Mutex<FleetCache>>) -> bool {
         }
         if let Some(rows) = usage {
             cache.usage_by_task = rows.into_iter().map(|row| (row.task_id.clone(), row)).collect();
+            cache.usage_rows_by_task.clear();
         }
         cache.last_refresh_error = None;
         cache.last_sync_ts = Some(now_ms());
@@ -402,6 +417,20 @@ fn read_bus(
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Step::Stop,
+            }
+        }
+        if *needs_snapshot {
+            if expected.is_none()
+                && let Ok(id) = backend.instance_id()
+            {
+                if let Ok(mut guard) = cache.lock() {
+                    guard.instance_id = Some(id.clone());
+                }
+                *expected = Some(id);
+            }
+            if refresh_snapshot(backend, cache) {
+                *needs_snapshot = false;
+                refresh_open_runs(backend, cache);
             }
         }
         match socket.read() {
@@ -711,12 +740,33 @@ mod tests {
             row: serde_json::from_value(json!({
                 "runId": "r-1", "taskId": "t-1", "agent": "codex", "model": "gpt",
                 "day": "2026-11-15", "inputTokens": 10, "outputTokens": 5,
-                "tokenSource": "log", "updatedAt": 1
+                "tokenSource": "measured", "updatedAt": 1
+            })).unwrap(),
+        });
+        // Re-emitting a snapshot for the same `(runId, model)` must replace rather than double-count.
+        cache.apply_bus_msg(BusMsg::ModelUsage {
+            task_id: "t-1".into(),
+            row: serde_json::from_value(json!({
+                "runId": "r-1", "taskId": "t-1", "agent": "codex", "model": "gpt",
+                "day": "2026-11-15", "inputTokens": 10, "cachedInputTokens": 4, "outputTokens": 5,
+                "tokenSource": "measured", "updatedAt": 2
             })).unwrap(),
         });
         assert_eq!(cache.usage_by_task["t-1"].total_tokens, Some(15));
         assert_eq!(cache.usage_by_task["t-1"].model.as_deref(), Some("gpt"));
         assert!(cache.usage_by_task["t-1"].measured);
+
+        // Missing token counts stay `None`, never coerced to `Some(0)`.
+        cache.apply_bus_msg(BusMsg::ModelUsage {
+            task_id: "t-null".into(),
+            row: serde_json::from_value(json!({
+                "runId": "r-2", "taskId": "t-null", "agent": "agy", "model": "gemini",
+                "day": "2026-11-15", "inputTokens": null, "outputTokens": null,
+                "tokenSource": "reported", "updatedAt": 3
+            })).unwrap(),
+        });
+        assert!(cache.usage_by_task["t-null"].total_tokens.is_none());
+        assert!(!cache.usage_by_task["t-null"].measured);
     }
 
     #[test]

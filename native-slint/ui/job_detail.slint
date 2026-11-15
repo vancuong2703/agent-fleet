@@ -1,0 +1,49 @@
+import { ThemeTokens } from "tokens.slint";
+import { JobRow, RunOption, DiffFileRow, ReviewRow } from "types.slint";
+import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+
+export component JobDetailPanel inherits Rectangle {
+    in property <bool> has-selection: false;
+    in property <JobRow> job;
+    in property <[RunOption]> runs;
+    in-out property <int> selected-run-idx: 0;
+    in property <string> logs-text;
+    in property <bool> logs-loading: false;
+    in property <string> detail-error;
+    in property <[DiffFileRow]> diff-files;
+    in property <string> diff-patch;
+    in property <bool> diff-loading: false;
+    in property <string> diff-error;
+    in property <[ReviewRow]> reviews;
+    in property <bool> reviews-loading: false;
+    in property <string> reviews-error;
+    in property <bool> action-busy: false;
+    in property <string> action-error;
+    in property <string> merge-conflict-files;
+    in property <bool> force-merge-prompt: false;
+    in-out property <string> detail-tab: "logs";
+    in-out property <string> retry-note;
+
+    callback select-run(int);
+    callback reload-logs();
+    callback reload-diff();
+    callback select-tab(string);
+    callback stop-job();
+    callback takeover-job();
+    callback mark-done-job();
+    callback retry-job(string, bool);
+    callback merge-job(bool);
+    callback cancel-force-merge();
+    callback discard-job();
+    callback submit-review(string, string, string, string, string);
+    callback delete-review(string);
+
+    background: transparent;
+    VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        if !root.has-selection: EmptyState {
+            title: ThemeTokens.tr("Select a job", "Chọn một công việc");
+            detail: ThemeTokens.tr("Pick a task from the list to inspect logs, diff, or reviews.", "Chọn tác vụ bên trái để xem nhật ký, diff hoặc đánh giá.");
+        }
+    }
+}
