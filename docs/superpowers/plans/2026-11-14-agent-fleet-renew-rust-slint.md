@@ -1,12 +1,14 @@
 # Renew Agent Fleet bằng Rust + Slint
 
-Ngày: 14/11/2026. Trạng thái: **Đang triển khai P0 — P0-A đã đóng gói trong 2.7.40; P0-B/P1 chưa hoàn tất**.
+Ngày: 14/11/2026 (cập nhật P0-B/P1: 15/11/2026). Trạng thái: **Đã hoàn tất và kiểm chứng P0-A (2.7.40), P0-B và P1 / Gate G1 (`AgentFleetSlint-0.1.2`); sẵn sàng bước sang P2**.
 Baseline chức năng: **Agent Fleet Desktop 2.7.39**, gồm sửa lỗi cờ thinking Qoder.
 Điểm xuất phát: prototype Slint **0.1.0**, ship trong đợt 2.7.37.
 
 Theo dõi từng đợt tại [sổ triển khai](../../renew/README.md). P0-A có inventory do
 DeepSeek Harness chuẩn bị, fixture hợp đồng HTTP/WS/CLI/SQLite/Git chạy thật bằng fake agent,
-và Slint 0.1.1 đọc cùng fixture. Chưa có số đo startup/RAM/CPU, Rust core hoặc PTY Rust.
+và Slint 0.1.1 đọc cùng fixture. Đợt P0-B và P1 (Slint **0.1.2**, Gate G1) đã hoàn thành đo baseline,
+khóa `contract-v2.json`, kiểm chứng `win_pty` (ConPTY + `JobGuard`), `term_session`, `dsh_bridge`
+(`56/56` test Medium IL) và số đo S1–S4 thực tế; chưa chuyển lõi SQLite/runner/API từ Node sang Rust (bắt đầu từ P2).
 
 ## 1. Mục tiêu và cách chuyển đổi
 
@@ -259,12 +261,15 @@ tạo cho instance mới theo hợp đồng, không tái sử dụng token cũ t
 - [x] P0-A: khóa baseline chức năng 2.7.39 và fixture v1; ghi nhận thay đổi chưa commit
   đang có trước khi tạo checkout/worktree khác. Không coi worktree mới có sẵn các file này.
 - [x] P0-A: lập inventory API/CLI/DB và ma trận parity ở mục 3; repo thử có dấu cách/tiếng Việt.
-- [ ] Hoàn thiện các lát cắt contract ngoài v1 (permission/stop/takeover/crash, review, terminal, import).
-- [ ] Đo startup/RAM/CPU/kích thước hiện tại bằng script có thể chạy lại, không lấy số ước tính.
-- [ ] Định nghĩa ownership và quyết định đóng UI khi job đang chạy; mô tả protocol/session IDs.
-- [ ] P1: một terminal Rust-owned ConPTY chạy được fixture; kiểm tra Job Object/crash cleanup
-  trước khi mở agent thật; kiểm tra DSH bridge bằng runtime đã cài.
-- [ ] Dựa trên G1, chốt renderer/terminal backend và cập nhật ước lượng P2–P6.
+- [x] Hoàn thiện các lát cắt contract ngoài v1 (permission/stop/takeover/crash, review, terminal, import) — `contract-v2.json`, `contract-v2.test.ts`, đã kiểm trên `protocol.rs`.
+- [x] Đo startup/RAM/CPU/kích thước hiện tại bằng script có thể chạy lại, không lấy số ước tính — `scripts/renew-benchmark.mts` (`docs/renew/p0-benchmark.json`) và `scripts/renew-p1-spike.mts` (`docs/renew/p1-spike-metrics.json`).
+- [x] Định nghĩa ownership và quyết định đóng UI khi job đang chạy; mô tả protocol/session IDs — [hợp đồng kiến trúc P0-B](../../renew/p0-architecture-contract.md) (W1–W7, Mode A/B, J1–J6, Q1–Q7).
+- [x] P1: một terminal Rust-owned ConPTY chạy được fixture; kiểm tra Job Object/crash cleanup
+  trước khi mở agent thật; kiểm tra DSH bridge bằng runtime đã cài — `win_pty.rs`, `term_session.rs`, `dsh_bridge.rs`, `AgentFleetSlint-0.1.2 --local-pty-smoke`, `56/56` test Medium IL, [p1-dsh-spike.md](../../renew/p1-dsh-spike.md).
+- [x] Dựa trên G1, chốt renderer/terminal backend và cập nhật ước lượng P2–P6:
+  - **Renderer (P2–P4):** giữ `renderer-software` (`slint =1.18.1`, `backend-winit`, `accessibility`, `compat-1-2`) cho P2 UI alpha và giai đoạn chuyển tiếp vì đã đo `~10,4 MiB` UI private bytes ở idle, startup kết nối `~0,24 s`, tổng gói `18,64 MiB`, không phụ thuộc GPU/OpenGL và hỗ trợ `take_snapshot()` cho kiểm thử ảnh 375/768/1440 × 2 theme trên Windows headless/VM; sẽ đánh giá `femtovg`/`skia` lại ở P5 theo số đo thực tế.
+  - **Terminal & Process backend:** P2 giữ `term_session::TerminalBuffer` (scrollback 4.000 dòng, ring replay 200 KiB) + `vt100` nối WebSocket `/ws/terminal` & `/ws/pty` của Node server, tách sở hữu tab/phiên khỏi Slint view và kiểm tra `Backend::instance_id()`; P3/P4 dùng `win_pty::OwnedPty` + `JobGuard` (`CREATE_SUSPENDED` → `AssignProcessToJobObject` `KILL_ON_JOB_CLOSE`) và `dsh_bridge` chạy `dsh-chat run` spawn-theo-lượt qua `DeepSeek Harness.exe` (`ELECTRON_RUN_AS_NODE=1`, `0 MiB` RAM sidecar lúc idle).
+  - **Cập nhật ước lượng P2–P6 sau G1:** giữ P2 `4–7` ngày (lợi thế đã hoàn thiện `term_session` và `Backend::instance_id()`), P3 `5–8` ngày, P4 `8–14` ngày (rủi ro DSH đã khoanh vùng qua `dsh_bridge` và S1–S4), P5 `4–7` ngày, P6 `3–5` ngày.
 
 ## Nguồn đối chiếu
 

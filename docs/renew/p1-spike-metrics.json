@@ -1,0 +1,690 @@
+{
+  "formatVersion": 1,
+  "measuredAt": "2026-11-15T04:32:02.665Z",
+  "gitHead": "76b9abf59b3421dfea0bc5fc46f917404933b697",
+  "packageVersion": "2.7.43",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "os": "Windows_NT 10.0.26300",
+    "version": "Windows 11 Home Single Language",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700HX",
+    "logicalCpus": 24,
+    "totalRamBytes": 16886128640,
+    "node": "24.20.0"
+  },
+  "install": {
+    "dshInstallPath": "<localappdata>\\Programs\\DeepSeek Harness",
+    "runtimeVersion": "0.2.2-rc.2",
+    "dshChatVersion": "0.3.0",
+    "carrierMode": "DeepSeek Harness.exe with ELECTRON_RUN_AS_NODE=1"
+  },
+  "s1": {
+    "status": "passed",
+    "nativeVersion": {
+      "exitCode": 0,
+      "durationMs": 164.6,
+      "stdout": "0.2.2-rc.2"
+    },
+    "bridgeCheck": {
+      "exitCode": 0,
+      "firstRunMs": 219.9,
+      "runsMs": [
+        219.9,
+        219.6,
+        212.8
+      ],
+      "stats": {
+        "samples": 3,
+        "min": 212.8,
+        "median": 219.6,
+        "p95": 219.9,
+        "max": 219.9,
+        "mean": 217.4
+      },
+      "stdout": "DSH Chat 0.3.0\nRuntime: 0.2.2-rc.2\nInstall: <dsh-install>"
+    },
+    "modelsJson": {
+      "exitCode": 0,
+      "durationMs": 2173.5,
+      "singleJsonLine": true,
+      "modelCount": 6,
+      "providers": [
+        "deepseek-account",
+        "deepseek-official",
+        "tokenharbor"
+      ],
+      "freeModels": [
+        "tokenharbor/deepseek-v4.1-flash:free"
+      ],
+      "modelsWithReasoningLevels": 6,
+      "modelsWithReasoningDefault": 6,
+      "reasoningLevelsUnion": [
+        "off",
+        "low",
+        "high",
+        "max"
+      ],
+      "reasoningDefaultsUnion": [
+        "high"
+      ],
+      "warning": "",
+      "itemsSummary": [
+        {
+          "id": "deepseek-official/deepseek-flash",
+          "label": "DeepSeek-V4.1-Flash",
+          "provider": "deepseek-official",
+          "model": "deepseek-flash",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        },
+        {
+          "id": "deepseek-official/deepseek-v4-pro",
+          "label": "DeepSeek-V4-Pro",
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        },
+        {
+          "id": "deepseek-account/deepseek-flash",
+          "label": "DeepSeek-V4.1-Flash",
+          "provider": "deepseek-account",
+          "model": "deepseek-flash",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        },
+        {
+          "id": "deepseek-account/deepseek-v4-pro",
+          "label": "DeepSeek-V4-Pro",
+          "provider": "deepseek-account",
+          "model": "deepseek-v4-pro",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        },
+        {
+          "id": "tokenharbor/deepseek-v4.1-flash-1017",
+          "label": "DeepSeek V4.1 Flash 1017 (Token Harbor plan)",
+          "provider": "tokenharbor",
+          "model": "deepseek-v4.1-flash-1017",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        },
+        {
+          "id": "tokenharbor/deepseek-v4.1-flash:free",
+          "label": "DeepSeek V4.1 Flash (free)",
+          "provider": "tokenharbor",
+          "model": "deepseek-v4.1-flash:free",
+          "reasoningLevels": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "reasoningDefault": "high"
+        }
+      ]
+    },
+    "f1Trap": {
+      "exitCode": 1,
+      "durationMs": 70.4,
+      "stdout": "",
+      "stderr": "DSH: Unknown option: -V. See dsh --help."
+    }
+  },
+  "s2": {
+    "status": "passed",
+    "headlessRun": {
+      "exitCode": 0,
+      "durationMs": 1387.8,
+      "timeToSessionMs": 1211.9,
+      "timeToModelMs": 1212.1,
+      "timeToFirstTextMs": 1293.3,
+      "timeToStepEndMs": 1293.3,
+      "timeToFinalMs": 1296.3,
+      "lineCount": 8,
+      "eventTypes": [
+        "session",
+        "model",
+        "text_delta",
+        "text_delta",
+        "usage",
+        "text",
+        "step_end",
+        "final"
+      ],
+      "mockRequestsRecorded": 1,
+      "upstreamCalls": 0,
+      "preferencesUnchanged": true,
+      "activeWorkingSetBytes": {
+        "samples": 3,
+        "min": 53055488,
+        "median": 157196288,
+        "p95": 220598272,
+        "max": 220598272,
+        "mean": 143616683
+      },
+      "activePrivateBytes": {
+        "samples": 3,
+        "min": 24264704,
+        "median": 99577856,
+        "p95": 194650112,
+        "max": 194650112,
+        "mean": 106164224
+      },
+      "activeTreeSamples": [
+        {
+          "tMs": 294,
+          "processCount": 1,
+          "workingSetBytes": 53055488,
+          "privateBytes": 24264704
+        },
+        {
+          "tMs": 684,
+          "processCount": 2,
+          "workingSetBytes": 157196288,
+          "privateBytes": 99577856
+        },
+        {
+          "tMs": 1065,
+          "processCount": 2,
+          "workingSetBytes": 220598272,
+          "privateBytes": 194650112
+        }
+      ]
+    },
+    "ipcCapture": {
+      "run": {
+        "operation": "run",
+        "exitCode": 0,
+        "durationMs": 1075,
+        "frameCount": 10,
+        "frames": [
+          {
+            "atMs": 964.6,
+            "dir": "child->bridge",
+            "type": "state",
+            "status": "idle",
+            "hasSessionId": true,
+            "selection": {
+              "provider": "local-test",
+              "model": "fast"
+            },
+            "stateKeys": [
+              "messages",
+              "status",
+              "cwd",
+              "theme",
+              "showThinking",
+              "model",
+              "sessionId",
+              "liveText",
+              "liveReasoning",
+              "mode",
+              "home",
+              "version",
+              "notice",
+              "attachments",
+              "selection",
+              "modelName",
+              "providerName",
+              "effort",
+              "commands"
+            ]
+          },
+          {
+            "atMs": 964.7,
+            "dir": "child->bridge",
+            "type": "ready"
+          },
+          {
+            "atMs": 964.7,
+            "dir": "bridge->child",
+            "type": "bootstrap",
+            "keys": [
+              "type",
+              "prompt",
+              "files"
+            ]
+          },
+          {
+            "atMs": 996.4,
+            "dir": "child->bridge",
+            "type": "state",
+            "status": "working",
+            "hasSessionId": true,
+            "selection": {
+              "provider": "local-test",
+              "model": "fast"
+            },
+            "stateKeys": [
+              "messages",
+              "status",
+              "cwd",
+              "theme",
+              "showThinking",
+              "model",
+              "sessionId",
+              "liveText",
+              "liveReasoning",
+              "mode",
+              "home",
+              "version",
+              "attachments",
+              "selection",
+              "modelName",
+              "providerName",
+              "effort",
+              "commands"
+            ]
+          },
+          {
+            "atMs": 1032.4,
+            "dir": "child->bridge",
+            "type": "event",
+            "eventType": "text_delta",
+            "eventKeys": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "atMs": 1032.5,
+            "dir": "child->bridge",
+            "type": "event",
+            "eventType": "text_delta",
+            "eventKeys": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "atMs": 1032.5,
+            "dir": "child->bridge",
+            "type": "event",
+            "eventType": "usage",
+            "eventKeys": [
+              "type",
+              "usage"
+            ]
+          },
+          {
+            "atMs": 1033.2,
+            "dir": "child->bridge",
+            "type": "event",
+            "eventType": "text",
+            "eventKeys": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "atMs": 1033.3,
+            "dir": "child->bridge",
+            "type": "event",
+            "eventType": "step_end",
+            "eventKeys": [
+              "type",
+              "stepId",
+              "model",
+              "usage"
+            ]
+          },
+          {
+            "atMs": 1036.2,
+            "dir": "child->bridge",
+            "type": "final",
+            "resultKeys": [
+              "sessionId",
+              "model",
+              "text",
+              "finishReason",
+              "usage"
+            ],
+            "modelShape": [
+              "provider",
+              "model"
+            ],
+            "finishReason": "completed",
+            "usage": {
+              "inputTokens": 64,
+              "outputTokens": 12
+            }
+          }
+        ]
+      },
+      "models": {
+        "operation": "models",
+        "exitCode": 0,
+        "durationMs": 1003.4,
+        "frameCount": 1,
+        "frames": [
+          {
+            "atMs": 968,
+            "dir": "child->bridge",
+            "type": "listing",
+            "itemCount": 2,
+            "sampleIds": [
+              "local-test/fast",
+              "local-test/code"
+            ],
+            "warning": ""
+          }
+        ]
+      }
+    }
+  },
+  "s3": {
+    "status": "passed",
+    "fixtureFile": "test/fixtures/renew/dsh-real-smoke.jsonl",
+    "parserParity": {
+      "totalInputLines": 8,
+      "fleetEvents": 8,
+      "session": 1,
+      "message": 1,
+      "usage": 1,
+      "error": 0,
+      "raw": 5
+    }
+  },
+  "s4": {
+    "status": "passed",
+    "dshCrashCleanup": {
+      "aliveBeforeKill": true,
+      "orphanFreeAfterKill": true,
+      "cleanupDurationMs": 431.7,
+      "processesVerifiedKilled": 2
+    },
+    "localPtySmoke": {
+      "status": "passed",
+      "exe": "dist\\AgentFleetSlint-0.1.2\\AgentFleetSlint.exe",
+      "sourceTargetKind": "dist",
+      "bundleVersion": "0.1.2",
+      "durationMs": 154.5,
+      "exitCode": 0,
+      "output": "LOCAL CONPTY SMOKE OK: child+grandchild killed, UTF-8/ANSI/resize verified"
+    }
+  },
+  "resources": {
+    "idleProbe": {
+      "secondsRequested": 60,
+      "sampleCount": 24,
+      "processCount": {
+        "samples": 24,
+        "min": 2,
+        "median": 2,
+        "p95": 2,
+        "max": 2,
+        "mean": 2
+      },
+      "workingSetBytes": {
+        "samples": 24,
+        "min": 196452352,
+        "median": 221446144,
+        "p95": 245936128,
+        "max": 245940224,
+        "mean": 221278037
+      },
+      "workingSetMiB": {
+        "median": 211.19,
+        "p95": 234.54,
+        "max": 234.55
+      },
+      "privateBytes": {
+        "samples": 24,
+        "min": 167641088,
+        "median": 192948224,
+        "p95": 217944064,
+        "max": 217944064,
+        "mean": 192875520
+      },
+      "privateMiB": {
+        "median": 184.01,
+        "p95": 207.85,
+        "max": 207.85
+      },
+      "cpuPct": {
+        "samples": 23,
+        "min": 0,
+        "median": 0,
+        "p95": 0.236,
+        "max": 0.315,
+        "mean": 0.03
+      },
+      "gracefulShutdownExitCode": 0,
+      "gracefulShutdownOrphanFree": true,
+      "samples": [
+        {
+          "tMs": 0,
+          "processCount": 2,
+          "workingSetBytes": 245923840,
+          "privateBytes": 217944064,
+          "cpuPct": null
+        },
+        {
+          "tMs": 2632,
+          "processCount": 2,
+          "workingSetBytes": 245923840,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 5258,
+          "processCount": 2,
+          "workingSetBytes": 245927936,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 7817,
+          "processCount": 2,
+          "workingSetBytes": 245927936,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 10409,
+          "processCount": 2,
+          "workingSetBytes": 245927936,
+          "privateBytes": 217944064,
+          "cpuPct": 0.05
+        },
+        {
+          "tMs": 13028,
+          "processCount": 2,
+          "workingSetBytes": 245932032,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 15651,
+          "processCount": 2,
+          "workingSetBytes": 245932032,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 18258,
+          "processCount": 2,
+          "workingSetBytes": 245932032,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 20887,
+          "processCount": 2,
+          "workingSetBytes": 245936128,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 23448,
+          "processCount": 2,
+          "workingSetBytes": 245936128,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 26126,
+          "processCount": 2,
+          "workingSetBytes": 245940224,
+          "privateBytes": 217944064,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 28771,
+          "processCount": 2,
+          "workingSetBytes": 245886976,
+          "privateBytes": 217841664,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 31454,
+          "processCount": 2,
+          "workingSetBytes": 197005312,
+          "privateBytes": 168054784,
+          "cpuPct": 0.315
+        },
+        {
+          "tMs": 34103,
+          "processCount": 2,
+          "workingSetBytes": 197005312,
+          "privateBytes": 168054784,
+          "cpuPct": 0.049
+        },
+        {
+          "tMs": 36903,
+          "processCount": 2,
+          "workingSetBytes": 197005312,
+          "privateBytes": 168054784,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 39661,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0.236
+        },
+        {
+          "tMs": 42357,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 45034,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0.049
+        },
+        {
+          "tMs": 47640,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 50245,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 52942,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 55539,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 58169,
+          "processCount": 2,
+          "workingSetBytes": 196509696,
+          "privateBytes": 167747584,
+          "cpuPct": 0
+        },
+        {
+          "tMs": 60007,
+          "processCount": 2,
+          "workingSetBytes": 196452352,
+          "privateBytes": 167641088,
+          "cpuPct": 0
+        }
+      ]
+    },
+    "sizes": {
+      "pluginsDshChatTotalBytes": 161461,
+      "pluginsDshChatTotalFiles": 22,
+      "pluginsDshChatRuntimeBytes": 112568,
+      "pluginsDshChatRuntimeFiles": 15,
+      "pluginsDshChatRuntimeMiB": 0.107,
+      "slintExpectedVersion": "0.1.2",
+      "slintBundleVersion": "0.1.2",
+      "slintBundleMatchesExpected": true,
+      "slintSourceTargetKind": "dist",
+      "slintBundleDir": "dist\\AgentFleetSlint-0.1.2",
+      "slintBundleBytes": 19431353,
+      "slintBundleMiB": 18.53,
+      "slintExePath": "dist\\AgentFleetSlint-0.1.2\\AgentFleetSlint.exe",
+      "slintExeBytes": 16528896,
+      "slintExeMiB": 15.76,
+      "slintZipBytes": 8383281,
+      "slintZipMiB": 7.99,
+      "combinedUnpackedBytes": 19543921,
+      "combinedUnpackedMiB": 18.64,
+      "targetUnpackedBytes": 83886080,
+      "withinUnpackedTarget": true,
+      "externalDshInstallBytes": 1129296480,
+      "externalDshInstallMiB": 1076.98,
+      "externalDshInstallFiles": 7895,
+      "note": "DeepSeek Harness Desktop (~1.05 GiB) is an external user-installed dependency; plugins/dsh-chat (~0.15 MiB) is the Fleet sidecar."
+    },
+    "targets": {
+      "idleAppRamMaxBytes": 209715200,
+      "idleCpuMeanMaxPct": 1,
+      "unpackedMaxBytes": 83886080
+    }
+  },
+  "findings": [
+    "DeepSeek Harness.exe is a Windows GUI-subsystem Electron binary: direct PowerShell invocation without piping returns immediately without waiting or populating $LASTEXITCODE; Rust Command (Stdio::piped) and Node spawnSync wait properly.",
+    "Real IPC order in run mode: initial `state` arrives BEFORE `ready`, followed by `bootstrap`, working `state`, `event` (`text_delta`, `usage`, `text`, `step_end`), and `final`.",
+    "Real JSONL stdout emits streaming `usage` BEFORE `step_end`, and `final.model` is an object `{provider, model}` while `{type:\"model\"}` and `step_end.model` use string `\"provider/model\"`. Parsers must ignore streaming `usage` and count only `step_end`/`status.phase=step_end` to avoid double-counting tokens."
+  ]
+}

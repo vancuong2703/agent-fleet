@@ -54,6 +54,16 @@ impl Backend {
         response.json().context("Server trả JSON không hợp lệ")
     }
 
+    pub fn instance_id(&self) -> Result<String> {
+        let health = self.request(reqwest::Method::GET, "/api/health", None)?;
+        let id = health["instanceId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .context("Server không trả instanceId hợp lệ")?;
+        Ok(id.to_string())
+    }
+
     pub fn tasks(&self) -> Result<Vec<Task>> {
         serde_json::from_value(self.request(reqwest::Method::GET, "/api/tasks", None)?)
             .context("Danh sách công việc không hợp lệ")
@@ -102,5 +112,53 @@ mod tests {
     #[test]
     fn encodes_untrusted_ids_as_one_path_segment() {
         assert_eq!(segment("job/../?a=1"), "job%2F..%2F%3Fa%3D1");
+    }
+    #[test]
+    fn instance_id_requires_non_empty_string_and_builds_ws_request() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let bodies = [
+                r#"{"ok":true,"service":"agent-fleet","instanceId":"inst-abc-123"}"#,
+                r#"{"ok":true,"service":"agent-fleet","instanceId":"   "}"#,
+                r#"{"ok":true,"service":"agent-fleet"}"#,
+            ];
+            for body in bodies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 512];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 { break; }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let backend = Backend::new(&format!("http://{addr}"), "fixture-token").unwrap();
+        assert_eq!(backend.instance_id().unwrap(), "inst-abc-123");
+        assert!(backend.instance_id().is_err());
+        assert!(backend.instance_id().is_err());
+
+        let ws_req = backend.websocket_request("sess/1", 100, 30).unwrap();
+        assert_eq!(
+            ws_req.uri().to_string(),
+            format!("ws://{addr}/ws/terminal?sessionId=sess%2F1&cols=100&rows=30")
+        );
+        let token_header = ws_req.headers().get("x-fleet-token").unwrap();
+        assert_eq!(token_header.to_str().unwrap(), "fixture-token");
+        assert!(token_header.is_sensitive());
+
+        handle.join().unwrap();
     }
 }

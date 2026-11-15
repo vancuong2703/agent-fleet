@@ -1,0 +1,8 @@
+{"type":"session","sessionId":"session-p1-smoke-1"}
+{"type":"model","model":"local-test/fast"}
+{"type":"text_delta","text":"LOCAL fa"}
+{"type":"text_delta","text":"st: P1_SPIKE_LOCAL"}
+{"type":"usage","usage":{"inputTokens":64,"outputTokens":12}}
+{"type":"text","text":"LOCAL fast: P1_SPIKE_LOCAL"}
+{"type":"step_end","stepId":"step-p1-smoke-1","model":"local-test/fast","usage":{"inputTokens":64,"outputTokens":12}}
+{"type":"final","sessionId":"session-p1-smoke-1","model":{"provider":"local-test","model":"fast"},"text":"LOCAL fast: P1_SPIKE_LOCAL","finishReason":"completed","usage":{"inputTokens":64,"outputTokens":12}}

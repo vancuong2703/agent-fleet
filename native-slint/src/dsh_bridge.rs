@@ -30,8 +30,15 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Fleet always asks for the workspace-write sandbox (`server/adapters/dsh.ts:186`).
+/// Fleet always asks for the workspace-write sandbox (`server/adapters/dsh.ts:231`).
 pub const DSH_PERMISSION: &str = "workspace-write";
+
+/// Non-interactive approval policy passed to `dsh run` (`server/adapters/dsh.ts:232`).
+pub const DSH_APPROVAL_POLICY: &str = "never";
+
+/// Permission flag appended when `command_policy == Some("auto")`
+/// (`server/command-permissions.ts:81–84`).
+pub const DSH_FULL_ACCESS_PERMISSION: &str = "danger-full-access";
 
 /// Runtime versions the shipped bridge accepts (`dsh-chat.mjs:72`).
 pub const VERIFIED_DSH_RUNTIMES: [&str; 2] = ["0.2.2-rc.1", "0.2.2-rc.2"];
@@ -110,9 +117,10 @@ pub struct DshRunOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub resume_session: Option<String>,
+    pub command_policy: Option<String>,
     pub brief: String,
     /// Enforced by the caller (kill the process tree); never passed as
-    /// `--timeout`, matching `server/adapters/dsh.ts:178–193`.
+    /// `--timeout`, matching `server/adapters/dsh.ts:223–241`.
     pub timeout_ms: u64,
 }
 
@@ -123,10 +131,130 @@ impl Default for DshRunOptions {
             model: None,
             effort: None,
             resume_session: None,
+            command_policy: None,
             brief: String::new(),
             timeout_ms: BRIDGE_DEFAULT_RUN_MS,
         }
     }
+}
+
+/// Resolves a writable temp root strictly outside `cwd` (`externalTempDir` in
+/// `server/adapters/dsh.ts:26–40`): DSH's Windows sandbox denies spawning shell
+/// commands when `TMP`/`TEMP` point inside the workspace (e.g. `.fleet-tmp/tmp`).
+pub fn resolve_external_temp_dir(cwd: &Path) -> PathBuf {
+    resolve_external_temp_dir_in(
+        cwd,
+        std::env::var_os("TEMP").as_deref(),
+        std::env::var_os("TMP").as_deref(),
+        std::env::var_os("TMPDIR").as_deref(),
+        Some(std::env::temp_dir()),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )
+}
+
+fn resolve_external_temp_dir_in(
+    cwd: &Path,
+    env_temp: Option<&OsStr>,
+    env_tmp: Option<&OsStr>,
+    env_tmpdir: Option<&OsStr>,
+    os_temp: Option<PathBuf>,
+    local_app_data: Option<&OsStr>,
+) -> PathBuf {
+    let resolved_cwd = resolve_lexical_path(cwd);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for raw in [env_temp, env_tmp, env_tmpdir].into_iter().flatten() {
+        if let Some(trimmed) = trimmed_nonempty_path(raw) {
+            candidates.push(trimmed);
+        }
+    }
+    if let Some(temp_dir) = os_temp {
+        if !temp_dir.as_os_str().is_empty() {
+            candidates.push(temp_dir);
+        }
+    }
+    if let Some(local) = local_app_data.and_then(trimmed_nonempty_path) {
+        candidates.push(local.join("Temp"));
+    }
+    if let Some(parent) = resolved_cwd.parent() {
+        candidates.push(parent.join("fleet-dsh-tmp"));
+    }
+
+    for candidate in candidates {
+        let resolved = resolve_lexical_path(&candidate);
+        if !is_inside_or_same(&resolved, &resolved_cwd) {
+            return resolved;
+        }
+    }
+    resolve_lexical_path(&std::env::temp_dir())
+}
+
+fn trimmed_nonempty_path(raw: &OsStr) -> Option<PathBuf> {
+    match raw.to_str() {
+        Some(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() { None } else { Some(PathBuf::from(trimmed)) }
+        }
+        None => (!raw.is_empty()).then(|| PathBuf::from(raw)),
+    }
+}
+
+fn resolve_lexical_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        normalize_components(path)
+    } else {
+        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        normalize_components(&base.join(path))
+    }
+}
+
+fn normalize_components(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut stack: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(stack.last(), Some(Component::Normal(_))) {
+                    stack.pop();
+                } else if !stack
+                    .iter()
+                    .any(|item| matches!(item, Component::RootDir | Component::Prefix(_)))
+                {
+                    stack.push(component);
+                }
+            }
+            other => stack.push(other),
+        }
+    }
+    if stack.is_empty() { PathBuf::from(".") } else { stack.iter().collect() }
+}
+
+fn is_inside_or_same(target: &Path, root: &Path) -> bool {
+    let target_parts = normalized_parts(target);
+    let root_parts = normalized_parts(root);
+    if target_parts.len() < root_parts.len() {
+        return false;
+    }
+    target_parts[..root_parts.len()] == root_parts[..]
+}
+
+fn normalized_parts(path: &Path) -> Vec<String> {
+    use std::path::{Component, Prefix};
+    path.components()
+        .map(|component| {
+            let raw = match component {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::VerbatimDisk(drive) => format!("{}:", drive as char),
+                    Prefix::VerbatimUNC(server, share) => {
+                        format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy())
+                    }
+                    _ => component.as_os_str().to_string_lossy().into_owned(),
+                },
+                _ => component.as_os_str().to_string_lossy().into_owned(),
+            };
+            if cfg!(windows) { raw.to_lowercase() } else { raw }
+        })
+        .collect()
 }
 
 /// Resolve the install + frontend pair from environment defaults.
@@ -157,8 +285,7 @@ fn resolve_spec_in(install_root: &Path, app_root: &Path) -> Option<DshInstallSpe
         app_root.join("resources").join("plugins").join("dsh-chat").join("bin").join("dsh-chat.mjs"),
     ]
     .into_iter()
-    .find(|candidate| candidate.is_file())
-    .cloned()?;
+    .find(|candidate| candidate.is_file())?;
     Some(DshInstallSpec::new(electron_exe, entry))
 }
 
@@ -250,11 +377,11 @@ pub fn build_models_command(spec: &DshInstallSpec) -> Command {
     command
 }
 
-/// Headless run, argv-identical to `server/adapters/dsh.ts:178–193`:
+/// Headless run, argv-identical to `server/adapters/dsh.ts:228–237`:
 ///
 /// ```text
-/// <entry> run --install <dir> [--model <m>] [--effort <e>] --json \
-///         --permission workspace-write --cwd <cwd> [--session <id>] -
+/// <entry> run --install <dir> --json --permission workspace-write --approval-policy never \
+///         --cwd <cwd> [--model <m>] [--effort <e>] [--permission danger-full-access] [--session <id>] -
 /// ```
 ///
 /// The brief travels on stdin (the trailing `-`, `cli-options.mjs:26`), so the
@@ -282,25 +409,44 @@ pub fn build_headless_command(
     if let Some(effort) = opts.effort.as_deref() {
         check_effort(effort)?;
     }
+    if let Some(policy) = opts.command_policy.as_deref() {
+        check_command_policy(policy)?;
+    }
     if let Some(session) = opts.resume_session.as_deref() {
         check_session(session)?;
     }
 
+    let temp_dir = resolve_external_temp_dir(&opts.cwd);
     let mut command = spec.node_command();
-    command.arg(&spec.dsh_chat_entry).arg("run").arg("--install").arg(spec.install_arg());
+    command
+        .arg(&spec.dsh_chat_entry)
+        .arg("run")
+        .arg("--install")
+        .arg(spec.install_arg())
+        .arg("--json")
+        .arg("--permission")
+        .arg(DSH_PERMISSION)
+        .arg("--approval-policy")
+        .arg(DSH_APPROVAL_POLICY)
+        .arg("--cwd")
+        .arg(&opts.cwd);
     if let Some(model) = opts.model.as_deref() {
         command.arg("--model").arg(model);
     }
     if let Some(effort) = opts.effort.as_deref() {
         command.arg("--effort").arg(effort);
     }
-    command.arg("--json").arg("--permission").arg(DSH_PERMISSION);
-    command.arg("--cwd").arg(&opts.cwd);
+    if opts.command_policy.as_deref() == Some("auto") {
+        command.arg("--permission").arg(DSH_FULL_ACCESS_PERMISSION);
+    }
     if let Some(session) = opts.resume_session.as_deref() {
         command.arg("--session").arg(session);
     }
     command.arg("-");
     command.env("DSH_CHAT_FLEET", "1");
+    command.env("TMP", &temp_dir);
+    command.env("TEMP", &temp_dir);
+    command.env("TMPDIR", &temp_dir);
     command.current_dir(&opts.cwd);
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(command)
@@ -364,10 +510,18 @@ fn check_session(session: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_command_policy(policy: &str) -> Result<(), String> {
+    match policy {
+        "ask" | "auto" => Ok(()),
+        _ => Err("DSH command policy must be 'ask' or 'auto'".to_string()),
+    }
+}
+
 /// One decoded JSONL line from `dsh-chat run --json`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DshEvent {
     Session(String),
+    Model { model: String, effort: Option<String> },
     Thinking(String),
     Message(String),
     ToolUse { name: String, input: Value },
@@ -408,6 +562,13 @@ pub fn parse_dsh_event_line(line: &str) -> Result<Option<DshEvent>, String> {
     let parsed = match kind {
         // `{type:'session', sessionId}` — `dsh-chat.mjs:118–120`.
         Some("session") => text_of(record, &["sessionId"]).map(DshEvent::Session),
+        // `{type:'model', model, effort?}` — `dsh-chat.mjs:121–126` (Q7 contract).
+        Some("model") => text_of(record, &["model"])
+            .filter(|model| !model.trim().is_empty())
+            .map(|model| DshEvent::Model {
+                model,
+                effort: text_of(record, &["effort"]).filter(|effort| !effort.trim().is_empty()),
+            }),
         // `{type:'text', text}` — `core.mjs:401`. `text_delta` is a partial of the
         // same block and stays `Unknown` so a consumer cannot count it twice.
         Some("text") => text_of(record, &["text"]).map(DshEvent::Message),
@@ -424,7 +585,9 @@ pub fn parse_dsh_event_line(line: &str) -> Result<Option<DshEvent>, String> {
             is_error: record.get("isError").and_then(Value::as_bool) == Some(true),
         }),
         // `{type:'step_end', stepId, model, usage}` — `core.mjs:403–406`.
-        Some("step_end") | Some("usage") => usage_record(record).map(usage_event),
+        // Streaming `{type:'usage'}` duplicates `step_end.usage` and stays
+        // `Unknown` (`server/adapters/dsh.ts:174–207`, `docs/agent-cli-guide.md:176`).
+        Some("step_end") => usage_record(record).map(usage_event),
         // `{type:'status', phase:'step_end', usage}` — `server/adapters/dsh.ts:115–127`.
         Some("status") => {
             if record.get("phase").and_then(Value::as_str) == Some("step_end") {
@@ -561,9 +724,13 @@ fn text_of(record: &Map<String, Value>, keys: &[&str]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `errorCategory` from `server/adapters/dsh.ts:55–60`: provider/network trouble
-/// is retryable (`system`), everything else is an agent fault.
+/// `errorEvent` + `errorCategory` from `server/adapters/dsh.ts:82–105`:
+/// quota/balance exhaustion takes priority (`quota`), then provider/network
+/// trouble (`system`), and everything else is an agent fault (`agent`).
 fn error_category(code: Option<&str>, text: &str) -> String {
+    if is_quota_error_text(text) {
+        return "quota".to_string();
+    }
     let provider = code == Some("SERVER")
         || contains_number_word(text, "503")
         || contains_number_word(text, "429")
@@ -572,6 +739,89 @@ fn error_category(code: Option<&str>, text: &str) -> String {
             &["network", "socket hang up", "econnreset", "etimedout", "fetch failed"],
         );
     (if provider { "system" } else { "agent" }).to_string()
+}
+
+fn normalize_quota_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_space = true;
+    for ch in text.chars() {
+        let mapped = match ch {
+            '\u{2018}' | '\u{2019}' | '\u{02BC}' | '\u{FF07}' => '\'',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        };
+        if mapped == ' ' {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            for lower in mapped.to_lowercase() {
+                out.push(lower);
+            }
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn is_quota_error_text(text: &str) -> bool {
+    let normalized = normalize_quota_text(text);
+    if normalized.is_empty() {
+        return false;
+    }
+    if contains_number_word(&normalized, "402") {
+        return true;
+    }
+    const QUOTA_PHRASES: &[&str] = &[
+        "no active plan",
+        "insufficient_quota",
+        "insufficient quota",
+        "insufficient-quota",
+        "quota exceeded",
+        "quota exhausted",
+        "quota reached",
+        "exceeded your quota",
+        "exceeded your current quota",
+        "key_pool_exhausted",
+        "out of credits",
+        "credit balance",
+        "insufficient balance",
+        "insufficient_balance",
+        "insufficient-balance",
+        "insufficient funds",
+        "insufficient_funds",
+        "insufficient-funds",
+        "insufficient credit",
+        "insufficient_credit",
+        "insufficient-credit",
+        "usage limit",
+        "usage exceeded",
+        "usage exhausted",
+        "usage reached",
+        "credit exceeded",
+        "credit exhausted",
+        "credit reached",
+        "rate limit",
+        "rate_limit",
+        "rate-limit",
+        "ratelimit",
+        "hit your monthly limit",
+        "hit your weekly limit",
+    ];
+    if QUOTA_PHRASES.iter().any(|phrase| normalized.contains(phrase)) {
+        return true;
+    }
+    let http_quota_status = contains_number_word(&normalized, "429")
+        || normalized.contains("payment required")
+        || normalized.contains("too many requests");
+    let http_quota_context = ["quota", "balance", "credit", "credits", "billing", "usage", "limit"]
+        .iter()
+        .any(|word| contains_number_word(&normalized, word));
+    http_quota_status && http_quota_context
 }
 
 fn contains_number_word(text: &str, needle: &str) -> bool {
@@ -806,7 +1056,7 @@ mod tests {
         command
             .get_envs()
             .find(|(key, _)| *key == OsStr::new(name))
-            .and_then(|(_, value)| *value)
+            .and_then(|(_, value)| value)
     }
 
     fn options() -> DshRunOptions {
@@ -814,6 +1064,7 @@ mod tests {
             cwd: PathBuf::from(r"C:\TOOL\agent-fleet-upgrade"),
             model: Some("tokenharbor/deepseek-v4.1-flash:free".to_string()),
             effort: Some("high".to_string()),
+            command_policy: None,
             resume_session: Some("session-0123456789abcdef".to_string()),
             brief: "Kiểm tra repo và báo cáo.".to_string(),
             timeout_ms: 600_000,
@@ -841,11 +1092,11 @@ mod tests {
     #[test]
     fn every_command_runs_electron_as_node_without_clearing_the_environment() {
         let spec = spec();
+        let opts = options();
         for command in [
             build_version_command(&spec),
             build_check_command(&spec),
             build_models_command(&spec),
-            build_headless_command(&spec, &options()).unwrap(),
         ] {
             assert_eq!(command.get_program(), spec.electron_exe.as_os_str());
             assert_eq!(
@@ -856,6 +1107,17 @@ mod tests {
             // Only overridden keys are listed; everything else is inherited.
             assert!(env(&command).len() <= 2, "unexpected env overrides: {:?}", env(&command));
         }
+
+        let headless = build_headless_command(&spec, &opts).unwrap();
+        assert_eq!(headless.get_program(), spec.electron_exe.as_os_str());
+        assert_eq!(env_value(&headless, "ELECTRON_RUN_AS_NODE"), Some(OsStr::new("1")));
+        assert_eq!(env_value(&headless, "DSH_CHAT_FLEET"), Some(OsStr::new("1")));
+        let expected_tmp = resolve_external_temp_dir(&opts.cwd);
+        assert!(!is_inside_or_same(&expected_tmp, &opts.cwd));
+        for key in ["TMP", "TEMP", "TMPDIR"] {
+            assert_eq!(env_value(&headless, key), Some(expected_tmp.as_os_str()));
+        }
+        assert_eq!(env(&headless).len(), 5, "unexpected env overrides: {:?}", env(&headless));
     }
 
     #[test]
@@ -902,7 +1164,8 @@ mod tests {
 
     #[test]
     fn headless_argv_matches_the_node_adapter_byte_for_byte() {
-        let command = build_headless_command(&spec(), &options()).unwrap();
+        let opts = options();
+        let command = build_headless_command(&spec(), &opts).unwrap();
         assert_eq!(
             args(&command),
             vec![
@@ -910,15 +1173,17 @@ mod tests {
                 "run".to_string(),
                 "--install".to_string(),
                 r"C:\Users\tester\AppData\Local\Programs\DeepSeek Harness".to_string(),
+                "--json".to_string(),
+                "--permission".to_string(),
+                "workspace-write".to_string(),
+                "--approval-policy".to_string(),
+                "never".to_string(),
+                "--cwd".to_string(),
+                r"C:\TOOL\agent-fleet-upgrade".to_string(),
                 "--model".to_string(),
                 "tokenharbor/deepseek-v4.1-flash:free".to_string(),
                 "--effort".to_string(),
                 "high".to_string(),
-                "--json".to_string(),
-                "--permission".to_string(),
-                "workspace-write".to_string(),
-                "--cwd".to_string(),
-                r"C:\TOOL\agent-fleet-upgrade".to_string(),
                 "--session".to_string(),
                 "session-0123456789abcdef".to_string(),
                 "-".to_string(),
@@ -927,6 +1192,11 @@ mod tests {
         // The brief goes through stdin, never argv.
         assert!(!args(&command).contains(&"Kiểm tra repo và báo cáo.".to_string()));
         assert_eq!(env_value(&command, "DSH_CHAT_FLEET"), Some(OsStr::new("1")));
+        let expected_tmp = resolve_external_temp_dir(&opts.cwd);
+        assert!(!is_inside_or_same(&expected_tmp, &opts.cwd));
+        for key in ["TMP", "TEMP", "TMPDIR"] {
+            assert_eq!(env_value(&command, key), Some(expected_tmp.as_os_str()));
+        }
         // Fleet's runner owns the timeout; the adapter never passes `--timeout`.
         assert!(!args(&command).contains(&"--timeout".to_string()));
     }
@@ -938,8 +1208,15 @@ mod tests {
         let args = args(&command);
         assert!(!args.iter().any(|arg| arg == "--model" || arg == "--effort"));
         assert!(!args.contains(&"--session".to_string()));
+        assert!(!args.contains(&"danger-full-access".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--approval-policy", "never"]));
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert_eq!(command.get_current_dir(), Some(Path::new(".")));
+        let expected_tmp = resolve_external_temp_dir(&options.cwd);
+        assert!(!is_inside_or_same(&expected_tmp, &resolve_lexical_path(&options.cwd)));
+        for key in ["TMP", "TEMP", "TMPDIR"] {
+            assert_eq!(env_value(&command, key), Some(expected_tmp.as_os_str()));
+        }
     }
 
     #[test]
@@ -993,11 +1270,11 @@ mod tests {
     fn validation_errors_never_echo_the_rejected_value() {
         // Built from characters so no credential-shaped literal lives in the repo.
         let secret_like = format!("{}{}", ['s', 'k', '-'].iter().collect::<String>(), "9f8e7d6c5b4a");
-        let options = DshRunOptions { model: Some(secret_like.clone()), ..options() };
-        let error = build_headless_command(&spec(), &options).unwrap_err();
+        let bad_model = DshRunOptions { model: Some(secret_like.clone()), ..options() };
+        let error = build_headless_command(&spec(), &bad_model).unwrap_err();
         assert!(!error.contains("9f8e7d6c5b4a"), "error leaked the value: {error}");
-        let options = DshRunOptions { effort: Some(secret_like.clone()), ..options() };
-        let error = build_headless_command(&spec(), &options).unwrap_err();
+        let bad_effort = DshRunOptions { effort: Some(secret_like.clone()), ..options() };
+        let error = build_headless_command(&spec(), &bad_effort).unwrap_err();
         assert!(!error.contains("9f8e7d6c5b4a"), "error leaked the value: {error}");
     }
 
@@ -1113,9 +1390,14 @@ mod tests {
             DshEvent::Usage { input_tokens: 1, cached_tokens: 0, output_tokens: 2, cost_usd: Some(0.0) }
         );
         assert_eq!(
-            event(r#"{"type":"usage","usage":{"inputTokens":7,"outputTokens":8,"costUsd":null}}"#),
+            event(r#"{"type":"step_end","stepId":"s3","usage":{"inputTokens":7,"outputTokens":8,"costUsd":null}}"#),
             DshEvent::Usage { input_tokens: 7, cached_tokens: 0, output_tokens: 8, cost_usd: None }
         );
+        // Streaming `type:"usage"` repeats `step_end.usage` and must stay Unknown.
+        assert!(matches!(
+            event(r#"{"type":"usage","usage":{"inputTokens":7,"outputTokens":8,"costUsd":null}}"#),
+            DshEvent::Unknown(_)
+        ));
         // A missing token key is 0 for tokens; a status line only counts at step_end.
         assert_eq!(
             event(r#"{"type":"status","phase":"step_end","turn":1,"step":2,"usage":{"inputTokens":12,"cacheReadTokens":34,"outputTokens":5}}"#),
@@ -1164,11 +1446,9 @@ mod tests {
 
     #[test]
     fn unknown_and_malformed_lines_never_crash_the_parser() {
-        // The bridge's `{type:'model'}` line has no event slot yet: contract Q7
-        // says the core must pick one source of truth, so it stays raw.
-        let line = r#"{"type":"model","model":"tokenharbor/deepseek-v4.1-flash:free","effort":"high"}"#;
-        assert_eq!(event(line), DshEvent::Unknown(serde_json::from_str(line).unwrap()));
         assert!(matches!(event(r#"{"type":"never-seen-before","x":1}"#), DshEvent::Unknown(_)));
+        let empty_model = r#"{"type":"model","model":"   "}"#;
+        assert_eq!(event(empty_model), DshEvent::Unknown(serde_json::from_str(empty_model).unwrap()));
         assert_eq!(parse_dsh_event_line("   \r\n").unwrap(), None);
         let error = parse_dsh_event_line(r#"{"type":"text","te"#).unwrap_err();
         assert!(error.contains("JSON"), "unexpected error: {error}");
@@ -1218,7 +1498,50 @@ mod tests {
 
     #[test]
     fn resolves_source_and_portable_layouts() {
-        let root = std::env::temp_dir().join(format!("dsh-bridge-spec-{}", std::process::id()));
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.0).ok();
+            }
+        }
+
+        let name = format!("dsh-bridge-spec-{}", std::process::id());
+        let mut candidates = vec![std::env::temp_dir().join(&name)];
+        if let Some(repo_tmp) = option_env!("CARGO_MANIFEST_DIR")
+            .and_then(|dir| Path::new(dir).parent())
+            .map(|repo| repo.join(".tmp"))
+        {
+            candidates.push(repo_tmp.join(&name));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join(&name));
+            }
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            candidates.push(
+                PathBuf::from(profile).join("AppData").join("LocalLow").join("AgentFleetTemp").join(&name),
+            );
+        }
+        let mut last_err = None;
+        let mut chosen = None;
+        for candidate in candidates {
+            match std::fs::create_dir_all(&candidate) {
+                Ok(()) => {
+                    chosen = Some(candidate);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                    last_err = Some((candidate, err));
+                }
+                Err(err) => panic!("failed to create test temp root {candidate:?}: {err}"),
+            }
+        }
+        let root = chosen.unwrap_or_else(|| {
+            panic!("all temp root candidates denied: {:?}", last_err);
+        });
+        let _cleanup = Cleanup(root.clone());
+
         let install = root.join("install");
         let repo = root.join("repo");
         let portable = root.join("portable");
@@ -1255,5 +1578,239 @@ mod tests {
         assert_eq!(resolve_spec_in(&repo, &repo), None);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn headless_command_policy_ask_and_auto() {
+        let mut ask_opts = options();
+        ask_opts.command_policy = Some("ask".to_string());
+        let ask_cmd = build_headless_command(&spec(), &ask_opts).unwrap();
+        let ask_args = args(&ask_cmd);
+        assert!(!ask_args.contains(&"danger-full-access".to_string()));
+        assert!(ask_args.windows(2).any(|w| w == ["--permission", "workspace-write"]));
+        assert!(ask_args.windows(2).any(|w| w == ["--approval-policy", "never"]));
+
+        let mut auto_opts = options();
+        auto_opts.command_policy = Some("auto".to_string());
+        let auto_cmd = build_headless_command(&spec(), &auto_opts).unwrap();
+        assert_eq!(
+            args(&auto_cmd),
+            vec![
+                r"C:\TOOL\agent-fleet-upgrade\plugins\dsh-chat\bin\dsh-chat.mjs".to_string(),
+                "run".to_string(),
+                "--install".to_string(),
+                r"C:\Users\tester\AppData\Local\Programs\DeepSeek Harness".to_string(),
+                "--json".to_string(),
+                "--permission".to_string(),
+                "workspace-write".to_string(),
+                "--approval-policy".to_string(),
+                "never".to_string(),
+                "--cwd".to_string(),
+                r"C:\TOOL\agent-fleet-upgrade".to_string(),
+                "--model".to_string(),
+                "tokenharbor/deepseek-v4.1-flash:free".to_string(),
+                "--effort".to_string(),
+                "high".to_string(),
+                "--permission".to_string(),
+                "danger-full-access".to_string(),
+                "--session".to_string(),
+                "session-0123456789abcdef".to_string(),
+                "-".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_command_policy_without_echoing_value() {
+        for invalid in ["check-only", "", "invalid", "Ask", "arbitrary-marker-policy"] {
+            let mut opts = options();
+            opts.command_policy = Some(invalid.to_string());
+            let err = build_headless_command(&spec(), &opts).unwrap_err();
+            assert!(!err.is_empty());
+            if !invalid.is_empty() {
+                assert!(!err.contains(invalid), "error must not echo rejected value: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_external_temp_dir_stays_outside_cwd() {
+        // Skips TEMP inside cwd and picks TMP outside cwd.
+        let picked = resolve_external_temp_dir_in(
+            Path::new(r"C:\work\repo"),
+            Some(OsStr::new(r"C:\work\repo\.fleet-tmp\tmp")),
+            Some(OsStr::new(r"C:\shared-tmp")),
+            None,
+            Some(PathBuf::from(r"C:\fallback-tmp")),
+            None,
+        );
+        assert_eq!(picked, PathBuf::from(r"C:\shared-tmp"));
+
+        // Falls back to `<parent>/fleet-dsh-tmp` when env/os temp all sit inside/equal to cwd.
+        let cwd_is_temp = Path::new(r"C:\Users\tester\AppData\Local\Temp");
+        let fallback = resolve_external_temp_dir_in(
+            cwd_is_temp,
+            Some(OsStr::new(r"C:\Users\tester\AppData\Local\Temp\inner")),
+            Some(OsStr::new("   ")),
+            Some(OsStr::new(r"C:\Users\tester\AppData\Local\Temp")),
+            Some(cwd_is_temp.to_path_buf()),
+            Some(OsStr::new(r"C:\Users\tester\AppData\Local")),
+        );
+        assert_eq!(fallback, PathBuf::from(r"C:\Users\tester\AppData\Local\fleet-dsh-tmp"));
+        assert!(!is_inside_or_same(&fallback, &resolve_lexical_path(cwd_is_temp)));
+
+        // Sibling prefix `repo2` is outside `repo`, whereas case-variant `c:\work\repo\sub` is inside.
+        let sibling = resolve_external_temp_dir_in(
+            Path::new(r"C:\Work\Repo"),
+            Some(OsStr::new(r"c:\work\repo\sub")),
+            Some(OsStr::new(r"C:\Work\Repo2\tmp")),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(sibling, PathBuf::from(r"C:\Work\Repo2\tmp"));
+
+        for cwd in [PathBuf::from(r"C:\TOOL\agent-fleet-upgrade"), std::env::temp_dir()] {
+            let resolved = resolve_external_temp_dir(&cwd);
+            assert!(
+                !is_inside_or_same(&resolved, &resolve_lexical_path(&cwd)),
+                "{resolved:?} must be outside {cwd:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_model_events_and_skips_empty_model() {
+        assert_eq!(
+            event(r#"{"type":"model","model":"tokenharbor/deepseek-v4.1-flash:free","effort":"high"}"#),
+            DshEvent::Model {
+                model: "tokenharbor/deepseek-v4.1-flash:free".to_string(),
+                effort: Some("high".to_string()),
+            }
+        );
+        assert_eq!(
+            event(r#"{"type":"model","model":"deepseek-chat"}"#),
+            DshEvent::Model { model: "deepseek-chat".to_string(), effort: None }
+        );
+        for raw in [
+            r#"{"type":"model","model":""}"#,
+            r#"{"type":"model","model":"   ","effort":"low"}"#,
+            r#"{"type":"model","effort":"high"}"#,
+        ] {
+            assert_eq!(event(raw), DshEvent::Unknown(serde_json::from_str(raw).unwrap()));
+        }
+    }
+
+    #[test]
+    fn decodes_quota_errors_before_system_and_agent() {
+        let quota_phrases = [
+            "HTTP 402 payment required",
+            "402",
+            "no active plan for this account",
+            "insufficient_quota on billing account",
+            "Quota Exceeded for today",
+            "key_pool_exhausted in upstream pool",
+            "You are out of credits",
+            "Your credit balance is too low",
+            "429: rate limit reached for this workspace",
+            "You\u{2019}ve hit your usage limit",
+        ];
+        for phrase in quota_phrases {
+            let line = serde_json::json!({
+                "type": "final",
+                "sessionId": "session-abc",
+                "finishReason": "error",
+                "error": phrase,
+                "errorCode": "SERVER"
+            })
+            .to_string();
+            assert_eq!(
+                event(&line),
+                DshEvent::Error { category: "quota".to_string(), text: phrase.to_string() },
+                "quota must outrank system/agent for: {phrase}"
+            );
+
+            let reason_line = serde_json::json!({
+                "type": "final",
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "code": "TOOL",
+                        "message": phrase
+                    }
+                }
+            })
+            .to_string();
+            assert_eq!(
+                event(&reason_line),
+                DshEvent::Error { category: "quota".to_string(), text: phrase.to_string() },
+                "final reason error must classify quota before agent for: {phrase}"
+            );
+        }
+
+        // Transient 503 / bare 429 provider issues stay `system`, not `quota`.
+        assert_eq!(
+            event(r#"{"type":"final","finishReason":"error","error":"503: key-pool[th]: all keys exhausted or cooling"}"#),
+            DshEvent::Error {
+                category: "system".to_string(),
+                text: "503: key-pool[th]: all keys exhausted or cooling".to_string(),
+            }
+        );
+        assert_eq!(
+            event(r#"{"type":"final","finishReason":"error","error":"HTTP 429 from provider"}"#),
+            DshEvent::Error {
+                category: "system".to_string(),
+                text: "HTTP 429 from provider".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_real_dsh_smoke_jsonl_without_double_counting_usage() {
+        let raw = include_str!("../../test/fixtures/renew/dsh-real-smoke.jsonl");
+        let events: Vec<DshEvent> =
+            raw.lines().filter_map(|line| parse_dsh_event_line(line).unwrap()).collect();
+        assert_eq!(events.len(), 8);
+
+        let mut sessions = Vec::new();
+        let mut models = Vec::new();
+        let mut deduped_messages = Vec::new();
+        let mut last_message: Option<String> = None;
+        let mut usage_count = 0usize;
+        let mut total_input = 0u64;
+        let mut total_cached = 0u64;
+        let mut total_output = 0u64;
+        let mut unknown_count = 0usize;
+
+        for ev in events {
+            match ev {
+                DshEvent::Session(id) => sessions.push(id),
+                DshEvent::Model { model, effort } => models.push((model, effort)),
+                DshEvent::Message(text) => {
+                    if last_message.as_deref() != Some(text.as_str()) {
+                        last_message = Some(text.clone());
+                        deduped_messages.push(text);
+                    }
+                }
+                DshEvent::Usage { input_tokens, cached_tokens, output_tokens, cost_usd } => {
+                    assert_eq!(cost_usd, None);
+                    usage_count += 1;
+                    total_input += input_tokens;
+                    total_cached += cached_tokens;
+                    total_output += output_tokens;
+                }
+                DshEvent::Unknown(_) => unknown_count += 1,
+                other => panic!("unexpected event in dsh-real-smoke.jsonl: {other:?}"),
+            }
+        }
+
+        assert_eq!(sessions, vec!["session-p1-smoke-1"]);
+        assert_eq!(models, vec![("local-test/fast".to_string(), None)]);
+        assert_eq!(deduped_messages, vec!["LOCAL fast: P1_SPIKE_LOCAL"]);
+        assert_eq!(usage_count, 1);
+        assert_eq!(total_input, 64);
+        assert_eq!(total_cached, 0);
+        assert_eq!(total_output, 12);
+        assert_eq!(unknown_count, 3);
     }
 }

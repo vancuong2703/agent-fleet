@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod dsh_bridge;
 mod protocol;
+mod term_session;
 mod terminal;
+#[cfg(windows)]
+mod win_pty;
 
 use anyhow::{Context, Result};
 use backend::Backend;
@@ -34,7 +38,7 @@ fn color(color: vt100::Color, foreground: bool) -> slint::Color {
 }
 
 fn render_terminal(app: &App, state: &terminal::TerminalState) {
-    let screen=state.parser.screen();
+    let screen=state.screen();
     let (rows,cols)=screen.size();
     let data: Vec<TerminalRow>=(0..rows.get()).map(|r| {
         let cells: Vec<TerminalCell>=(0..cols.get()).map(|c| {
@@ -51,6 +55,7 @@ fn render_terminal(app: &App, state: &terminal::TerminalState) {
     app.set_cursor_row(r.into()); app.set_cursor_col(c.into());
     app.set_cursor_visible(!screen.hide_cursor() && screen.scrollback() == 0);
     app.set_terminal_status(state.status.as_str().into());
+    app.set_search_status(state.search_status.as_str().into());
     app.set_terminal_active(state.active);
 }
 
@@ -87,14 +92,14 @@ fn main() -> Result<()> {
         let mut sent=false;
         loop {
             let s=state.lock().unwrap();
-            let text=s.parser.screen().contents();
+            let text=s.screen().contents();
             if !s.active { anyhow::bail!("Terminal fixture stopped: {}",s.status); }
             if text.contains("SLINT_READY") && !sent {
                 drop(s);
                 tx.send(terminal::Command::Resize(100,30))?;
                 tx.send(terminal::Command::Input("SLINT_INPUT\r".into()))?;
                 sent=true;
-            } else if sent && text.contains("ECHO:SLINT_INPUT") && s.parser.screen().size().0.get()==30 && s.parser.screen().size().1.get()==100 {
+            } else if sent && text.contains("ECHO:SLINT_INPUT") && s.screen().size().0.get()==30 && s.screen().size().1.get()==100 {
                 assert!(text.contains("Tiếng Việt"));
                 drop(s); break;
             }
@@ -106,6 +111,17 @@ fn main() -> Result<()> {
         anyhow::ensure!(!state.lock().unwrap().active,"Terminal cleanup timeout");
         println!("TERMINAL SMOKE OK: ANSI, UTF-8, input, resize, session cleanup");
         return Ok(());
+    }
+    if args.iter().any(|a| a == "--local-pty-smoke") {
+        #[cfg(windows)]
+        {
+            println!("{}", win_pty::run_local_pty_smoke()?);
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        {
+            anyhow::bail!("--local-pty-smoke is only supported on Windows");
+        }
     }
     let app=App::new()?;
     app.set_dark(args.iter().any(|a| a=="--dark"));
@@ -161,20 +177,28 @@ fn main() -> Result<()> {
             app.set_logs("[status] Bản xem trước · dữ liệu minh họa\n[message] UI được vẽ bằng Slint, không dùng WebView.\n[message] Jobs và nhật ký thật được đọc từ API Fleet khi kết nối.\n[message] Terminal ANSI: màu, con trỏ, alternate screen và resize.\n[message] Backend Node.js vẫn được giữ trong giai đoạn thử nghiệm.".into());
             let mut s=state.lock().unwrap();
             s.status="Terminal minh họa · không có tiến trình agent".into();
-            s.parser.process("\x1b[32mAgent Fleet\x1b[0m  ·  Rust + Slint\r\n\r\n\x1b[1mTerminal ANSI native\x1b[0m\r\nTiếng Việt: công việc, nhật ký, đánh giá.\r\n\r\n\x1b[31m● lỗi\x1b[0m   \x1b[33m● đang chạy\x1b[0m   \x1b[36m● kết nối\x1b[0m\r\n\r\n> ".as_bytes());
+            s.buffer.feed_bytes("\x1b[32mAgent Fleet\x1b[0m  ·  Rust + Slint\r\n\r\n\x1b[1mTerminal ANSI native\x1b[0m\r\nTiếng Việt: công việc, nhật ký, đánh giá.\r\n\r\n\x1b[31m● lỗi\x1b[0m   \x1b[33m● đang chạy\x1b[0m   \x1b[36m● kết nối\x1b[0m\r\n\r\n> ".as_bytes());
         }
     }
     { let tx=poll_tx.clone(); app.on_refresh(move || { let _=tx.send(Poll::Refresh); }); }
     { let tx=poll_tx.clone(); app.on_select_job(move |id| { let _=tx.send(Poll::Select(id.to_string())); }); }
     { let tx=sender.clone(); app.on_close_terminal(move || { if let Some(tx)=tx.borrow().as_ref() { let _=tx.send(terminal::Command::Stop); } }); }
-    { let tx=sender.clone(); let s=state.clone(); app.on_terminal_key(move |text,ctrl,alt,_shift| {
-        let application=s.lock().unwrap().parser.screen().application_cursor();
-        if let (Some(tx),Some(data))=(tx.borrow().as_ref(),terminal::key(&text,ctrl,alt,application)) { let _=tx.send(terminal::Command::Input(data)); }
+    { let tx=sender.clone(); let s=state.clone(); app.on_terminal_key(move |text,ctrl,alt,shift| {
+        let application=s.lock().unwrap().screen().application_cursor();
+        if let (Some(tx),Some(data))=(tx.borrow().as_ref(),terminal::key(&text,ctrl,alt,shift,application)) { let _=tx.send(terminal::Command::Input(data)); }
     }); }
     { let tx=sender.clone(); app.on_paste(move |text| { if let Some(tx)=tx.borrow().as_ref() { let _=tx.send(terminal::Command::Paste(text.to_string())); } }); }
-    { let tx=sender.clone(); app.on_scroll_terminal(move |delta| { if let Some(tx)=tx.borrow().as_ref() { let _=tx.send(terminal::Command::Scroll(delta)); } }); }
+    { let tx=sender.clone(); let s=state.clone(); app.on_scroll_terminal(move |delta| {
+        let sent=tx.borrow().as_ref().is_some_and(|tx| tx.send(terminal::Command::Scroll(delta)).is_ok());
+        if !sent { let mut s=s.lock().unwrap(); s.buffer.scroll_lines(delta); s.dirty=true; }
+    }); }
+    { let tx=sender.clone(); let s=state.clone(); app.on_search_terminal(move |query| {
+        let query=query.to_string();
+        let sent=tx.borrow().as_ref().is_some_and(|tx| tx.send(terminal::Command::Search(query.clone())).is_ok());
+        if !sent { s.lock().unwrap().apply_search(query); }
+    }); }
     { let weak=app.as_weak(); let s=state.clone(); app.on_copy_screen(move || {
-        if let Some(app)=weak.upgrade() { app.set_screen_text(s.lock().unwrap().parser.screen().contents().into()); app.set_show_screen_text(!app.get_show_screen_text()); }
+        if let Some(app)=weak.upgrade() { app.set_screen_text(s.lock().unwrap().screen().contents().into()); app.set_show_screen_text(!app.get_show_screen_text()); }
     }); }
     if args.iter().any(|a| a=="--terminal") { app.set_show_terminal(true); }
     let timer=slint::Timer::default();
@@ -195,11 +219,11 @@ fn main() -> Result<()> {
         }
         if app.get_show_terminal() {
             let size=(app.get_columns().clamp(10,300) as u16,app.get_rows().clamp(3,100) as u16);
-            let parser_size=s.lock().unwrap().parser.screen().size();
+            let parser_size=s.lock().unwrap().screen().size();
             if size!=last_size || parser_size.0.get()!=size.1 || parser_size.1.get()!=size.0 {
                 last_size=size;
-                if let Some(tx)=tx.borrow().as_ref() { let _=tx.send(terminal::Command::Resize(size.0,size.1)); }
-                else { let mut s=s.lock().unwrap(); s.parser.set_size(std::num::NonZeroU16::new(size.1).unwrap(),std::num::NonZeroU16::new(size.0).unwrap()); s.dirty=true; }
+                let sent=tx.borrow().as_ref().is_some_and(|tx| tx.send(terminal::Command::Resize(size.0,size.1)).is_ok());
+                if !sent { let mut s=s.lock().unwrap(); if s.buffer.resize_if_changed(size.0,size.1) { s.dirty=true; } }
             }
             let mut s=s.lock().unwrap(); if s.dirty { render_terminal(&app,&s); s.dirty=false; }
         }

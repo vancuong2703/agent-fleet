@@ -19,11 +19,11 @@ use std::{
     ffi::{OsStr, OsString, c_void},
     io,
     os::windows::ffi::OsStrExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicPtr, Ordering},
-        mpsc,
+        atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -56,6 +56,7 @@ const SYNCHRONIZE: u32 = 0x0010_0000;
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
 
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
@@ -145,6 +146,22 @@ struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
     peak_job_memory_used: usize,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct PROCESS_MEMORY_COUNTERS_EX {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
+    private_usage: usize,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> HANDLE;
@@ -159,7 +176,15 @@ unsafe extern "system" {
     fn AssignProcessToJobObject(job: HANDLE, process: HANDLE) -> BOOL;
     fn TerminateJobObject(job: HANDLE, exit_code: u32) -> BOOL;
 
+    fn GetCurrentProcess() -> HANDLE;
+    fn K32GetProcessMemoryInfo(
+        process: HANDLE,
+        counters: *mut PROCESS_MEMORY_COUNTERS_EX,
+        cb: u32,
+    ) -> BOOL;
+
     fn OpenProcess(access: u32, inherit: BOOL, process_id: u32) -> HANDLE;
+    fn TerminateProcess(process: HANDLE, exit_code: u32) -> BOOL;
     fn GetExitCodeProcess(process: HANDLE, code: *mut u32) -> BOOL;
     fn WaitForSingleObject(handle: HANDLE, milliseconds: u32) -> u32;
     fn GetProcessId(handle: HANDLE) -> u32;
@@ -427,6 +452,9 @@ where
         block.extend(value.encode_wide());
         block.push(0);
     }
+    if block.is_empty() {
+        block.push(0);
+    }
     block.push(0);
     block
 }
@@ -468,6 +496,121 @@ pub fn is_pid_alive(pid: u32) -> bool {
         return false;
     }
     code == STILL_ACTIVE
+}
+
+// ---------------------------------------------------------------------------
+// Process memory and runtime discovery.
+// ---------------------------------------------------------------------------
+
+/// Returns the current process's private committed bytes (`PrivateUsage`, falling
+/// back to `WorkingSetSize` if `PrivateUsage` is zero).
+pub fn current_process_private_bytes() -> Option<u64> {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = if counters.private_usage > 0 {
+        counters.private_usage
+    } else {
+        counters.working_set_size
+    };
+    (bytes > 0).then_some(bytes as u64)
+}
+
+/// Locates `node.exe` across `PATH`, bundled/repo runtimes relative to the
+/// executable/cwd, and standard Windows install paths.
+pub fn find_node_binary() -> Option<PathBuf> {
+    let mut anchors = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        anchors.push(parent.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        anchors.push(cwd);
+    }
+    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
+        anchors.push(PathBuf::from(manifest));
+    }
+    find_node_in(
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+        std::env::var_os("ProgramFiles").as_deref(),
+        &anchors,
+    )
+}
+
+fn find_node_in(
+    path_env: Option<&OsStr>,
+    local_app_data: Option<&OsStr>,
+    program_files: Option<&OsStr>,
+    anchors: &[PathBuf],
+) -> Option<PathBuf> {
+    if let Some(path) = path_env {
+        for directory in std::env::split_paths(path) {
+            if directory.as_os_str().is_empty() {
+                continue;
+            }
+            for name in ["node.exe", "node"] {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    for anchor in anchors {
+        let mut cursor = Some(anchor.as_path());
+        while let Some(directory) = cursor {
+            for relative in [
+                Path::new("runtime").join("node.exe"),
+                Path::new("dist").join("AgentFleet-2.7.43").join("runtime").join("node.exe"),
+                Path::new("node.exe").to_path_buf(),
+            ] {
+                let candidate = directory.join(relative);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            if let Ok(entries) = std::fs::read_dir(directory.join("dist")) {
+                let mut dist_dirs: Vec<PathBuf> = entries
+                    .filter_map(|entry| entry.ok().map(|item| item.path()))
+                    .filter(|path| {
+                        path.is_dir()
+                            && path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .is_some_and(|name| name.starts_with("AgentFleet-"))
+                    })
+                    .collect();
+                dist_dirs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+                for dist_dir in dist_dirs {
+                    let candidate = dist_dir.join("runtime").join("node.exe");
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+            cursor = directory.parent();
+        }
+    }
+
+    let mut fallbacks = vec![
+        PathBuf::from(r"C:\TOOL\agent-fleet-upgrade\dist\AgentFleet-2.7.43\runtime\node.exe"),
+        PathBuf::from(r"C:\Program Files\nodejs\node.exe"),
+    ];
+    if let Some(pf) = program_files {
+        fallbacks.push(PathBuf::from(pf).join("nodejs").join("node.exe"));
+    }
+    if let Some(lad) = local_app_data {
+        fallbacks.push(PathBuf::from(lad).join("Programs").join("nodejs").join("node.exe"));
+    }
+    fallbacks.into_iter().find(|candidate| candidate.is_file())
 }
 
 // ---------------------------------------------------------------------------
@@ -522,7 +665,7 @@ impl JobGuard {
         // entries; backing the buffer with u64 keeps it 8-byte aligned.
         let mut capacity = 1usize;
         loop {
-            let words = 2 + capacity;
+            let words = 1 + capacity;
             let mut buffer = vec![0u64; words];
             let mut returned = 0u32;
             let ok = unsafe {
@@ -550,7 +693,8 @@ impl JobGuard {
             let count = read_u32_at(&buffer, 4) as usize;
             let mut ids = Vec::with_capacity(count);
             for index in 0..count {
-                let raw = read_usize_at(&buffer, 16 + index * std::mem::size_of::<usize>());
+                // `ProcessIdList` starts immediately after the two DWORD header fields (byte 8).
+                let raw = read_usize_at(&buffer, 8 + index * std::mem::size_of::<usize>());
                 let pid = raw as u32;
                 if pid != 0 {
                     ids.push(pid);
@@ -704,7 +848,7 @@ impl OwnedPty {
                 attribute_pointer,
                 0,
                 PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-                &console_value as *const HPCON as *const c_void,
+                console_value as *const c_void,
                 std::mem::size_of::<HPCON>(),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -716,6 +860,8 @@ impl OwnedPty {
 
         let mut startup: STARTUPINFOEXW = STARTUPINFOEXW::default();
         startup.startup_info.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        // Override inherited pipe handles from redirected parents so ConPTY binds the child's stdio.
+        startup.startup_info.dw_flags = STARTF_USESTDHANDLES;
         startup.attribute_list = attribute_pointer;
 
         let mut process_info = PROCESS_INFORMATION::default();
@@ -744,11 +890,16 @@ impl OwnedPty {
 
         // Assign before resuming: a suspended child cannot fork an orphan that
         // escapes the job before `AssignProcessToJobObject` runs.
-        job.assign_handle(process.get())?;
+        if let Err(err) = job.assign_handle(process.get()) {
+            unsafe { TerminateProcess(process.get(), 1) };
+            return Err(err);
+        }
 
         let resumed = unsafe { ResumeThread(thread.get()) };
         if resumed == u32::MAX {
-            return Err(win32_error("ResumeThread"));
+            let err = win32_error("ResumeThread");
+            unsafe { TerminateProcess(process.get(), 1) };
+            return Err(err);
         }
         drop(thread);
 
@@ -911,16 +1062,295 @@ impl Drop for OwnedPty {
 }
 
 // ---------------------------------------------------------------------------
+// Local ConPTY smoke and shared helpers.
+// ---------------------------------------------------------------------------
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_dir_name(label: &str) -> String {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{label} {}-{stamp}-{seq}", std::process::id())
+}
+
+fn create_unique_temp_dir(label: &str) -> io::Result<(PathBuf, TempDirGuard)> {
+    let leaf = unique_dir_name(label);
+    let mut bases = vec![std::env::temp_dir()];
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        bases.push(parent.to_path_buf());
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        bases.push(PathBuf::from(profile).join("AppData").join("LocalLow").join("AgentFleetTemp"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd.join(".tmp"));
+    }
+
+    let mut last_err = None;
+    for base in bases {
+        let candidate = base.join(&leaf);
+        match std::fs::create_dir_all(&candidate) {
+            Ok(()) => return Ok((candidate.clone(), TempDirGuard(candidate))),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "no writable temp directory")))
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('[') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('\x40'..='\x7e').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(next) = chars.next() {
+                    if next == '\x07' {
+                        break;
+                    }
+                    if next == '\x1b' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+fn parse_pid(text: &str, prefix: &str) -> Option<u32> {
+    // Strip ConPTY VT sequences (such as `\x1b[H` right before `CHILD_PID=`)
+    // so only real identifier prefixes like `GRAND` in `GRANDCHILD_PID=` remain.
+    let clean = strip_ansi(text);
+    let mut from = 0usize;
+    while let Some(found) = clean[from..].find(prefix) {
+        let start = from + found;
+        let before = clean[..start].chars().next_back();
+        if !matches!(before, Some(character) if character.is_ascii_alphanumeric() || character == '_')
+        {
+            let digits: String = clean[start + prefix.len()..]
+                .chars()
+                .take_while(|character| character.is_ascii_digit())
+                .collect();
+            return digits.parse().ok();
+        }
+        from = start + prefix.len();
+    }
+    None
+}
+
+fn read_until(
+    receiver: &mpsc::Receiver<Vec<u8>>,
+    needle: &str,
+    timeout: Duration,
+) -> String {
+    let deadline = Instant::now() + timeout;
+    let mut raw = Vec::new();
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let slice = remaining.min(Duration::from_millis(100));
+        match receiver.recv_timeout(slice) {
+            Ok(chunk) => {
+                raw.extend_from_slice(&chunk);
+                // Decode the accumulated buffer so multi-byte UTF-8 sequences split across reads stay intact.
+                let text = String::from_utf8_lossy(&raw);
+                if strip_ansi(&text).contains(needle) {
+                    return text.into_owned();
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+const LOCAL_PTY_SMOKE_SCRIPT: &str = r#"import { spawn } from 'node:child_process';
+
+const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
+  stdio: ['ignore', 'ignore', 'ignore'],
+  windowsHide: true,
+});
+const grandchildPid = Number.isInteger(grandchild.pid) ? grandchild.pid : 0;
+
+process.stdout.write(`CHILD_PID=${process.pid}\r\n`);
+process.stdout.write(`GRANDCHILD_PID=${grandchildPid}\r\n`);
+process.stdout.write('\x1b[32mTiếng Việt\x1b[0m\r\n');
+process.stdout.write('PTY_READY\r\n');
+
+process.stdin.setEncoding('utf8');
+let buffer = '';
+process.stdin.on('data', (chunk) => {
+  buffer += chunk;
+  const lines = buffer.split(/\r\n|\r|\n/);
+  buffer = lines.pop() ?? '';
+  for (const line of lines) {
+    const trimmed = line.replace(/[\x00-\x1f]/g, '').trim();
+    if (!trimmed) continue;
+    process.stdout.write(`PTY_ECHO:${trimmed}\r\n`);
+  }
+});
+
+const keepAlive = setInterval(() => {}, 1000);
+const stop = () => {
+  clearInterval(keepAlive);
+  try { grandchild.kill(); } catch { /* already gone */ }
+  process.exit(0);
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+process.on('SIGHUP', stop);
+"#;
+
+/// Runs an end-to-end ConPTY + Job Object smoke test using a self-contained Node
+/// fixture inside a temporary workspace containing spaces and Vietnamese text.
+pub fn run_local_pty_smoke() -> io::Result<String> {
+    let node = find_node_binary().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "node.exe not found on PATH, bundled runtime, or standard Windows paths",
+        )
+    })?;
+
+    let (workspace, _cleanup) = create_unique_temp_dir("agent fleet local pty smoke tiếng Việt")?;
+
+    let fixture = workspace.join("local-pty-smoke.mjs");
+    std::fs::write(&fixture, LOCAL_PTY_SMOKE_SCRIPT)?;
+
+    let node_text = node.to_string_lossy().into_owned();
+    let args = vec![fixture.to_string_lossy().into_owned()];
+    let mut pty = OwnedPty::spawn(PtyConfig {
+        cmd: &node_text,
+        args: &args,
+        cwd: Some(&workspace),
+        cols: 80,
+        rows: 24,
+        env_overrides: &[],
+    })?;
+    let receiver = pty
+        .take_output_rx()
+        .ok_or_else(|| io::Error::other("missing ConPTY output receiver"))?;
+
+    let banner = read_until(&receiver, "PTY_READY", Duration::from_secs(20));
+    let clean_banner = strip_ansi(&banner);
+    if !clean_banner.contains("PTY_READY") {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("local pty fixture never became ready; output={banner:?}"),
+        ));
+    }
+    if !banner.contains('\x1b') || !clean_banner.contains("Tiếng Việt") {
+        return Err(io::Error::other(format!(
+            "local pty fixture missing ANSI escape or UTF-8 Vietnamese output; output={banner:?}"
+        )));
+    }
+
+    let child_pid = parse_pid(&banner, "CHILD_PID=")
+        .ok_or_else(|| io::Error::other(format!("missing CHILD_PID in {banner:?}")))?;
+    let grandchild_pid = parse_pid(&banner, "GRANDCHILD_PID=")
+        .ok_or_else(|| io::Error::other(format!("missing GRANDCHILD_PID in {banner:?}")))?;
+    if child_pid != pty.pid() || grandchild_pid == 0 {
+        return Err(io::Error::other(format!(
+            "unexpected PIDs child={child_pid} (expected {}) grandchild={grandchild_pid}",
+            pty.pid()
+        )));
+    }
+
+    pty.write_all(b"ping-local\r\n")?;
+    let echoed = read_until(&receiver, "PTY_ECHO:ping-local", Duration::from_secs(10));
+    if !strip_ansi(&echoed).contains("PTY_ECHO:ping-local") {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("stdin echo failed; output={echoed:?}"),
+        ));
+    }
+
+    pty.resize(100, 30)?;
+
+    let job_pids = pty.job_pids()?;
+    if !job_pids.contains(&child_pid) || !job_pids.contains(&grandchild_pid) {
+        return Err(io::Error::other(format!(
+            "job_pids {job_pids:?} missing child={child_pid} or grandchild={grandchild_pid}"
+        )));
+    }
+    if !is_pid_alive(child_pid) || !is_pid_alive(grandchild_pid) {
+        return Err(io::Error::other(format!(
+            "expected child={child_pid} and grandchild={grandchild_pid} alive before drop"
+        )));
+    }
+
+    drop(pty);
+    drop(receiver);
+
+    let killed = wait_until(Duration::from_secs(5), || {
+        !is_pid_alive(child_pid) && !is_pid_alive(grandchild_pid)
+    });
+    if !killed {
+        return Err(io::Error::other(format!(
+            "processes survived OwnedPty drop: child_alive={}, grandchild_alive={}",
+            is_pid_alive(child_pid),
+            is_pid_alive(grandchild_pid)
+        )));
+    }
+
+    Ok("LOCAL CONPTY SMOKE OK: child+grandchild killed, UTF-8/ANSI/resize verified".to_string())
+}
+
+// ---------------------------------------------------------------------------
 // Tests.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
-    use std::path::PathBuf;
+    use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
-    use std::sync::mpsc::RecvTimeoutError;
 
     #[test]
     fn struct_layouts_match_win64() {
@@ -931,8 +1361,10 @@ mod tests {
         assert_eq!(std::mem::size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>(), 64);
         assert_eq!(std::mem::size_of::<IO_COUNTERS>(), 48);
         assert_eq!(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(), 144);
+        assert_eq!(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>(), 80);
         assert_eq!(std::mem::align_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(), 8);
         assert_eq!(std::mem::align_of::<STARTUPINFOEXW>(), 8);
+        assert_eq!(std::mem::align_of::<PROCESS_MEMORY_COUNTERS_EX>(), 8);
     }
 
     #[test]
@@ -950,7 +1382,8 @@ mod tests {
         assert_eq!(quote_arg(r#"a"b"#), "\"a\\\"b\"");
         assert_eq!(quote_arg(r"C:\path with space\"), "\"C:\\path with space\\\\\"");
         assert_eq!(quote_arg(""), "\"\"");
-        assert_eq!(quote_arg("a\\\\b c"), "\"a\\\\\\\\b c\"");
+        // Backslashes not followed by '"' stay literal in CommandLineToArgvW.
+        assert_eq!(quote_arg("a\\\\b c"), "\"a\\\\b c\"");
 
         let line = build_command_line(
             r"C:\Program Files\node.exe",
@@ -1004,11 +1437,39 @@ mod tests {
     }
 
     #[test]
+    fn node_discovery_and_process_memory_probe_work() {
+        let node = find_node_binary().expect("node.exe must be discoverable");
+        assert!(node.is_file(), "discovered node path {} does not exist", node.display());
+
+        let (fake_root, _cleanup) =
+            create_unique_temp_dir("agent fleet node discovery").expect("create fake root");
+        let runtime_dir = fake_root.join("dist").join("AgentFleet-2.7.43").join("runtime");
+        std::fs::create_dir_all(&runtime_dir).expect("create fake runtime dir");
+        let fake_node = runtime_dir.join("node.exe");
+        std::fs::write(&fake_node, b"stub").expect("write stub node.exe");
+
+        let from_anchor = find_node_in(Some(OsStr::new("")), None, None, &[fake_root.clone()]);
+        assert_eq!(from_anchor.as_deref(), Some(fake_node.as_path()));
+
+        let lad_root = fake_root.join("lad");
+        let lad_node = lad_root.join("Programs").join("nodejs").join("node.exe");
+        std::fs::create_dir_all(lad_node.parent().expect("lad parent")).expect("create lad dir");
+        std::fs::write(&lad_node, b"stub").expect("write lad stub");
+        let from_lad = find_node_in(
+            Some(OsStr::new("")),
+            Some(lad_root.as_os_str()),
+            None,
+            &[],
+        );
+        assert!(from_lad.is_some());
+
+        let bytes = current_process_private_bytes().expect("current_process_private_bytes");
+        assert!(bytes > 0);
+    }
+
+    #[test]
     fn job_guard_assign_terminate_and_drop() {
-        let Some(node) = find_node() else {
-            eprintln!("skipping job_guard test: node.exe is not on PATH");
-            return;
-        };
+        let node = find_node().expect("node.exe must be discoverable");
         let job = JobGuard::new_kill_on_close().expect("create job object");
 
         let mut child = std::process::Command::new(&node)
@@ -1036,17 +1497,11 @@ mod tests {
 
     #[test]
     fn job_object_kills_grandchild_and_survives_drop() {
-        let Some(node) = find_node() else {
-            eprintln!("skipping pty test: node.exe is not on PATH");
-            return;
-        };
-        let Some(fixture) = fixture_path() else {
-            eprintln!("skipping pty test: test/fixtures/renew/pty-tree.mjs missing");
-            return;
-        };
+        let node = find_node().expect("node.exe must be discoverable");
+        let fixture = fixture_path().expect("test/fixtures/renew/pty-tree.mjs must exist");
 
-        let workspace = unique_temp_dir("agent fleet pty thử nghiệm");
-        std::fs::create_dir_all(&workspace).expect("create temp workspace");
+        let (workspace, _cleanup) =
+            create_unique_temp_dir("agent fleet pty thử nghiệm").expect("create temp workspace");
 
         let node_text = node.to_string_lossy().into_owned();
         let args = vec![fixture.to_string_lossy().into_owned()];
@@ -1076,7 +1531,7 @@ mod tests {
         pty.write_all(b"ping-p1\r\n").expect("write to pty");
         let echoed = read_until(&receiver, "PTY_ECHO:ping-p1", Duration::from_secs(10));
         assert!(
-            echoed.contains("PTY_ECHO:ping-p1"),
+            strip_ansi(&echoed).contains("PTY_ECHO:ping-p1"),
             "stdin round trip failed, output was {echoed:?}"
         );
 
@@ -1099,6 +1554,7 @@ mod tests {
         assert!(is_pid_alive(grandchild_pid));
 
         drop(pty);
+        drop(receiver);
         wait_until(Duration::from_secs(3), || {
             !is_pid_alive(child_pid) && !is_pid_alive(grandchild_pid)
         });
@@ -1107,8 +1563,231 @@ mod tests {
             !is_pid_alive(grandchild_pid),
             "grandchild {grandchild_pid} survived OwnedPty drop"
         );
+    }
 
-        let _ = std::fs::remove_dir_all(&workspace);
+    #[test]
+    fn local_pty_smoke_passes() {
+        let message = run_local_pty_smoke().expect("run_local_pty_smoke");
+        assert_eq!(
+            message,
+            "LOCAL CONPTY SMOKE OK: child+grandchild killed, UTF-8/ANSI/resize verified"
+        );
+    }
+
+    #[test]
+    fn thirty_sessions_open_close_without_orphans_or_linear_ram_growth() {
+        let node = find_node_binary().expect("node.exe must be discoverable");
+        let fixture = fixture_path().expect("test/fixtures/renew/pty-tree.mjs must exist");
+
+        let (workspace, _cleanup) =
+            create_unique_temp_dir("agent fleet 30 sessions").expect("create temp workspace");
+
+        let node_text = node.to_string_lossy().into_owned();
+        let args = vec![fixture.to_string_lossy().into_owned()];
+        let mut all_pids = Vec::with_capacity(60);
+        let mut private_after_5 = None;
+
+        for session in 1..=30usize {
+            let mut pty = OwnedPty::spawn(PtyConfig {
+                cmd: &node_text,
+                args: &args,
+                cwd: Some(&workspace),
+                cols: 80,
+                rows: 24,
+                env_overrides: &[],
+            })
+            .unwrap_or_else(|err| panic!("session {session} spawn failed: {err}"));
+            let receiver = pty.take_output_rx().expect("output receiver");
+
+            let banner = read_until(&receiver, "PTY_READY", Duration::from_secs(20));
+            assert!(
+                banner.contains("PTY_READY"),
+                "session {session} never became ready; output={banner:?}"
+            );
+            let child_pid = parse_pid(&banner, "CHILD_PID=").expect("CHILD_PID");
+            let grandchild_pid = parse_pid(&banner, "GRANDCHILD_PID=").expect("GRANDCHILD_PID");
+            assert_eq!(child_pid, pty.pid());
+            assert_ne!(grandchild_pid, 0);
+
+            let job_pids = pty.job_pids().expect("query job pids");
+            assert!(
+                job_pids.contains(&child_pid) && job_pids.contains(&grandchild_pid),
+                "session {session} job_pids {job_pids:?} missing child={child_pid}/grandchild={grandchild_pid}"
+            );
+
+            all_pids.push(child_pid);
+            all_pids.push(grandchild_pid);
+
+            drop(pty);
+            drop(receiver);
+
+            let cleaned = wait_until(Duration::from_secs(5), || {
+                !is_pid_alive(child_pid) && !is_pid_alive(grandchild_pid)
+            });
+            assert!(
+                cleaned,
+                "session {session} left orphan alive: child={child_pid} ({}), grandchild={grandchild_pid} ({})",
+                is_pid_alive(child_pid),
+                is_pid_alive(grandchild_pid)
+            );
+
+            if session == 5 {
+                private_after_5 = current_process_private_bytes();
+            }
+        }
+
+        assert_eq!(all_pids.len(), 60);
+        let surviving: Vec<u32> = all_pids.into_iter().filter(|&pid| is_pid_alive(pid)).collect();
+        assert!(surviving.is_empty(), "orphaned PIDs remained alive: {surviving:?}");
+
+        let baseline = private_after_5.expect("private bytes after session 5");
+        let after_30 = current_process_private_bytes().expect("private bytes after session 30");
+        let delta = after_30.saturating_sub(baseline);
+        assert!(
+            delta < 32 * 1024 * 1024,
+            "private bytes grew too much across 25 post-warmup sessions: baseline={baseline}, after_30={after_30}, delta={delta}"
+        );
+    }
+
+    #[test]
+    fn detached_descendant_and_nested_job_stay_under_kill_on_close() {
+        let node = find_node_binary().expect("node.exe must be discoverable");
+        let (workspace, _cleanup) =
+            create_unique_temp_dir("agent fleet detached nested job").expect("create temp workspace");
+
+        let detached_script = workspace.join("detached-tree.mjs");
+        std::fs::write(
+            &detached_script,
+            r#"import { spawn } from 'node:child_process';
+
+const detached = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
+  detached: true,
+  stdio: 'ignore',
+  windowsHide: true,
+});
+const detachedPid = Number.isInteger(detached.pid) ? detached.pid : 0;
+
+process.stdout.write(`CHILD_PID=${process.pid}\r\n`);
+process.stdout.write(`DETACHED_PID=${detachedPid}\r\n`);
+process.stdout.write('PTY_READY\r\n');
+
+setInterval(() => {}, 1000);
+"#,
+        )
+        .expect("write detached-tree.mjs");
+
+        let node_text = node.to_string_lossy().into_owned();
+        let args = vec![detached_script.to_string_lossy().into_owned()];
+        let mut pty = OwnedPty::spawn(PtyConfig {
+            cmd: &node_text,
+            args: &args,
+            cwd: Some(&workspace),
+            cols: 80,
+            rows: 24,
+            env_overrides: &[],
+        })
+        .expect("spawn detached-tree inside ConPTY");
+        let receiver = pty.take_output_rx().expect("output receiver");
+
+        let banner = read_until(&receiver, "PTY_READY", Duration::from_secs(20));
+        assert!(
+            banner.contains("PTY_READY"),
+            "detached fixture never became ready; output={banner:?}"
+        );
+        let child_pid = parse_pid(&banner, "CHILD_PID=").expect("CHILD_PID");
+        let detached_pid = parse_pid(&banner, "DETACHED_PID=").expect("DETACHED_PID");
+        assert_eq!(child_pid, pty.pid());
+        assert_ne!(detached_pid, 0);
+
+        let job_pids = pty.job_pids().expect("query job pids");
+        assert!(
+            job_pids.contains(&child_pid),
+            "job_pids {job_pids:?} missing child {child_pid}"
+        );
+        assert!(
+            job_pids.contains(&detached_pid),
+            "job_pids {job_pids:?} missing detached descendant {detached_pid}"
+        );
+        assert!(is_pid_alive(child_pid));
+        assert!(is_pid_alive(detached_pid));
+
+        drop(pty);
+        drop(receiver);
+        let pty_killed = wait_until(Duration::from_secs(5), || {
+            !is_pid_alive(child_pid) && !is_pid_alive(detached_pid)
+        });
+        assert!(
+            pty_killed,
+            "detached descendant survived OwnedPty drop: child_alive={}, detached_alive={}",
+            is_pid_alive(child_pid),
+            is_pid_alive(detached_pid)
+        );
+
+        // Verify nested JobGuard + KILL_ON_JOB_CLOSE without calling terminate().
+        let nested_script = workspace.join("nested-job.mjs");
+        std::fs::write(
+            &nested_script,
+            r#"import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.once('line', () => {
+  const detached = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  process.stdout.write(`DETACHED_PID=${detached.pid}\n`);
+});
+setInterval(() => {}, 1000);
+"#,
+        )
+        .expect("write nested-job.mjs");
+
+        let outer = JobGuard::new_kill_on_close().expect("outer job");
+        let inner = JobGuard::new_kill_on_close().expect("inner nested job");
+        let mut child = std::process::Command::new(&node)
+            .arg(&nested_script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn nested-job child");
+        let outer_child_pid = child.id();
+
+        outer.assign_pid(outer_child_pid).expect("assign outer job");
+        inner.assign_pid(outer_child_pid).expect("assign nested inner job");
+
+        {
+            let stdin = child.stdin.as_mut().expect("child stdin");
+            stdin.write_all(b"go\n").expect("signal child");
+            stdin.flush().expect("flush child stdin");
+        }
+        let mut reader = BufReader::new(child.stdout.take().expect("child stdout"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read DETACHED_PID");
+        let outer_detached_pid = parse_pid(&line, "DETACHED_PID=")
+            .unwrap_or_else(|| panic!("missing DETACHED_PID in {line:?}"));
+
+        let inner_pids = inner.process_ids().expect("inner job pids");
+        assert!(
+            inner_pids.contains(&outer_child_pid) && inner_pids.contains(&outer_detached_pid),
+            "inner nested job {inner_pids:?} missing child={outer_child_pid} or detached={outer_detached_pid}"
+        );
+
+        drop(inner);
+        let inner_killed = wait_until(Duration::from_secs(5), || {
+            !is_pid_alive(outer_child_pid) && !is_pid_alive(outer_detached_pid)
+        });
+        assert!(
+            inner_killed,
+            "nested JobGuard drop left processes alive: child={}, detached={}",
+            is_pid_alive(outer_child_pid),
+            is_pid_alive(outer_detached_pid)
+        );
+        let _ = child.wait();
+        assert!(outer.process_ids().expect("outer job pids after inner drop").is_empty());
+        drop(outer);
     }
 
     // -- test helpers -------------------------------------------------------
@@ -1129,16 +1808,7 @@ mod tests {
     }
 
     fn find_node() -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        for directory in std::env::split_paths(&path) {
-            for name in ["node.exe", "node"] {
-                let candidate = directory.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-        None
+        find_node_binary()
     }
 
     fn fixture_path() -> Option<PathBuf> {
@@ -1146,6 +1816,11 @@ mod tests {
         let mut roots: Vec<PathBuf> = Vec::new();
         if let Ok(current) = std::env::current_dir() {
             roots.push(current);
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(parent) = exe.parent()
+        {
+            roots.push(parent.to_path_buf());
         }
         if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
             roots.push(PathBuf::from(manifest));
@@ -1160,72 +1835,8 @@ mod tests {
                 cursor = directory.parent();
             }
         }
-        None
-    }
-
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir().join(format!("{label} {}-{stamp}", std::process::id()))
-    }
-
-    fn parse_pid(text: &str, prefix: &str) -> Option<u32> {
-        // `CHILD_PID=` is a suffix of `GRANDCHILD_PID=`, so require that the
-        // match is not preceded by another identifier character.
-        let mut from = 0usize;
-        while let Some(found) = text[from..].find(prefix) {
-            let start = from + found;
-            let before = text[..start].chars().next_back();
-            if !matches!(before, Some(character) if character.is_ascii_alphanumeric() || character == '_')
-            {
-                let digits: String = text[start + prefix.len()..]
-                    .chars()
-                    .take_while(|character| character.is_ascii_digit())
-                    .collect();
-                return digits.parse().ok();
-            }
-            from = start + prefix.len();
-        }
-        None
-    }
-
-    fn read_until(
-        receiver: &mpsc::Receiver<Vec<u8>>,
-        needle: &str,
-        timeout: Duration,
-    ) -> String {
-        let deadline = Instant::now() + timeout;
-        let mut output = String::new();
-        while Instant::now() < deadline {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let slice = remaining.min(Duration::from_millis(100));
-            match receiver.recv_timeout(slice) {
-                Ok(chunk) => {
-                    output.push_str(&String::from_utf8_lossy(&chunk));
-                    if output.contains(needle) {
-                        return output;
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        }
-        output
-    }
-
-    fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if done() {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let fallback = PathBuf::from(r"C:\TOOL\agent-fleet-upgrade\test\fixtures\renew\pty-tree.mjs");
+        fallback.is_file().then_some(fallback)
     }
 
 }

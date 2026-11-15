@@ -78,4 +78,27 @@ npx tsx scripts/renew-benchmark.mts --idle-sec 60 --launches 5 --write-doc docs/
 
 ## P1 — Spike ConPTY / Job Object & DSH Bridge (Gate G1)
 
-Trạng thái: **đang triển khai** (mở sau khi P0-B đạt kiểm chứng).
+Trạng thái: **đã hoàn thành và kiểm chứng** (bản Rust + Slint **0.1.2**, đóng gói tại `dist/AgentFleetSlint-0.1.2`).
+
+- **`native-slint` 0.1.2 (`win_pty`, `term_session`, `dsh_bridge`, `protocol`, `terminal`, `backend`)**:
+  - **ConPTY + Job Object (`native-slint/src/win_pty.rs`)**: `OwnedPty` + `JobGuard` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `CREATE_SUSPENDED` → `AssignProcessToJobObject` → `ResumeThread`). Test `win_pty::tests` (9/9 PASS ở Medium IL) xác minh 30 phiên ConPTY tuần tự (`60` PIDs đều tắt, mức tăng private bytes phiên 5→30 `< 32 MiB`), kill sạch cây tiến trình con tách rời (`detached descendant`) + nested job, UTF-8 `Tiếng Việt` / ANSI / resize, và `AgentFleetSlint-0.1.2 --local-pty-smoke` (`154,5 ms`, `EXIT=0`, `LOCAL CONPTY SMOKE OK`).
+  - **Terminal & reconnect (`native-slint/src/term_session.rs`, `terminal.rs`, `backend.rs`, `ui/app.slint`)**: nâng cấp `TerminalBuffer` (4.000 dòng scrollback, 200 KiB replay), thanh tìm kiếm scrollback EN/VI, `encode_key` 5 tham số (F1–F12, Shift+Tab, AltGr), `mouse_wheel_bytes` (SGR 1006 / alt-screen), kiểm tra `instanceId` (`/api/health`) để phát hiện đổi server và reconnect WebSocket tối đa 3 lần khi cùng instance. Smoke `scripts/slint-smoke.mts` với `dist/AgentFleetSlint-0.1.2/AgentFleetSlint.exe` pass trọn vẹn (`SMOKE OK`, `TERMINAL SMOKE OK`, `GUI SHUTDOWN OK`, `SESSION CLEANUP OK`).
+  - **DSH Bridge Rust (`native-slint/src/dsh_bridge.rs`, 31/31 test PASS)**: parity 2.7.43 (`commandPolicy`, `externalTempDir`, phân loại lỗi `quota`), giải mã `DshEvent::Model`, và test `parses_real_dsh_smoke_jsonl_without_double_counting_usage` đối chiếu [test/fixtures/renew/dsh-real-smoke.jsonl](../../test/fixtures/renew/dsh-real-smoke.jsonl) để không cộng đúp streaming `{"type":"usage"}` với `step_end`.
+  - **Kiểm thử Rust & lưu ý Windows Low-IL**: ở Medium IL (`$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"`), toàn bộ crate đạt **56 passed, 0 failed, 0 ignored** trong `2,81 s` (`backend` 3/3, `protocol` 3/3, `terminal` 5/5, `term_session` 5/5, `dsh_bridge` 31/31, `win_pty` 9/9). Khi chạy mặc định ở thư mục repo mang `Low Mandatory Level` (`native-slint/target`), 4 test ConPTY spawn `node.exe` gặp `0xC0000142` (`52 passed, 4 failed`), trong khi `.tmp\rust-target` và bản đóng gói `dist/AgentFleetSlint-0.1.2` (Medium IL) pass 100%.
+- **Đo S1–S4 & RAM/CPU 60s thực tế (`scripts/renew-p1-spike.mts --idle-sec 60` → [p1-spike-metrics.json](p1-spike-metrics.json), [p1-dsh-spike.md](p1-dsh-spike.md))**, 0 cuộc gọi LLM upstream:
+  - **S1 (`DeepSeek Harness.exe` `0.2.2-rc.2` + `ELECTRON_RUN_AS_NODE=1` + `DSH Chat 0.3.0`)**: `-V` `164,6 ms` (exit `0`); `--check` median `219,6 ms`; `models --json` + `DSH_CHAT_FLEET=1` `2173,5 ms` (`6` models / `3` providers, `reasoningLevels=["off","low","high","max"]` default `"high"`, `warning=""`); F1 trap `--install <dir> -V` exit `1` (`70,4 ms`). Ghi nhận `DeepSeek Harness.exe` là binary GUI-subsystem nên PowerShell cần pipe (`Stdio::piped()` / `| Out-String`).
+  - **S2/S3 (`mock-provider.mjs` prompt `"P1_SPIKE_LOCAL"`)**: `session` sau **`1211,9 ms`**, `final` sau **`1296,3 ms`**; thu 10 IPC frame `run` (xác nhận `state` đến trước `ready`/`bootstrap` và `final.model` là object `{provider,model}`) + 1 frame `listing` (`models`); `createDshParser` (Node) và `dsh_bridge.rs` (Rust) cùng khớp `1` session, `1` message deduped, `1` usage (`64/12` tokens) trên `dsh-real-smoke.jsonl`.
+  - **S4 & Tài nguyên (60s idle sau `final`)**: crash tree kill `431,7 ms` diệt sạch 2/2 PIDs; 2 tiến trình DSH idle 60s có `PrivateMemorySize64` **median `184,01 MiB`** (p95 `207,85 MiB`, giảm còn ~`160 MiB` sau ~31 s GC), `WorkingSet64` median `211,19 MiB` (p95 `234,54 MiB`), CPU idle mean **`0,03 %`** (`<= 1 %`). Mô hình spawn theo lượt (`dsh-chat run`) giữ RAM sidecar idle giữa các lượt ở **`0 MiB`**.
+  - **Kích thước gói**: `dist/AgentFleetSlint-0.1.2` (`18,53 MiB` unpacked; EXE `16.528.896` B / `15,76 MiB`; ZIP `8.383.281` B / `7,99 MiB`) + `plugins/dsh-chat` runtime (`112.568` B / `0,107 MiB`, bỏ `test/`) = **`19.543.921` B (`18,64 MiB` ≤ 80 MiB)** (`ELECTRON_RUN_AS_NODE=1` tránh kẹp `node.exe` ~89 MiB).
+- **Kiểm chứng chéo qua Agent Fleet (`p-8u5lin`, base `main` `76b9abf`, các task check-only đã discard sạch)**: `t-y40ylr` (`dsh` chạy `fleet-smoke.mts` PASS, `r-807xx4`), `t-yairm5` (`qodercli` chạy `contract.test.ts` + `contract-v2.test.ts` 4/4 PASS, `r-8o304b`), `t-ge4n7s` (`codex` kiểm tra parity `server/adapters/dsh.ts` vs P0-B, `r-litosm`).
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.1.2/AgentFleetSlint.exe
+npx tsx scripts/renew-p1-spike.mts --idle-sec 60
+npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=30000
+npx tsc --noEmit
+```
