@@ -85,8 +85,22 @@ impl Backend {
     }
 
     pub fn websocket_request(&self, session: &str, cols: u16, rows: u16) -> Result<tungstenite::handshake::client::Request> {
+        self.ws_request(&format!("/ws/terminal?sessionId={}&cols={cols}&rows={rows}", segment(session)))
+    }
+
+    #[allow(dead_code)]
+    pub fn pty_websocket_request(&self, task_id: &str, cols: u16, rows: u16) -> Result<tungstenite::handshake::client::Request> {
+        self.ws_request(&format!("/ws/pty?taskId={}&cols={cols}&rows={rows}", segment(task_id)))
+    }
+
+    #[allow(dead_code)]
+    pub fn bus_websocket_request(&self) -> Result<tungstenite::handshake::client::Request> {
+        self.ws_request("/ws")
+    }
+
+    fn ws_request(&self, path_and_query: &str) -> Result<tungstenite::handshake::client::Request> {
         use tungstenite::client::IntoClientRequest;
-        let url = format!("{}/ws/terminal?sessionId={}&cols={cols}&rows={rows}", self.base.replace("http://", "ws://"), segment(session));
+        let url = format!("{}{path_and_query}", self.base.replace("http://", "ws://"));
         let mut request = url.into_client_request()?;
         let mut token = tungstenite::http::HeaderValue::from_str(&self.token)?;
         token.set_sensitive(true);

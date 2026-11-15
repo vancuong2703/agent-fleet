@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod bus;
 mod dsh_bridge;
+mod preferences;
 mod protocol;
 mod term_session;
 mod terminal;

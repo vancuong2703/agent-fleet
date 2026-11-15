@@ -6,14 +6,30 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$portableBin = Join-Path $repo '.tmp\rust-portable\toolchain\bin'
+$toolchainRoot = $repo
+if (!(Test-Path -LiteralPath (Join-Path $toolchainRoot '.tmp\rust-portable\toolchain\bin\cargo.exe'))) {
+    if ($env:FLEET_RUST_ROOT -and (Test-Path -LiteralPath (Join-Path $env:FLEET_RUST_ROOT '.tmp\rust-portable\toolchain\bin\cargo.exe'))) {
+        $toolchainRoot = $env:FLEET_RUST_ROOT
+    } else {
+        $commonDir = (& git -C $repo rev-parse --git-common-dir 2>$null | Select-Object -First 1)
+        if ($LASTEXITCODE -eq 0 -and $commonDir) {
+            $candidate = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetFullPath((Join-Path $repo $commonDir))) '..'))
+            if (Test-Path -LiteralPath (Join-Path $candidate '.tmp\rust-portable\toolchain\bin\cargo.exe')) {
+                $toolchainRoot = $candidate
+            }
+        }
+    }
+}
+$portableBin = Join-Path $toolchainRoot '.tmp\rust-portable\toolchain\bin'
 $oldPath = $env:PATH
 $oldCargo = $env:CARGO_HOME
 $oldLib = $env:LIB
 try {
     if (Test-Path -LiteralPath (Join-Path $portableBin 'cargo.exe')) { $env:PATH = "$portableBin;$env:PATH" }
     if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust/Cargo is missing. See native-slint/README.md.' }
-    $env:CARGO_HOME = Join-Path $repo '.tmp\rust-portable\cargo-home'
+    if (!$env:CARGO_HOME -and (Test-Path -LiteralPath (Join-Path $toolchainRoot '.tmp\rust-portable\cargo-home'))) {
+        $env:CARGO_HOME = Join-Path $toolchainRoot '.tmp\rust-portable\cargo-home'
+    }
     if (!$env:LIB) {
         # Some VS installations ship only the OneCore CRT. Scope discovery to this process.
         $crt = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Filter msvcrt.lib -Recurse -ErrorAction SilentlyContinue |
