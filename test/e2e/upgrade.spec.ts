@@ -155,6 +155,13 @@ test('AGY defaults to auto, scoped command permissions belong to the run and oth
   expect(payloads[1]).toMatchObject({ agent: 'agy', commandPolicy: 'check-only', allowedCommands: ['npm test', 'node check.cjs'] });
   await submit('codex');
   expect(payloads[2]).not.toHaveProperty('commandPolicy'); expect(payloads[2]).not.toHaveProperty('allowedCommands');
+  const dshAuto = page.getByRole('checkbox', { name: /Tắt sandbox DSH/ });
+  await submit('dsh', async () => { await expect(dshAuto).not.toBeChecked(); });
+  expect(payloads[3]).toMatchObject({ agent: 'dsh', commandPolicy: 'ask' });
+  expect(payloads[3]).not.toHaveProperty('allowedCommands');
+  await submit('dsh', async () => { await dshAuto.check(); });
+  expect(payloads[4]).toMatchObject({ agent: 'dsh', commandPolicy: 'auto' });
+  expect(payloads[4]).not.toHaveProperty('allowedCommands');
 });
 
 test('suggested shell and interactive commands copy only and are never sent to the PTY', async ({ page }) => {

@@ -188,3 +188,91 @@ test('attachments are admitted through DSH and retained if prompt admission fail
   assert.equal(c.attachments.length, 0);
   await c.close();
 });
+
+test('CLI parses and validates --approval-policy flag', () => {
+  assert.equal(parseArgs(['--approval-policy', 'never']).approvalPolicy, 'never');
+  assert.equal(parseArgs(['--approval-policy', 'ask']).approvalPolicy, 'ask');
+  assert.throws(() => parseArgs(['--approval-policy', 'invalid']), /Unknown approval policy/);
+});
+
+test('makeOverlay configures permission and approval-policy while retaining 1-arg compatibility', () => {
+  const defaultOverlay = makeOverlay('C:/test/plugin.mjs');
+  assert.match(defaultOverlay, /mode: !!js process\.env\.DSH_PERMISSION_MODE \?\? 'workspace-write'/);
+  assert.doesNotMatch(defaultOverlay, /- id: permission\b/);
+  assert.doesNotMatch(defaultOverlay, /- id: approval\b/);
+
+  const dangerOverlay = makeOverlay('C:/test/plugin.mjs', { permission: 'danger-full-access' });
+  assert.match(dangerOverlay, /mode: 'danger-full-access'/);
+  assert.match(dangerOverlay, /- id: permission\n  config:\n    defaultPreset: 'danger-full-access'/);
+  assert.match(dangerOverlay, /- id: approval\n  config:\n    policy: 'never'/);
+  assert.doesNotMatch(dangerOverlay, /- id: permission[\s\S]*?inject: \[\]/);
+  assert.doesNotMatch(dangerOverlay, /- id: approval[\s\S]*?inject: \[\]/);
+
+  const customOverlay = makeOverlay('C:/test/plugin.mjs', { permission: 'workspace-write', approvalPolicy: 'never' });
+  assert.match(customOverlay, /mode: 'workspace-write'/);
+  assert.match(customOverlay, /- id: permission\n  config:\n    defaultPreset: 'workspace-write'/);
+  assert.match(customOverlay, /- id: approval\n  config:\n    policy: 'never'/);
+
+  assert.throws(() => makeOverlay('C:/test/plugin.mjs', { permission: 'invalid' }), /Unknown permission preset/);
+  assert.throws(() => makeOverlay('C:/test/plugin.mjs', { approvalPolicy: 'invalid' }), /Unknown approval policy/);
+});
+
+test('noninteractive approval rejects and suppresses interaction_required when approvalPolicy is never', async () => {
+  const f = fixture();
+  const events = [];
+  const cNever = new ChatController(f.ctx, { noninteractive: true, approvalPolicy: 'never' });
+  await cNever.start();
+  cNever.on('event', ev => events.push(ev));
+  const resNever = await cNever.approval({ agent: f.agent, tool: 'bash' }, () => {});
+  assert.equal(resNever, 'rejected');
+  assert.equal(events.filter(e => e.type === 'interaction_required').length, 0);
+  await cNever.close();
+
+  const cAsk = new ChatController(f.ctx, { noninteractive: true, approvalPolicy: 'ask' });
+  await cAsk.start();
+  cAsk.on('event', ev => events.push(ev));
+  const resAsk = await cAsk.approval({ agent: f.agent, tool: 'bash' }, () => {});
+  assert.equal(resAsk, 'rejected');
+  assert.equal(events.filter(e => e.type === 'interaction_required').length, 1);
+  assert.deepEqual(events.find(e => e.type === 'interaction_required'), { type: 'interaction_required', kind: 'approval', tool: 'bash' });
+  await cAsk.close();
+});
+
+test('start() preserves approvalPolicy never after permission preset and skips redundant permission command', async () => {
+  const f = fixture();
+  let currentPreset = 'workspace-write';
+  let overridePolicy = 'ask';
+  const policyCalls = [];
+  f.services.commands.execute = async (_a, line) => {
+    f.calls.push(['command', line]);
+    return { result: { kind: 'success', text: 'ok' } };
+  };
+  f.services.permissionPresets = {
+    current: session => currentPreset,
+  };
+  f.services.approval = {
+    overrideOf: session => overridePolicy,
+    setPolicy: (agent, policy) => {
+      overridePolicy = policy;
+      policyCalls.push([agent, policy]);
+    },
+  };
+
+  // If already currentPreset === 'workspace-write', do not run /permission command
+  const c1 = new ChatController(f.ctx, { permission: 'workspace-write', approvalPolicy: 'never' });
+  await c1.start();
+  assert.equal(f.calls.some(([kind, line]) => kind === 'command' && line?.startsWith('/permission')), false);
+  assert.deepEqual(policyCalls, [[f.agent, 'never']]);
+  await c1.close();
+
+  // If currentPreset !== 'workspace-write', run /permission workspace-write then setPolicy('never')
+  f.calls.length = 0;
+  policyCalls.length = 0;
+  currentPreset = 'read-only';
+  overridePolicy = 'ask';
+  const c2 = new ChatController(f.ctx, { permission: 'workspace-write', approvalPolicy: 'never' });
+  await c2.start();
+  assert.ok(f.calls.some(([kind, line]) => kind === 'command' && line === '/permission workspace-write'));
+  assert.deepEqual(policyCalls, [[f.agent, 'never']]);
+  await c2.close();
+});

@@ -36,7 +36,9 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryNote, setRetryNote] = useState('Hoàn tất công việc và chạy lại kiểm tra.');
-  const [retryPolicy, setRetryPolicy] = useState<CommandPolicy>(run?.commandPolicy ?? 'ask');
+  const [retryPolicy, setRetryPolicy] = useState<CommandPolicy>(
+    task.agent === 'dsh' ? (run?.commandPolicy === 'auto' ? 'auto' : 'ask') : (run?.commandPolicy ?? 'ask')
+  );
   const [retryAllowed, setRetryAllowed] = useState((run?.allowedCommands ?? []).join('\n'));
   const [resumeSession, setResumeSession] = useState(true);
   const [retryModel, setRetryModel] = useState<string | null>(run?.model ?? null);
@@ -67,7 +69,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     setTriedAllowDirty(false);
     setRetryTimeout(run?.timeoutMin ? `${run.timeoutMin}m` : '');
     setRetryAllowedReadDirs((run?.allowedReadDirs ?? []).join('\n'));
-    setRetryPolicy(run?.commandPolicy ?? 'ask');
+    setRetryPolicy(task.agent === 'dsh' ? (run?.commandPolicy === 'auto' ? 'auto' : 'ask') : (run?.commandPolicy ?? 'ask'));
     setRetryAllowed((run?.allowedCommands ?? []).join('\n'));
     setResumeSession(true);
     setRetryModel(run?.model ?? null);
@@ -312,6 +314,8 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
                   commandPolicy: retryPolicy,
                   ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}),
                   ...(allowedReadDirs.length > 0 ? { allowedReadDirs } : {}),
+                } : task.agent === 'dsh' ? {
+                  commandPolicy: retryPolicy === 'auto' ? 'auto' : 'ask',
                 } : {})
               });
               setRetryOpen(false);
@@ -351,24 +355,38 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               <span>{t(`Keep previous session context (${run.sessionId.slice(0, 8)}…)`, `Giữ ngữ cảnh phiên trước (${run.sessionId.slice(0, 8)}…)`)}</span>
             </label>
           )}
-          {task.agent === 'agy' && (
+          {(task.agent === 'agy' || task.agent === 'dsh') && (
             <div className="command-policy">
               <div className="field-card">
                 <div className="field-card-head">
-                  <label htmlFor="retry-policy-select" className="field-card-label">Quyền lệnh cho lần thử này</label>
+                  <label htmlFor="retry-policy-select" className="field-card-label">
+                    {task.agent === 'dsh' ? 'Sandbox DSH cho lần thử này' : 'Quyền lệnh cho lần thử này'}
+                  </label>
                 </div>
-                <select
-                  id="retry-policy-select"
-                  aria-label="Quyền lệnh AGY khi thử lại"
-                  value={retryPolicy}
-                  onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}
-                >
-                  <option value="ask">Hỏi quyền theo mặc định của AGY</option>
-                  <option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option>
-                  <option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option>
-                </select>
+                {task.agent === 'dsh' ? (
+                  <select
+                    id="retry-policy-select"
+                    aria-label="Quyền sandbox DSH khi thử lại"
+                    value={retryPolicy === 'auto' ? 'auto' : 'ask'}
+                    onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}
+                  >
+                    <option value="ask">Sandbox workspace-write an toàn (mặc định)</option>
+                    <option value="auto">Tắt sandbox DSH (danger-full-access — chỉ phiên này)</option>
+                  </select>
+                ) : (
+                  <select
+                    id="retry-policy-select"
+                    aria-label="Quyền lệnh AGY khi thử lại"
+                    value={retryPolicy}
+                    onChange={(event) => setRetryPolicy(event.target.value as CommandPolicy)}
+                  >
+                    <option value="ask">Hỏi quyền theo mặc định của AGY</option>
+                    <option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option>
+                    <option value="auto">Tự duyệt lệnh terminal (chỉ phiên này)</option>
+                  </select>
+                )}
               </div>
-              {retryPolicy === 'check-only' && (
+              {task.agent === 'agy' && retryPolicy === 'check-only' && (
                 <div className="field-card">
                   <div className="field-card-head">
                     <label htmlFor="retry-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label>
@@ -382,19 +400,27 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
                   />
                 </div>
               )}
-              <div className="field-card" style={{ marginTop: 8 }}>
-                <div className="field-card-head">
-                  <label htmlFor="retry-allowed-read-dirs" className="field-card-label">{t('Extra read directories (one per line)', 'Thư mục đọc thêm (mỗi dòng 1 đường dẫn)')}</label>
+              {task.agent === 'agy' && (
+                <div className="field-card" style={{ marginTop: 8 }}>
+                  <div className="field-card-head">
+                    <label htmlFor="retry-allowed-read-dirs" className="field-card-label">{t('Extra read directories (one per line)', 'Thư mục đọc thêm (mỗi dòng 1 đường dẫn)')}</label>
+                  </div>
+                  <textarea
+                    id="retry-allowed-read-dirs"
+                    rows={2}
+                    value={retryAllowedReadDirs}
+                    onChange={(event) => setRetryAllowedReadDirs(event.target.value)}
+                    placeholder={'C:\\docs\nC:\\shared-data'}
+                  />
                 </div>
-                <textarea
-                  id="retry-allowed-read-dirs"
-                  rows={2}
-                  value={retryAllowedReadDirs}
-                  onChange={(event) => setRetryAllowedReadDirs(event.target.value)}
-                  placeholder={'C:\\docs\nC:\\shared-data'}
-                />
-              </div>
-              <p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p>
+              )}
+              {task.agent === 'dsh' ? (
+                <p className="small-note">
+                  Mặc định dùng sandbox workspace-write an toàn (tự từ chối leo thang quyền). Chỉ tắt sandbox (danger-full-access) khi DSH cần tự chạy Vitest/Vite hoặc git commit trực tiếp trong phiên.
+                </p>
+              ) : (
+                <p className="small-note">Dùng “Tự duyệt” khi lần trước thất bại vì AGY bị chặn quyền chạy lệnh. Quyền chỉ áp dụng phiên này và được ghi nhật ký.</p>
+              )}
             </div>
           )}
           <ModelPicker agent={task.agent} list={retryModels} value={retryModel} onChange={value => { setRetryModel(value); setRetryEffort(null); }} loading={retryModelsLoading} error={retryModelsError} />

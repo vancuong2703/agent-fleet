@@ -142,6 +142,48 @@ describe('TaskService', () => {
     expect(store.latestRun(task.id)).toMatchObject({ commandPolicy: 'ask', allowedCommands: [] });
   });
 
+  test('DSH supports ask (confined sandbox guidance) vs auto (full-access override, audited permissions, no sandbox guidance)', async () => {
+    const inputs: Parameters<AgentAdapter['headless']>[0][] = [];
+    service = new TaskService({ store, bus, config, adapters: id => {
+      const adapter = fakeBacked(id);
+      return { ...adapter, headless: input => { inputs.push(input); return adapter.headless(input); } };
+    } });
+
+    const askTask = await service.run({ planId: plan.id, title: 'DSH ask task', agent: 'dsh', brief: 'dsh ask task', commandPolicy: 'ask' });
+    await finished(askTask);
+    expect(inputs[0].extraArgs).not.toContain('danger-full-access');
+    expect(inputs[0].brief).toBe(
+      'Time budget: at most 0.15 minutes for this attempt. Windows workspace-write sandbox (escalation disabled): edit inside the worktree via file tools; linked worktree .git/ sits outside and Node/Vite named pipes (e.g. vitest) fail with spawn EPERM — do not run git add/commit or vitest here, write your commit message to .fleet/commit-message.txt (UTF-8), and Fleet will commit and run the check command outside the sandbox when done.\n\ndsh ask task',
+    );
+    expect(store.readEvents(store.latestRun(askTask.id)!.id).some(stored => stored.event.kind === 'tool' && stored.event.name === 'command_permissions')).toBe(false);
+
+    await service.retry(askTask.id, { note: 'retry with auto', commandPolicy: 'auto' });
+    await finished(askTask);
+    expect(inputs[1].extraArgs).toContain('danger-full-access');
+    expect(inputs[1].brief).toBe('Time budget: at most 0.15 minutes for this attempt.\n\ndsh ask task\n\n## Ghi chú lần thử 2\nretry with auto');
+    expect(store.readEvents(store.latestRun(askTask.id)!.id).some(stored => stored.event.kind === 'tool' && stored.event.name === 'command_permissions' && stored.event.detail === 'DSH auto: danger-full-access (session only)')).toBe(true);
+  });
+
+  test('DSH rejects check-only, allowedCommands, and allowedReadDirs on run and retry', async () => {
+    service = new TaskService({ store, bus, config, adapters: fakeBacked });
+    await expect(service.run({ planId: plan.id, title: 'DSH bad policy', agent: 'dsh', brief: '', commandPolicy: 'check-only' }))
+      .rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.run({ planId: plan.id, title: 'DSH bad commands', agent: 'dsh', brief: '', allowedCommands: ['npm test'] }))
+      .rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.run({ planId: plan.id, title: 'DSH bad read dirs', agent: 'dsh', brief: '', allowedReadDirs: ['C:\\extra'] }))
+      .rejects.toMatchObject({ code: 'bad_request', message: expect.stringContaining('AGY only') });
+
+    const task = await service.run({ planId: plan.id, title: 'DSH valid task', agent: 'dsh', brief: 'dsh ok' });
+    await finished(task);
+
+    await expect(service.retry(task.id, { note: 'retry with check-only', commandPolicy: 'check-only' }))
+      .rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.retry(task.id, { note: 'retry with commands', allowedCommands: ['npm test'] }))
+      .rejects.toMatchObject({ code: 'bad_request' });
+    await expect(service.retry(task.id, { note: 'retry with read dirs', allowedReadDirs: ['C:\\extra'] }))
+      .rejects.toMatchObject({ code: 'bad_request', message: expect.stringContaining('AGY only') });
+  });
+
   test('invalid command approval input is rejected before creating a task', async () => {
     await expect(service.run({ planId: plan.id, title: 'Bad input', agent: 'agy', brief: '', allowedCommands: ['one\ntwo'] })).rejects.toMatchObject({ code: 'bad_request' });
     expect(store.listTasks()).toEqual([]);

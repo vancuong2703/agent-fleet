@@ -36,7 +36,7 @@ export interface RepoValidation {
 
 const IDLE_VALIDATION: RepoValidation = { status: 'idle', message: '', root: null, input: '' };
 
-const AGENT_IDS: AgentId[] = ['codex', 'qodercli', 'agy', 'opencode'];
+const AGENT_IDS: AgentId[] = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'];
 const NEW_PLAN = '__new__';
 export const COMPOSER_PREFS_KEY = 'fleet.composer';
 /** Drive letter (`C:\`, `C:/`) or a UNC share (`\\server\share`). */
@@ -167,6 +167,8 @@ export function composerTaskBody(input: {
     if (input.commandPolicy) body.commandPolicy = input.commandPolicy;
     if (input.commandPolicy === 'check-only' && input.allowedCommands && input.allowedCommands.length > 0) body.allowedCommands = input.allowedCommands;
     if (input.allowedReadDirs && input.allowedReadDirs.length > 0) body.allowedReadDirs = input.allowedReadDirs;
+  } else if (input.agent === 'dsh') {
+    if (input.commandPolicy === 'ask' || input.commandPolicy === 'auto') body.commandPolicy = input.commandPolicy;
   }
   const model = input.model?.trim();
   if (model) body.model = model;
@@ -196,6 +198,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   const [detectionError, setDetectionError] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [commandPolicy, setCommandPolicy] = useState<'ask' | 'check-only' | 'auto'>('auto');
+  const [dshAuto, setDshAuto] = useState(false);
   const [allowedCommands, setAllowedCommands] = useState('');
   const [model, setModel] = useState<string | null>(null);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
@@ -365,13 +368,13 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
         title: title.trim(),
         brief,
         checkCmd: check.trim() || undefined,
-        commandPolicy,
-        allowedCommands: allowed,
+        commandPolicy: agent === 'agy' ? commandPolicy : agent === 'dsh' ? (dshAuto ? 'auto' : 'ask') : undefined,
+        allowedCommands: agent === 'agy' ? allowed : undefined,
         model,
         reasoningEffort,
         depsMode: depsMode || undefined,
         timeoutMin: parsedTimeout,
-        allowedReadDirs: readDirs.length > 0 ? readDirs : undefined,
+        allowedReadDirs: agent === 'agy' && readDirs.length > 0 ? readDirs : undefined,
       }));
       onCreated(task);
     } catch (cause) {
@@ -587,6 +590,18 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
           />
         </div>
         {agent === 'agy' && <fieldset className="command-policy"><legend>Quyền lệnh AGY cho lần chạy này</legend><label className="check-field"><input type="checkbox" checked={commandPolicy === 'auto'} onChange={(event) => setCommandPolicy(event.target.checked ? 'auto' : 'ask')} />Tự duyệt lệnh terminal (công việc này)</label><p className="small-note">Quyền chỉ áp dụng lần chạy này; ghi nhật ký. Agent có thể chạy lệnh trong worktree để hoàn thành công việc.</p>{commandPolicy !== 'auto' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-policy-select" className="field-card-label">Phạm vi cho phép</label></div><select id="composer-policy-select" aria-label="Phạm vi quyền AGY" value={commandPolicy} onChange={(event) => setCommandPolicy(event.target.value as 'ask' | 'check-only')}><option value="ask">Hỏi quyền theo mặc định của AGY</option><option value="check-only">Chỉ lệnh kiểm tra và danh sách cho phép</option></select></div>}{commandPolicy === 'check-only' && <div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-cmds" className="field-card-label">Lệnh được cho phép thêm</label></div><textarea id="composer-allowed-cmds" rows={3} value={allowedCommands} onChange={(event) => setAllowedCommands(event.target.value)} placeholder={'npm test\nnode check.cjs'} /></div>}<div className="field-card" style={{ marginTop: 8 }}><div className="field-card-head"><label htmlFor="composer-allowed-read-dirs" className="field-card-label">{t("Extra read directories", "Thư mục đọc thêm (allowedReadDirs, mỗi dòng 1 đường dẫn)")}</label></div><textarea id="composer-allowed-read-dirs" rows={2} value={allowedReadDirs} onChange={(event) => setAllowedReadDirs(event.target.value)} placeholder={'C:\\docs\nC:\\shared-data'} /></div></fieldset>}
+        {agent === 'dsh' && (
+          <fieldset className="command-policy">
+            <legend>Sandbox DSH cho lần chạy này</legend>
+            <label className="check-field">
+              <input type="checkbox" checked={dshAuto} onChange={(event) => setDshAuto(event.target.checked)} />
+              Tắt sandbox DSH (danger-full-access cho công việc này)
+            </label>
+            <p className="small-note">
+              Mặc định dùng workspace-write an toàn (tự từ chối leo thang quyền; Fleet tạo commit qua .fleet/commit-message.txt và chạy lệnh kiểm tra bên ngoài). Chỉ bật khi cần DSH tự chạy Vitest/Vite hoặc git commit trong phiên.
+            </p>
+          </fieldset>
+        )}
         <p className="composer-note">Agent làm việc trong Git worktree riêng. Bạn xem thay đổi và duyệt Merge khi hoàn tất. Nhấn Ctrl+Enter để giao việc.</p>
       </>}
       {detectionError && <p className="muted">{detectionError}</p>}{error && <p className="banner banner-error" role="alert">{error}</p>}

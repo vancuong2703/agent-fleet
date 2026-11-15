@@ -7,6 +7,7 @@ const values = new Map([
   ['-f', 'file'], ['--file', 'file'], ['-s', 'resume'], ['--session', 'resume'], ['--resume', 'resume'],
   ['--profile', 'profile'], ['--install', 'install'], ['--theme', 'theme'], ['--patch', 'patch'],
   ['--cwd', 'cwd'], ['--mode', 'mode'], ['--format', 'format'], ['--permission', 'permission'], ['--timeout', 'timeout'],
+  ['--approval-policy', 'approvalPolicy'],
 ]);
 export function parseArgs(args) {
   const options = { operation: 'chat', profile: 'headless', patches: [], files: [], format: 'text' };
@@ -44,6 +45,7 @@ export function parseArgs(args) {
   if (options.mode && !['build', 'plan'].includes(options.mode)) throw new Error('Mode must be build or plan');
   if (!['text', 'json'].includes(options.format)) throw new Error('Format must be text or json');
   if (options.permission && !['read-only', 'workspace-write', 'danger-full-access'].includes(options.permission)) throw new Error('Unknown permission preset');
+  if (options.approvalPolicy && !['ask', 'never'].includes(options.approvalPolicy)) throw new Error('Unknown approval policy');
   if (options.model) {
     const hash = options.model.lastIndexOf('#');
     if (hash >= 0) { options.effort ??= options.model.slice(hash + 1); options.model = options.model.slice(0, hash); }

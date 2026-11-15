@@ -182,7 +182,7 @@ describe('dsh headless command line', () => {
       cmd: process.execPath,
       args: [
         dshChatEntry(), 'run', '--install', 'C:\\bin',
-        '--json', '--permission', 'workspace-write', '--cwd', headlessInput.cwd,
+        '--json', '--permission', 'workspace-write', '--approval-policy', 'never', '--cwd', headlessInput.cwd,
         '-',
       ],
       env: expect.objectContaining({
@@ -218,9 +218,20 @@ describe('dsh headless command line', () => {
   test('inserts --session and extraArgs before the final -', () => {
     const spec = getAdapter('dsh').headless({ ...headlessInput, sessionId: 'sess-123', extraArgs: ['--foo'] });
     expect(spec.args).toEqual([
-      dshChatEntry(), 'run', '--install', 'C:\\bin', '--foo',
-      '--json', '--permission', 'workspace-write', '--cwd', headlessInput.cwd,
+      dshChatEntry(), 'run', '--install', 'C:\\bin',
+      '--json', '--permission', 'workspace-write', '--approval-policy', 'never', '--cwd', headlessInput.cwd,
+      '--foo',
       '--session', 'sess-123',
+      '-',
+    ]);
+  });
+
+  test('extraArgs with --permission danger-full-access appears after default workspace-write', () => {
+    const spec = getAdapter('dsh').headless({ ...headlessInput, extraArgs: ['--permission', 'danger-full-access'] });
+    expect(spec.args).toEqual([
+      dshChatEntry(), 'run', '--install', 'C:\\bin',
+      '--json', '--permission', 'workspace-write', '--approval-policy', 'never', '--cwd', headlessInput.cwd,
+      '--permission', 'danger-full-access',
       '-',
     ]);
   });

@@ -7,7 +7,7 @@ import type { AgentAdapter } from './adapters/types.js';
 import type { Bus } from './bus.js';
 import type { FleetConfig } from './config.js';
 import { newId } from './ids.js';
-import { agyCommandArgs, validateAllowedReadDirs, validateCommandOptions, type CommandOptions } from './command-permissions.js';
+import { agyCommandArgs, dshCommandArgs, hasDshFullAccess, validateAllowedReadDirs, validateCommandOptions, type CommandOptions } from './command-permissions.js';
 import { dataDir, files } from './paths.js';
 import { isAlive, killTree, processImage } from './process.js';
 import { runAttempt, type RunOutcome } from './runner.js';
@@ -43,6 +43,27 @@ interface ActiveAttempt {
 const DEFAULT_NETWORK_MIN = 5;
 const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged', 'review', 'quota']);
 const pending = (task: Task): boolean => task.status === 'queued' || task.status === 'running';
+
+function validateAgentCommandPolicy(
+  agent: AgentId,
+  commandPolicy: CommandOptions['commandPolicy'],
+  allowedCommands: string[] | undefined,
+  allowedReadDirs: readonly string[],
+): void {
+  if (agent === 'agy') return;
+  if (allowedReadDirs.length > 0) {
+    throw new FleetError('bad_request', 'Extra read directories are currently supported by AGY only');
+  }
+  if (agent === 'dsh') {
+    if (commandPolicy === 'check-only' || (allowedCommands && allowedCommands.length > 0)) {
+      throw new FleetError('bad_request', 'DSH supports ask and auto command policies without explicit allowlists');
+    }
+    return;
+  }
+  if ((commandPolicy !== undefined && commandPolicy !== 'ask') || (allowedCommands && allowedCommands.length > 0)) {
+    throw new FleetError('bad_request', 'Command approval policies are supported by AGY and DSH only');
+  }
+}
 // These are the quota groups exposed by the existing AGY status parser.
 function agyQuotaGroup(model: string): string {
   if (/argon/i.test(model)) return 'GEMINI 4 ARGON';
@@ -136,13 +157,8 @@ export class TaskService {
     this.assertModelId(i.model);
     this.assertTimeoutMin(i.timeoutMin);
     try { validateCommandOptions(i); } catch (error) { throw new FleetError('bad_request', String(error)); }
-    if (i.agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
-      throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
-    }
     const allowedReadDirs = validateAllowedReadDirs(i.allowedReadDirs);
-    if (i.agent !== 'agy' && allowedReadDirs.length > 0) {
-      throw new FleetError('bad_request', 'Extra read directories are currently supported by AGY only');
-    }
+    validateAgentCommandPolicy(i.agent, i.commandPolicy, i.allowedCommands, allowedReadDirs);
     const plan = this.plan(i.planId);
     const verified = await this.verifyModel(i.agent, i.model ?? null);
     await this.verifyReasoning(i.agent, i.model ?? null, i.reasoningEffort);
@@ -222,14 +238,9 @@ export class TaskService {
         const depsMode = task.depsMode ?? plan.depsMode ?? 'link';
         await createWorktree({ repoPath: plan.repoPath, baseBranch: plan.baseBranch, branch: task.branch, path: task.worktreePath, depsMode });
       }
-      if (agent !== 'agy' && ((i.commandPolicy !== undefined && i.commandPolicy !== 'ask') || i.allowedCommands?.length)) {
-        throw new FleetError('bad_request', 'Command approval policies are currently supported by AGY only');
-      }
       const rawAllowedReadDirs = i.allowedReadDirs !== undefined ? i.allowedReadDirs : previous.agent === agent ? previous.allowedReadDirs : undefined;
       const allowedReadDirs = validateAllowedReadDirs(rawAllowedReadDirs);
-      if (agent !== 'agy' && allowedReadDirs.length > 0) {
-        throw new FleetError('bad_request', 'Extra read directories are currently supported by AGY only');
-      }
+      validateAgentCommandPolicy(agent, i.commandPolicy, i.allowedCommands, allowedReadDirs);
       await this.available(agent);
       const original = this.store.listRuns({ taskId })[0];
       if (!original) throw new FleetError('invalid_state', 'Task has no original run');
@@ -430,11 +441,24 @@ export class TaskService {
     const observedEvents: FleetEvent[] = [];
     try {
       const args = applyReasoningArg(run.agent, applyModelArg(cfg.extraArgs, run.model), run.reasoningEffort, run.model);
-      const approval = run.agent === 'agy' ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath, this.store.getPlan(task.planId)!.repoPath, run.allowedReadDirs) : { args, rules: [] };
+      const approval = run.agent === 'agy'
+        ? agyCommandArgs(args, run, task.checkCmd, task.worktreePath, this.store.getPlan(task.planId)!.repoPath, run.allowedReadDirs)
+        : run.agent === 'dsh'
+          ? dshCommandArgs(args, run)
+          : { args, rules: [] };
       if (run.model !== null) this.event(run, { kind: 'model', model: run.model, source: 'selected' });
-      if (approval.rules.length) this.event(run, { kind: 'tool', name: 'command_permissions', detail: `AGY ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)` });
+      if (approval.rules.length > 0) {
+        this.event(run, {
+          kind: 'tool',
+          name: 'command_permissions',
+          detail: `${run.agent === 'dsh' ? 'DSH' : 'AGY'} ${run.commandPolicy}: ${approval.rules.join(', ')} (session only)`,
+        });
+      }
+      const dshSandboxGuidance = run.agent === 'dsh' && !hasDshFullAccess(approval.args)
+        ? ' Windows workspace-write sandbox (escalation disabled): edit inside the worktree via file tools; linked worktree .git/ sits outside and Node/Vite named pipes (e.g. vitest) fail with spawn EPERM — do not run git add/commit or vitest here, write your commit message to .fleet/commit-message.txt (UTF-8), and Fleet will commit and run the check command outside the sandbox when done.'
+        : '';
       const withBudget = (text: string) => run.agent === 'fake' ? text
-        : `Time budget: at most ${effectiveTimeoutMin} minutes for this attempt.\n\n${text}`;
+        : `Time budget: at most ${effectiveTimeoutMin} minutes for this attempt.${dshSandboxGuidance}\n\n${text}`;
       outcome = await runAttempt({
         adapter: this.adapters(run.agent), bin: cfg.bin!, extraArgs: approval.args,
         brief: withBudget(run.brief), briefFile: files.brief(run.id), cwd: task.worktreePath, checkCmd: task.checkCmd,

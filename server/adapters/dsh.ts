@@ -227,9 +227,11 @@ export const dshAdapter: AgentAdapter = {
       cmd: launch.cmd,
       args: [
         launch.args[0]!, 'run', ...launch.args.slice(1),
-        ...i.extraArgs,
         '--json',
-        '--permission', 'workspace-write', '--cwd', i.cwd,
+        '--permission', 'workspace-write',
+        '--approval-policy', 'never',
+        '--cwd', i.cwd,
+        ...i.extraArgs,
         ...(i.sessionId ? ['--session', i.sessionId] : []),
         '-',
       ],

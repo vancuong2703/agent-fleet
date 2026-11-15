@@ -74,3 +74,32 @@ export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd
   settings.permissions = { ...permissions, allow: [...new Set([...existing, ...rules])] };
   return { args: [...remaining, '--settings', JSON.stringify(settings)], rules };
 }
+
+/**
+ * Appends `--permission danger-full-access` to DSH arguments when the command policy is auto.
+ */
+export function dshCommandArgs(args: string[], options: Pick<CommandOptions, 'commandPolicy'>): { args: string[]; rules: string[] } {
+  if ((options.commandPolicy ?? 'ask') === 'auto') {
+    return { args: [...args, '--permission', 'danger-full-access'], rules: ['danger-full-access'] };
+  }
+  return { args, rules: [] };
+}
+
+/**
+ * Returns true iff the last `--permission` option value equals 'danger-full-access'.
+ * Handles both `'--permission', value` and `'--permission=value'`.
+ */
+export function hasDshFullAccess(args: readonly string[]): boolean {
+  let lastPermission: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === '--permission') {
+      if (index + 1 < args.length) {
+        lastPermission = args[++index];
+      }
+    } else if (arg.startsWith('--permission=')) {
+      lastPermission = arg.slice(13);
+    }
+  }
+  return lastPermission === 'danger-full-access';
+}

@@ -28,6 +28,7 @@ Session and model:
   -s, --session <id>          Resume a specific session (also: --resume)
       --mode build|plan       Work mode (also: --plan)
       --permission <preset>   read-only, workspace-write, danger-full-access
+      --approval-policy <mode>   ask, never
       --cwd <directory>       Project directory
 
 Output and runtime:
@@ -80,9 +81,9 @@ try {
   const interactive = options.operation === 'chat' && !options.doctor;
   const temp = mkdtempSync(path.join(tmpdir(), 'dsh-chat-'));
   const overlay = path.join(temp, 'terminal.patch.yml');
-  writeFileSync(overlay, makeOverlay(fileURLToPath(new URL('../src/plugin.mjs', import.meta.url))), { mode: 0o600 });
+  writeFileSync(overlay, makeOverlay(fileURLToPath(new URL('../src/plugin.mjs', import.meta.url)), { permission: options.permission, approvalPolicy: options.approvalPolicy }), { mode: 0o600 });
   cleanup = () => rmSync(temp, { recursive: true, force: true }); process.once('exit', cleanup);
-  const runtimeOptions = { profile: options.profile, resume: options.resume, continue: options.continue, theme: options.theme, doctor: options.doctor, model: options.model, effort: options.effort, mode: options.mode, permission: options.permission, operation: options.operation, noninteractive: !interactive, fleet: process.env.DSH_CHAT_FLEET === '1', version: VERSION };
+  const runtimeOptions = { profile: options.profile, resume: options.resume, continue: options.continue, theme: options.theme, doctor: options.doctor, model: options.model, effort: options.effort, mode: options.mode, permission: options.permission, approvalPolicy: options.approvalPolicy, operation: options.operation, noninteractive: !interactive, fleet: process.env.DSH_CHAT_FLEET === '1', version: VERSION };
   child = spawn(launch.bin, [...launch.args, '--profile', options.profile, ...options.patches.flatMap(f => ['--patch', f]), '--patch', overlay], {
     cwd: path.resolve(options.cwd ?? '.'), env: { ...env, DSH_CHAT_OPTIONS: JSON.stringify(runtimeOptions) },
     stdio: options.doctor ? 'inherit' : ['pipe', 'pipe', 'pipe', 'ipc'], shell: false, windowsHide: true,

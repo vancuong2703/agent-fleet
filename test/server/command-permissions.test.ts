@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agyCommandArgs, validateAllowedReadDirs, validateCommandOptions } from '../../server/command-permissions.js';
+import { agyCommandArgs, dshCommandArgs, hasDshFullAccess, validateAllowedReadDirs, validateCommandOptions } from '../../server/command-permissions.js';
 
 describe('AGY per-run command approval', () => {
   test('ask permits reading the plan repository without granting commands or writes', () => {
@@ -73,5 +73,36 @@ describe('AGY allowed read directories', () => {
   test('validateCommandOptions checks allowedReadDirs too', () => {
     expect(() => validateCommandOptions({ allowedReadDirs: ['C:\\a\nb'] })).toThrow();
     expect(() => validateCommandOptions({ allowedReadDirs: ['C:\\fine'] })).not.toThrow();
+  });
+});
+
+describe('DSH command approval and permission flags', () => {
+  test('dshCommandArgs appends --permission danger-full-access when commandPolicy is auto', () => {
+    const result = dshCommandArgs(['--model', 'fast'], { commandPolicy: 'auto' });
+    expect(result).toEqual({
+      args: ['--model', 'fast', '--permission', 'danger-full-access'],
+      rules: ['danger-full-access'],
+    });
+  });
+
+  test('dshCommandArgs returns unmodified args and empty rules when commandPolicy is ask or undefined', () => {
+    const args = ['--model', 'fast'];
+    expect(dshCommandArgs(args, { commandPolicy: 'ask' })).toEqual({ args, rules: [] });
+    expect(dshCommandArgs(args, {})).toEqual({ args, rules: [] });
+  });
+
+  test('hasDshFullAccess evaluates whether the last --permission flag is danger-full-access', () => {
+    expect(hasDshFullAccess([])).toBe(false);
+    expect(hasDshFullAccess(['--json', '--cwd', 'C:\\wt'])).toBe(false);
+    expect(hasDshFullAccess(['--permission', 'workspace-write'])).toBe(false);
+    expect(hasDshFullAccess(['--permission=workspace-write'])).toBe(false);
+    expect(hasDshFullAccess(['--permission', 'danger-full-access'])).toBe(true);
+    expect(hasDshFullAccess(['--permission=danger-full-access'])).toBe(true);
+    expect(hasDshFullAccess(['--permission', 'danger-full-access', '--permission', 'workspace-write'])).toBe(false);
+    expect(hasDshFullAccess(['--permission', 'danger-full-access', '--permission=workspace-write'])).toBe(false);
+    expect(hasDshFullAccess(['--permission', 'workspace-write', '--permission', 'danger-full-access'])).toBe(true);
+    expect(hasDshFullAccess(['--permission=workspace-write', '--permission=danger-full-access'])).toBe(true);
+    expect(hasDshFullAccess(['--permission', 'workspace-write', '--other', 'value', '--permission', 'danger-full-access'])).toBe(true);
+    expect(hasDshFullAccess(['--permission'])).toBe(false);
   });
 });

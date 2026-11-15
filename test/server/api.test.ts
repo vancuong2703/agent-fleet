@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { BusMsg, Plan, Task, TaskResult } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
-import { buildServer } from '../../server/api.js';
+import { buildServer, createPtyResolver } from '../../server/api.js';
 import { Bus } from '../../server/bus.js';
 import type { FleetConfig } from '../../server/config.js';
 import { files } from '../../server/paths.js';
@@ -235,6 +235,41 @@ describe('HTTP and WebSocket API', () => {
     expect((await post('/api/tasks', { planId: plan.id, agent: 'agy', title: 'bad command', brief: '', commandPolicy: 'invalid' })).statusCode).toBe(400);
     expect((await post('/api/tasks', { planId: plan.id, agent: 'agy', title: 'bad command', brief: '', commandPolicy: 'check-only', allowedCommands: ['one\ntwo'] })).statusCode).toBe(400);
     expect(store.listTasks()).toHaveLength(0);
+  });
+
+  test('DSH command approval validation and PTY terminal flags', async () => {
+    const created = await post('/api/plans', { name: 'DSH API Approval', repoPath: repo });
+    const plan = created.json<Plan>();
+    expect((await post('/api/tasks', { planId: plan.id, agent: 'dsh', title: 'dsh check-only', brief: '', commandPolicy: 'check-only' })).statusCode).toBe(400);
+    expect((await post('/api/tasks', { planId: plan.id, agent: 'dsh', title: 'dsh allow-command', brief: '', commandPolicy: 'auto', allowedCommands: ['npm test'] })).statusCode).toBe(400);
+    expect((await post('/api/tasks', { planId: plan.id, agent: 'dsh', title: 'dsh allow-read', brief: '', allowedReadDirs: ['C:\\extra'] })).statusCode).toBe(400);
+    expect(store.listTasks()).toHaveLength(0);
+
+    const config: FleetConfig = {
+      port: 4500,
+      agents: {
+        codex: { bin: null, maxParallel: 2, extraArgs: [] },
+        qodercli: { bin: null, maxParallel: 2, extraArgs: [] },
+        agy: { bin: null, maxParallel: 2, extraArgs: [] },
+        opencode: { bin: null, maxParallel: 2, extraArgs: [] },
+        dsh: { bin: process.execPath, maxParallel: 2, extraArgs: [] },
+      },
+      maxParallelTotal: 4,
+      timeouts: { totalMin: 1, idleMin: 1 },
+    };
+    await writeFile(files.config(), JSON.stringify(config));
+    const task = store.createTask({ id: 't-dsh-pty', planId: plan.id, agent: 'dsh', title: 'PTY test', branch: 'fleet/dsh', worktreePath: repo, checkCmd: null });
+    store.createRun({ taskId: task.id, agent: 'dsh', brief: 'b', note: null, commandPolicy: 'auto', allowedCommands: [] });
+    const resolver = createPtyResolver(store);
+    const resolvedAuto = resolver(task.id);
+    expect(resolvedAuto.args).toContain('--permission');
+    expect(resolvedAuto.args).toContain('danger-full-access');
+    const autoIndex = resolvedAuto.args.indexOf('danger-full-access');
+    expect(resolvedAuto.args[autoIndex - 1]).toBe('--permission');
+
+    store.createRun({ taskId: task.id, agent: 'dsh', brief: 'b2', note: null, commandPolicy: 'ask', allowedCommands: [] });
+    const resolvedAsk = resolver(task.id);
+    expect(resolvedAsk.args).not.toContain('danger-full-access');
   });
 
   test('rejects wrong Host and Origin on all paths except GET health', async () => {

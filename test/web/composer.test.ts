@@ -130,6 +130,11 @@ describe('composer preferences', () => {
     expect(prefs).toEqual({ agent: 'agy', planId: 'p-two' });
   });
 
+  test('restores dsh as a remembered agent', () => {
+    const prefs = readComposerPrefs(storage({ value: JSON.stringify({ agent: 'dsh', planId: 'p-one' }) }));
+    expect(prefs).toEqual({ agent: 'dsh', planId: 'p-one' });
+  });
+
   test('ignores an unknown agent, a transient new plan and broken JSON', () => {
     expect(readComposerPrefs(storage({ value: JSON.stringify({ agent: 'nope', planId: 'p-one' }) }))).toEqual({ planId: 'p-one' });
     expect(readComposerPrefs(storage({ value: JSON.stringify({ agent: 'codex', planId: '__new__' }) }))).toEqual({ agent: 'codex' });
@@ -205,6 +210,43 @@ describe('composerTaskBody', () => {
       allowedReadDirs: ['C:\\docs'],
     });
     expect(body).not.toHaveProperty('allowedReadDirs');
+  });
+
+  test('keeps commandPolicy ask and auto for dsh without allowed commands or read dirs', () => {
+    const askBody = composerTaskBody({
+      ...base,
+      agent: 'dsh',
+      commandPolicy: 'ask',
+      allowedCommands: ['npm test'],
+      allowedReadDirs: ['C:\\docs'],
+    });
+    expect(askBody).toMatchObject({ commandPolicy: 'ask' });
+    expect(askBody).not.toHaveProperty('allowedCommands');
+    expect(askBody).not.toHaveProperty('allowedReadDirs');
+
+    const autoBody = composerTaskBody({
+      ...base,
+      agent: 'dsh',
+      commandPolicy: 'auto',
+      allowedCommands: ['npm test'],
+      allowedReadDirs: ['C:\\docs'],
+    });
+    expect(autoBody).toMatchObject({ commandPolicy: 'auto' });
+    expect(autoBody).not.toHaveProperty('allowedCommands');
+    expect(autoBody).not.toHaveProperty('allowedReadDirs');
+  });
+
+  test('strips check-only commandPolicy for dsh', () => {
+    const checkOnlyBody = composerTaskBody({
+      ...base,
+      agent: 'dsh',
+      commandPolicy: 'check-only',
+      allowedCommands: ['npm test'],
+      allowedReadDirs: ['C:\\docs'],
+    });
+    expect(checkOnlyBody).not.toHaveProperty('commandPolicy');
+    expect(checkOnlyBody).not.toHaveProperty('allowedCommands');
+    expect(checkOnlyBody).not.toHaveProperty('allowedReadDirs');
   });
 });
 

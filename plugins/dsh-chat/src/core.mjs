@@ -30,7 +30,17 @@ export function resolveLaunch({ install, exists = existsSync, env = process.env 
 }
 
 /** Later patch layers retain provider/tool settings and replace only the frontend. */
-export function makeOverlay(pluginPath) {
+export function makeOverlay(pluginPath, options = {}) {
+  if (options.permission && !['read-only', 'workspace-write', 'danger-full-access'].includes(options.permission)) {
+    throw new Error('Unknown permission preset');
+  }
+  if (options.approvalPolicy && !['ask', 'never'].includes(options.approvalPolicy)) {
+    throw new Error('Unknown approval policy');
+  }
+  const effectiveApproval = options.approvalPolicy ?? (options.permission === 'danger-full-access' ? 'never' : undefined);
+  const sandboxMode = options.permission ? `'${options.permission}'` : "!!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'";
+  const permissionBlock = options.permission ? `- id: permission\n  config:\n    defaultPreset: '${options.permission}'\n` : '';
+  const approvalBlock = effectiveApproval ? `- id: approval\n  config:\n    policy: '${effectiveApproval}'\n` : '';
   return `# Generated DSH Chat frontend overlay. Contains no credentials.\n
 - id: headless-startup
   disabled: true
@@ -39,9 +49,9 @@ export function makeOverlay(pluginPath) {
 - id: sandbox-policy
   inject: []
   config:
-    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    mode: ${sandboxMode}
     workspaceRoot: !!js process.cwd()
-- id: sdk-app-startup
+${permissionBlock}${approvalBlock}- id: sdk-app-startup
   disabled: true
 - id: sdk-jsonrpc-server
   disabled: true
@@ -158,7 +168,16 @@ export class ChatController extends EventEmitter {
     } else if (this.options.resume) await this.resume(this.options.resume); else await this.newSession();
     if (this.options.model) await this.selectModel(this.options.model, { persist: false, effort: this.options.effort });
     if (this.options.effort && !this.options.model) await this.setEffort(this.options.effort, { persist: false });
-    if (this.options.permission) await this.command(`/permission ${this.options.permission}`);
+    if (this.options.permission) {
+      const currentPreset = this.ctx.get?.('permissionPresets')?.current?.(this.agent?.session);
+      if (currentPreset !== this.options.permission) await this.command(`/permission ${this.options.permission}`);
+    }
+    if (this.options.approvalPolicy) {
+      const approval = this.ctx.get?.('approval');
+      if (approval?.setPolicy && approval.overrideOf?.(this.agent?.session) !== this.options.approvalPolicy) {
+        approval.setPolicy(this.agent, this.options.approvalPolicy);
+      }
+    }
     if (this.options.mode === 'plan') await this.command('/plan');
     this.state.commands = this.commandDescriptors();
     this.changed();
@@ -442,7 +461,10 @@ export class ChatController extends EventEmitter {
   owns(req) { return req.agent === this.agent; }
   async approval(req, next) {
     if (!this.owns(req)) return next();
-    if (this.options.noninteractive) { this.emit('event', { type: 'interaction_required', kind: 'approval', tool: req.tool }); return 'rejected'; }
+    if (this.options.noninteractive) {
+      if (this.options.approvalPolicy !== 'never') this.emit('event', { type: 'interaction_required', kind: 'approval', tool: req.tool });
+      return 'rejected';
+    }
     const answer = await this.waitForAnswer({ kind: 'approval', choices: ['Reject', 'Allow once'], choiceValues: ['n', 'y'], text: `Allow once: ${safeText(req.tool)}\n${safeText(req.reason ?? '')}\n\nReject [n] / Allow once [y]\n↑↓ choose, or type y to allow once. Empty Enter rejects.` }, req.signal);
     if (answer === undefined) return 'cancelled';
     return answer.trim().toLowerCase() === 'y' ? 'allowed-once' : 'rejected';

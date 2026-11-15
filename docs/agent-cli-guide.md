@@ -160,9 +160,16 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - Thống kê nằm ở `key-pool-history*.json`: mỗi chu kỳ một bản ghi, gồm output và request theo từng giờ (giờ máy).
   - Lệnh `th-key stats` / `harbor-key stats` tính giới hạn thật trung bình và tỷ lệ dùng theo 4 khung giờ.
   - Khi có từ 4 chu kỳ hết quota trở lên, lệnh ước lượng hệ số "tốn quota" của từng khung giờ (bình phương tối thiểu).
-- Agent `dsh` trong Fleet (từ 2.7.29, DSH Chat 0.3.0):
+- Agent `dsh` trong Fleet (từ 2.7.29, DSH Chat 0.3.0, cập nhật 2.7.43):
   - Fleet có agent `dsh` (tên hiển thị "DeepSeek Harness"). Bin mặc định: `%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe`.
-  - Không spawn `dsh.cmd`. Fleet dùng Node đi kèm để chạy `plugins/dsh-chat/bin/dsh-chat.mjs run --install "<dir chứa bin>" --json --permission workspace-write --cwd "<worktree>" ... -`; brief đưa qua stdin. Bridge sau đó nạp runtime DSH gốc với `ELECTRON_RUN_AS_NODE=1`.
+  - Không spawn `dsh.cmd`. Fleet dùng Node đi kèm để chạy `plugins/dsh-chat/bin/dsh-chat.mjs run --install "<dir chứa bin>" --json ... -`; brief đưa qua stdin. Bridge sau đó nạp runtime DSH gốc với `ELECTRON_RUN_AS_NODE=1`.
+  - **Chế độ sandbox và quyền lệnh trong Fleet 2.7.43:**
+    - **Mặc định an toàn (sandbox `workspace-write`):** Chạy headless mặc định với `--permission workspace-write --approval-policy never`. DSH chỉ có quyền đọc/ghi trong thư mục worktree và tự động từ chối mọi yêu cầu leo thang quyền, tránh treo tiến trình chờ prompt tương tác.
+    - **Thứ tự tham số (`extraArgs` override):** Từ 2.7.43, các cờ mặc định được đặt đúng thứ tự trước `extraArgs`, bảo đảm cấu hình người dùng trong `extraArgs` có thể ghi đè cờ mặc định khi cần.
+    - **Opt-in per-task `--command-policy auto` (`danger-full-access`):** Khi công việc cần DSH tự chạy kiểm thử (ví dụ Vitest/Vite cần named pipes hoặc IPC bị sandbox chặn) hoặc chạy `git commit` trực tiếp trong linked worktree, người dùng có thể opt-in tắt sandbox cho phiên đó:
+      - Web UI: Checkbox "Tắt sandbox DSH (danger-full-access cho công việc này)" trong Composer (mặc định tắt) hoặc chọn "Tắt sandbox DSH (danger-full-access — chỉ phiên này)" trong dialog Retry.
+      - CLI: Truyền `--command-policy auto`, Fleet sẽ chuyển `--permission danger-full-access` cho DSH.
+    - **Phối hợp `.fleet/commit-message.txt` và unconfined `checkCmd`:** Khi chạy trong sandbox `workspace-write`, DSH không cần quyền git commit hay vượt sandbox; agent chỉ cần ghi commit message vào `.fleet/commit-message.txt`, Fleet sẽ tự động tạo git commit sau khi hoàn thành. Lệnh kiểm tra `checkCmd` do runner của Fleet chạy độc lập bên ngoài sandbox DSH (unconfined), bảo đảm bộ test chạy đầy đủ.
   - Đọc version miễn phí: `… cli.js -V` (ví dụ `0.2.2-rc.2`). Từ Fleet 2.7.36, bridge hỗ trợ `rc.1` và `rc.2`, gồm API chờ cây agent đổi từ `waitForChildren` sang `waitForTreeWork`. Dashboard chỉ probe version + mở app, không chạy lệnh tốn quota.
   - **Hỗ trợ model riêng cho từng run/retry/continue:** `fleet run --plan PLAN_ID --agent dsh --model tokenharbor/deepseek-v4.1-flash:free --title "Sửa lỗi" --brief-text "Nội dung"`. Dùng `#off/#high` khi route hỗ trợ effort đó. Không sửa model mặc định hoặc preferences của người dùng.
   - Danh sách model lấy từ `dsh models --json` qua frontend đi kèm; danh sách thiếu do provider lỗi không được dùng để từ chối những route còn lại. Khi provider không xác minh được catalog, runtime DSH kiểm tra model trước khi gửi prompt.

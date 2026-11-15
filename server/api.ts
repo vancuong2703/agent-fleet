@@ -10,7 +10,7 @@ import { getAdapter, getAdapterConfig } from './adapters/index.js';
 import type { Bus } from './bus.js';
 import { loadConfig } from './config.js';
 import { isCorruptionError } from './db-maintenance.js';
-import { agyCommandArgs } from './command-permissions.js';
+import { agyCommandArgs, dshCommandArgs } from './command-permissions.js';
 import { registerDashboardRoutes } from './dashboard.js';
 import { Observability } from './observability.js';
 import { ConnectionRegistry } from './connections.js';
@@ -91,7 +91,11 @@ export function createPtyResolver(store: Store): PtyResolver {
       model: run?.model ?? null,
     });
     spec.args = applyReasoningArg(task.agent, applyModelArg(spec.args, run?.model ?? null), run?.reasoningEffort, run?.model ?? null);
-    const args = task.agent === 'agy' && run ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath, store.getPlan(task.planId)!.repoPath, run.allowedReadDirs).args : spec.args;
+    const args = task.agent === 'agy' && run
+      ? agyCommandArgs(spec.args, run, task.checkCmd, task.worktreePath, store.getPlan(task.planId)!.repoPath, run.allowedReadDirs).args
+      : task.agent === 'dsh' && run
+        ? dshCommandArgs(spec.args, run).args
+        : spec.args;
     return { cmd: spec.cmd, args, cwd: task.worktreePath };
   };
 }
