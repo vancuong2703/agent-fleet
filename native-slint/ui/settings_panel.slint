@@ -1,6 +1,99 @@
+// P2 · Settings panel — appearance preferences, save feedback and connection diagnostics.
+// Preferences are shared with the desktop build through `desktop-settings.json`.
+import { ScrollView } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
 import { PrefsUi } from "types.slint";
-import { SurfaceCard, FleetButton, ChipOption, BannerAlert } from "widgets.slint";
+import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert } from "widgets.slint";
+
+component FieldLabel inherits Text {
+    font-family: "Segoe UI";
+    font-size: ThemeTokens.font-xs;
+    font-weight: 600;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component MetaText inherits Text {
+    font-family: "Segoe UI";
+    font-size: ThemeTokens.font-xs;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component SectionTitle inherits Text {
+    font-family: "Segoe UI";
+    font-size: ThemeTokens.font-body;
+    font-weight: 600;
+    color: ThemeTokens.ink;
+    vertical-alignment: center;
+}
+
+component ValueText inherits Text {
+    font-family: "Cascadia Mono";
+    font-size: ThemeTokens.font-xs;
+    color: ThemeTokens.ink;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Labelled diagnostic value: one line on wide viewports, stacked when compact.
+component InfoRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+
+    spacing: 2px;
+
+    if ThemeTokens.is-compact: VerticalLayout {
+        spacing: 2px;
+        FieldLabel { text: root.label; }
+        ValueText { text: root.value == "" ? "—" : root.value; }
+    }
+
+    if !ThemeTokens.is-compact: HorizontalLayout {
+        spacing: ThemeTokens.sp-sm;
+        FieldLabel {
+            text: root.label;
+            min-width: 116px;
+        }
+        ValueText {
+            text: root.value == "" ? "—" : root.value;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// One labelled chip group. `values` carries the backend/preference value written back to
+// `desktop-settings.json`, `labels` carries the localized label shown on the chip.
+component ChipGroup inherits VerticalLayout {
+    in property <string> title;
+    in property <[string]> values;
+    in property <[string]> labels;
+    in property <string> current;
+    callback picked(string);
+
+    spacing: ThemeTokens.sp-xs;
+
+    FieldLabel { text: root.title; }
+
+    if !ThemeTokens.is-compact: HorizontalLayout {
+        spacing: ThemeTokens.sp-xs;
+        for value[i] in root.values : ChipOption {
+            label: root.labels[i];
+            active: root.current == value;
+            clicked => { root.picked(value); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    if ThemeTokens.is-compact: VerticalLayout {
+        spacing: ThemeTokens.sp-xs;
+        for value[i] in root.values : ChipOption {
+            label: root.labels[i];
+            active: root.current == value;
+            clicked => { root.picked(value); }
+        }
+    }
+}
 
 export component SettingsPanel inherits Rectangle {
     in property <PrefsUi> prefs;
@@ -19,14 +112,236 @@ export component SettingsPanel inherits Rectangle {
     callback retry-save();
     callback reconnect-clicked();
 
+    // Connection badge derived from the WS status string; unknown values stay neutral so
+    // the pill never claims a healthy link.
+    property <string> ws-tone: root.ws-status == "ok"
+        || root.ws-status == "online"
+        || root.ws-status == "open"
+        || root.ws-status == "connected"
+        || root.ws-status == "ready"
+        ? "ok"
+        : (root.ws-status == "connecting"
+            || root.ws-status == "reconnecting"
+            || root.ws-status == "pending"
+            || root.ws-status == "idle"
+            ? "warn"
+            : (root.ws-status == "offline"
+                || root.ws-status == "disconnected"
+                || root.ws-status == "closed"
+                || root.ws-status == "error"
+                || root.ws-status == "failed"
+                ? "bad"
+                : "plain"));
+    property <string> ws-glyph: root.ws-tone == "ok"
+        ? "✓"
+        : (root.ws-tone == "warn" ? "•" : (root.ws-tone == "bad" ? "!" : ""));
+    property <string> ws-label: root.ws-status == ""
+        ? ThemeTokens.tr("Unknown", "Chưa rõ")
+        : root.ws-status;
+
     background: transparent;
+
     VerticalLayout {
-        spacing: ThemeTokens.sp-md;
-        Text {
-            text: ThemeTokens.tr("Settings", "Cài đặt");
-            color: ThemeTokens.ink;
-            font-size: ThemeTokens.font-h2;
-            font-weight: 600;
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                width: parent.width;
+                padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+                spacing: ThemeTokens.sp-md;
+
+                // ------------------------------------------------ title & save feedback
+                VerticalLayout {
+                    spacing: ThemeTokens.sp-xs;
+
+                    Text {
+                        text: ThemeTokens.tr("Settings", "Cài đặt");
+                        font-family: "Segoe UI";
+                        color: ThemeTokens.ink;
+                        font-size: ThemeTokens.font-h2;
+                        font-weight: 600;
+                    }
+
+                    MetaText {
+                        text: ThemeTokens.tr(
+                            "Appearance options are shared with the desktop build and synced to desktop-settings.json.",
+                            "Các tuỳ chọn giao diện dùng chung với bản desktop và được đồng bộ với desktop-settings.json.");
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.prefs.is-saving || root.save-ok-notice: HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    if root.prefs.is-saving: MetaText {
+                        text: ThemeTokens.tr("Saving...", "Đang lưu...");
+                    }
+                    if root.save-ok-notice && !root.prefs.is-saving: StatusPill {
+                        glyph: "✓";
+                        label: ThemeTokens.tr("Saved", "Đã lưu");
+                        tone: "ok";
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                if root.prefs.load-error != "": BannerAlert {
+                    tone: "warn";
+                    title: ThemeTokens.tr(
+                        "Previous settings could not be read — using defaults",
+                        "Không đọc được tệp cài đặt trước đó — đang dùng mặc định");
+                    detail: root.prefs.load-error;
+                }
+
+                if root.prefs.save-error != "": BannerAlert {
+                    tone: "error";
+                    title: ThemeTokens.tr(
+                        "Could not save settings",
+                        "Không lưu được cài đặt");
+                    detail: root.prefs.save-error;
+                    action-label: ThemeTokens.tr("Retry save", "Thử lưu lại");
+                    action-clicked => { root.retry-save(); }
+                }
+
+                // ------------------------------------------------------ appearance card
+                SurfaceCard {
+                    VerticalLayout {
+                        padding: ThemeTokens.sp-md;
+                        spacing: ThemeTokens.sp-md;
+
+                        SectionTitle {
+                            text: ThemeTokens.tr("Appearance", "Giao diện");
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Theme", "Chủ đề");
+                            values: ["light", "dark", "system"];
+                            labels: [
+                                ThemeTokens.tr("Light", "Sáng"),
+                                ThemeTokens.tr("Dark", "Tối"),
+                                ThemeTokens.tr("System", "Theo hệ thống")
+                            ];
+                            current: root.prefs.theme;
+                            picked(value) => { root.set-theme(value); }
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Surface", "Nền giấy");
+                            values: ["plain", "warm"];
+                            labels: [
+                                ThemeTokens.tr("Plain", "Trắng thoáng"),
+                                ThemeTokens.tr("Warm paper", "Giấy ấm")
+                            ];
+                            current: root.prefs.style;
+                            picked(value) => { root.set-style(value); }
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Language", "Ngôn ngữ");
+                            values: ["vi", "en"];
+                            labels: ["Tiếng Việt", "English"];
+                            current: root.prefs.language;
+                            picked(value) => { root.set-language(value); }
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Text size", "Cỡ chữ");
+                            values: ["standard", "large"];
+                            labels: [
+                                ThemeTokens.tr("Standard", "Chuẩn"),
+                                ThemeTokens.tr("Large", "Lớn")
+                            ];
+                            current: root.prefs.size;
+                            picked(value) => { root.set-size(value); }
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Motion", "Chuyển động");
+                            values: ["system", "reduced", "off"];
+                            labels: [
+                                ThemeTokens.tr("System", "Theo hệ thống"),
+                                ThemeTokens.tr("Reduced", "Giảm nhẹ"),
+                                ThemeTokens.tr("Off", "Tắt")
+                            ];
+                            current: root.prefs.motion;
+                            picked(value) => { root.set-motion(value); }
+                        }
+
+                        ChipGroup {
+                            title: ThemeTokens.tr("Font", "Font chữ");
+                            values: ["system", "inter", "bricolage"];
+                            labels: [
+                                ThemeTokens.tr("System (Segoe UI)", "Hệ thống (Segoe UI)"),
+                                "Inter",
+                                "Bricolage"
+                            ];
+                            current: root.prefs.font;
+                            picked(value) => { root.set-font(value); }
+                        }
+                    }
+                }
+
+                // ---------------------------------------------- connection & diagnostics
+                SurfaceCard {
+                    VerticalLayout {
+                        padding: ThemeTokens.sp-md;
+                        spacing: ThemeTokens.sp-md;
+
+                        SectionTitle {
+                            text: ThemeTokens.tr("Connection & Diagnostics", "Kết nối & Chẩn đoán");
+                        }
+
+                        HorizontalLayout {
+                            spacing: ThemeTokens.sp-sm;
+                            FieldLabel {
+                                text: ThemeTokens.tr("WebSocket", "WebSocket");
+                                vertical-alignment: center;
+                            }
+                            StatusPill {
+                                glyph: root.ws-glyph;
+                                label: root.ws-label;
+                                tone: root.ws-tone;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        VerticalLayout {
+                            spacing: ThemeTokens.sp-sm;
+
+                            InfoRow {
+                                label: ThemeTokens.tr("Server URL", "Địa chỉ server");
+                                value: root.server-url;
+                            }
+                            InfoRow {
+                                label: ThemeTokens.tr("Instance", "Mã instance");
+                                value: root.instance-id;
+                            }
+                            InfoRow {
+                                label: ThemeTokens.tr("Data directory", "Thư mục dữ liệu");
+                                value: root.data-dir;
+                            }
+                        }
+
+                        Text {
+                            text: ThemeTokens.tr(
+                                "Access tokens stay on the Fleet server and are never displayed here. If you suspect a leak, rotate the token and reconnect.",
+                                "Token truy cập chỉ nằm trên server Fleet và không bao giờ hiển thị ở đây. Nếu nghi ngờ token bị lộ, hãy tạo lại token rồi kết nối lại.");
+                            font-family: "Segoe UI";
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: ThemeTokens.sp-sm;
+                            FleetButton {
+                                label: ThemeTokens.tr("Reconnect", "Kết nối lại");
+                                variant: "secondary";
+                                clicked => { root.reconnect-clicked(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
         }
     }
 }
