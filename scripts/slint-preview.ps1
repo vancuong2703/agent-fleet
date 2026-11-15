@@ -11,12 +11,32 @@ if (!(Test-Path -LiteralPath (Join-Path $toolchainRoot '.tmp\rust-portable\toolc
     if ($env:FLEET_RUST_ROOT -and (Test-Path -LiteralPath (Join-Path $env:FLEET_RUST_ROOT '.tmp\rust-portable\toolchain\bin\cargo.exe'))) {
         $toolchainRoot = $env:FLEET_RUST_ROOT
     } else {
-        $commonDir = (& git -C $repo rev-parse --git-common-dir 2>$null | Select-Object -First 1)
-        if ($LASTEXITCODE -eq 0 -and $commonDir) {
-            $resolvedCommon = if ([IO.Path]::IsPathRooted($commonDir)) { $commonDir } else { Join-Path $repo $commonDir }
-            $candidate = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetFullPath($resolvedCommon)) '..'))
-            if (Test-Path -LiteralPath (Join-Path $candidate '.tmp\rust-portable\toolchain\bin\cargo.exe')) {
-                $toolchainRoot = $candidate
+        # Linked worktrees store a `.git` file (`gitdir: <main>/.git/worktrees/<id>`).
+        # Parse it directly so headless runners without `git` on PATH still resolve `.tmp/rust-portable`.
+        $dotGit = Join-Path $repo '.git'
+        if (Test-Path -LiteralPath $dotGit -PathType Leaf) {
+            $gitLine = Get-Content -LiteralPath $dotGit -TotalCount 1 -ErrorAction SilentlyContinue
+            if ($gitLine -match '^\s*gitdir:\s*(.+?)\s*$') {
+                $gitDir = $matches[1].Trim()
+                if (![IO.Path]::IsPathRooted($gitDir)) { $gitDir = Join-Path $repo $gitDir }
+                $gitDir = [IO.Path]::GetFullPath($gitDir)
+                $parentDir = Split-Path -Parent $gitDir
+                if ((Split-Path -Leaf $parentDir) -eq 'worktrees') {
+                    $candidate = Split-Path -Parent (Split-Path -Parent $parentDir)
+                    if (Test-Path -LiteralPath (Join-Path $candidate '.tmp\rust-portable\toolchain\bin\cargo.exe')) {
+                        $toolchainRoot = $candidate
+                    }
+                }
+            }
+        }
+        if ($toolchainRoot -eq $repo -and (Get-Command git -ErrorAction SilentlyContinue)) {
+            $commonDir = (& git -C $repo rev-parse --git-common-dir 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $commonDir) {
+                $resolvedCommon = if ([IO.Path]::IsPathRooted($commonDir)) { $commonDir } else { Join-Path $repo $commonDir }
+                $candidate = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetFullPath($resolvedCommon)) '..'))
+                if (Test-Path -LiteralPath (Join-Path $candidate '.tmp\rust-portable\toolchain\bin\cargo.exe')) {
+                    $toolchainRoot = $candidate
+                }
             }
         }
     }
