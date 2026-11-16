@@ -900,11 +900,16 @@ fn handle_terminal_websocket(
         }
     } else {
         let task_id = query_get(query, "taskId").unwrap_or("");
-        let eligible = !task_id.is_empty() && store.get_task(task_id).ok().flatten().is_some_and(|t| {
-            matches!(t.status.as_str(), "taken_over" | "review" | "done" | "failed" | "timeout" | "quota" | "interrupted")
-        });
-        if !eligible {
+        if task_id.is_empty() {
             ws_close(&mut ws, 1008, "Thiếu task hoặc terminal không khả dụng");
+            return;
+        }
+        let Some(task) = store.get_task(task_id).ok().flatten() else {
+            ws_close(&mut ws, 1008, &format!("Task not found: {task_id}"));
+            return;
+        };
+        if !matches!(task.status.as_str(), "taken_over" | "review" | "done" | "failed" | "timeout" | "quota" | "interrupted") {
+            ws_close(&mut ws, 1008, &format!("Task {} is {}", task.id, task.status));
             return;
         }
         match pty.open_or_attach(task_id, || service.resolve_pty_target(task_id), cols, rows) {
@@ -1617,6 +1622,78 @@ fn dashboard_body<'a>(body: &'a Value, raw: &[u8], allowed: &[&str]) -> Result<&
     Ok(agent)
 }
 
+fn parse_command_options(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<(Option<String>, Option<Vec<String>>, Option<Vec<String>>), FleetError> {
+    let command_policy = match obj.get("commandPolicy") {
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| {
+                FleetError::bad_request("body/commandPolicy must be string")
+            })?;
+            if !matches!(s, "ask" | "check-only" | "auto") {
+                return Err(FleetError::bad_request(
+                    "body/commandPolicy must be equal to one of the allowed values",
+                ));
+            }
+            Some(s.to_string())
+        }
+        None => None,
+    };
+    let allowed_commands = match obj.get("allowedCommands") {
+        Some(v) => {
+            let arr = v.as_array().ok_or_else(|| {
+                FleetError::bad_request("body/allowedCommands must be array")
+            })?;
+            if arr.len() > 64 {
+                return Err(FleetError::bad_request("body/allowedCommands must NOT have more than 64 items"));
+            }
+            let mut cmds = Vec::with_capacity(arr.len());
+            for (idx, item) in arr.iter().enumerate() {
+                let s = item.as_str().ok_or_else(|| {
+                    FleetError::bad_request(format!("body/allowedCommands/{idx} must be string"))
+                })?;
+                if s.is_empty() {
+                    return Err(FleetError::bad_request(format!("body/allowedCommands/{idx} must NOT have fewer than 1 characters")));
+                }
+                if s.encode_utf16().count() > 2000 {
+                    return Err(FleetError::bad_request(format!("body/allowedCommands/{idx} must NOT have more than 2000 characters")));
+                }
+                if s.contains(['\r', '\n', '\0']) {
+                    return Err(FleetError::bad_request(format!(
+                        "body/allowedCommands/{idx} must match pattern \"^[^\\\\r\\\\n\\\\u0000]+$\""
+                    )));
+                }
+                cmds.push(s.to_string());
+            }
+            Some(cmds)
+        }
+        None => None,
+    };
+    let allowed_read_dirs = match obj.get("allowedReadDirs") {
+        Some(v) => {
+            let arr = v.as_array().ok_or_else(|| {
+                FleetError::bad_request("body/allowedReadDirs must be array")
+            })?;
+            if arr.len() > 64 {
+                return Err(FleetError::bad_request("body/allowedReadDirs must NOT have more than 64 items"));
+            }
+            let mut dirs = Vec::with_capacity(arr.len());
+            for (idx, item) in arr.iter().enumerate() {
+                let s = item.as_str().ok_or_else(|| {
+                    FleetError::bad_request(format!("body/allowedReadDirs/{idx} must be string"))
+                })?;
+                if s.is_empty() || s.encode_utf16().count() > 2000 || s.contains(['\r', '\n', '\0', '(', ')', '[', ']']) {
+                    return Err(FleetError::bad_request("Allowed read directories must be up to 64 nonempty single-line paths"));
+                }
+                dirs.push(s.to_string());
+            }
+            Some(dirs)
+        }
+        None => None,
+    };
+    Ok((command_policy, allowed_commands, allowed_read_dirs))
+}
+
 fn create_terminal(store: &Store, service: &TaskService, terminals: &DashboardTerminals, agent: &str, body: &Value) -> Result<Value, FleetError> {
     let plan_id = body["planId"].as_str();
     let task_id = body["taskId"].as_str();
@@ -2021,56 +2098,7 @@ fn dispatch_request(
             None => None,
         };
 
-        let command_policy = match obj.get("commandPolicy") {
-            Some(v) => {
-                let s = v.as_str().ok_or_else(|| {
-                    FleetError::bad_request("body/commandPolicy must be string")
-                })?;
-                if !matches!(s, "ask" | "check-only" | "auto") {
-                    return Err(FleetError::bad_request("Invalid command policy"));
-                }
-                Some(s.to_string())
-            }
-            None => None,
-        };
-
-        let allowed_commands = match obj.get("allowedCommands") {
-            Some(v) => {
-                let arr = v.as_array().ok_or_else(|| {
-                    FleetError::bad_request("body/allowedCommands must be array")
-                })?;
-                let mut cmds = Vec::new();
-                for item in arr {
-                    let s = item.as_str().ok_or_else(|| {
-                        FleetError::bad_request(
-                            "Allowed commands must be up to 64 nonempty single-line commands",
-                        )
-                    })?;
-                    cmds.push(s.to_string());
-                }
-                Some(cmds)
-            }
-            None => None,
-        };
-
-        let allowed_read_dirs = match obj.get("allowedReadDirs") {
-            Some(v) => {
-                let arr = v.as_array().ok_or_else(|| {
-                    FleetError::bad_request("body/allowedReadDirs must be array")
-                })?;
-                let mut dirs = Vec::new();
-                for item in arr {
-                    let s = item.as_str().ok_or_else(|| {
-                        FleetError::bad_request(
-                            "Allowed read directories must be up to 64 paths",
-                        )
-                    })?;
-                    dirs.push(s.to_string());
-                }
-                Some(dirs)
-            }
-            None => None,
-        };
+        let (command_policy, allowed_commands, allowed_read_dirs) = parse_command_options(obj)?;
 
         let opts = RunTaskOptions {
             plan_id: plan_id.to_string(),
@@ -2269,56 +2297,7 @@ fn dispatch_request(
             None => None,
         };
 
-        let command_policy = match obj.get("commandPolicy") {
-            Some(v) => {
-                let s = v.as_str().ok_or_else(|| {
-                    FleetError::bad_request("body/commandPolicy must be string")
-                })?;
-                if !matches!(s, "ask" | "check-only" | "auto") {
-                    return Err(FleetError::bad_request("Invalid command policy"));
-                }
-                Some(s.to_string())
-            }
-            None => None,
-        };
-
-        let allowed_commands = match obj.get("allowedCommands") {
-            Some(v) => {
-                let arr = v.as_array().ok_or_else(|| {
-                    FleetError::bad_request("body/allowedCommands must be array")
-                })?;
-                let mut cmds = Vec::new();
-                for item in arr {
-                    let s = item.as_str().ok_or_else(|| {
-                        FleetError::bad_request(
-                            "Allowed commands must be up to 64 nonempty single-line commands",
-                        )
-                    })?;
-                    cmds.push(s.to_string());
-                }
-                Some(cmds)
-            }
-            None => None,
-        };
-
-        let allowed_read_dirs = match obj.get("allowedReadDirs") {
-            Some(v) => {
-                let arr = v.as_array().ok_or_else(|| {
-                    FleetError::bad_request("body/allowedReadDirs must be array")
-                })?;
-                let mut dirs = Vec::new();
-                for item in arr {
-                    let s = item.as_str().ok_or_else(|| {
-                        FleetError::bad_request(
-                            "Allowed read directories must be up to 64 paths",
-                        )
-                    })?;
-                    dirs.push(s.to_string());
-                }
-                Some(dirs)
-            }
-            None => None,
-        };
+        let (command_policy, allowed_commands, allowed_read_dirs) = parse_command_options(obj)?;
 
         let opts = RetryTaskOptions {
             agent,
@@ -3283,11 +3262,11 @@ mod tests {
         assert_eq!(status, 200);
         assert!(val["counts"].as_object().unwrap().is_empty());
 
-        // 3. GET /api/agents returns adapters
+        // 3. GET /api/agents returns the 5 configurable adapters
         let (status, val) = f.request("GET", "/api/agents", true, &[], None);
         assert_eq!(status, 200);
         let agents = val.as_array().unwrap();
-        assert_eq!(agents.len(), 6);
+        assert_eq!(agents.len(), 5);
 
         // 4. GET /api/agents/codex/models returns AgentModelList
         let (status, val) = f.request("GET", "/api/agents/codex/models", true, &[], None);

@@ -1589,15 +1589,20 @@ impl TaskService {
 
     pub fn list_agents(&self) -> Vec<AgentInfo> {
         let config = self.effective_config();
-        ["codex", "qodercli", "agy", "opencode", "dsh", "fake"].into_iter().map(|id| {
-            if id == "fake" {
-                AgentInfo { id: id.into(), ok: true, version: Some("1.0.0".into()), reason: None, max_parallel: 2 }
-            } else {
+        ["codex", "qodercli", "agy", "opencode", "dsh"]
+            .into_iter()
+            .map(|id| {
                 let cfg = config.agents.get(id).cloned().unwrap_or_default();
                 let detect = adapters::get_adapter(id).detect(&cfg);
-                AgentInfo { id: id.into(), ok: detect.ok, version: detect.version, reason: detect.reason, max_parallel: cfg.max_parallel as u64 }
-            }
-        }).collect()
+                AgentInfo {
+                    id: id.into(),
+                    ok: detect.ok,
+                    version: detect.version,
+                    reason: detect.reason,
+                    max_parallel: cfg.max_parallel as u64,
+                }
+            })
+            .collect()
     }
 }
 
