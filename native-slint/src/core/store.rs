@@ -11,7 +11,56 @@ use serde_json::Value;
 
 use crate::core::sqlite::{BindVal, Row, SqliteDb};
 use crate::core::{new_id, now_ms, slugify, CorePaths};
-use crate::protocol::{DiffFile, Plan, Run, RunModelUsage, StoredEvent, Task, TaskUsageSummary};
+use crate::protocol::{BenchScore, DiffFile, Plan, QuotaSample, Run, RunModelUsage, StoredEvent, Task, TaskReview, TaskUsageSummary};
+
+#[derive(Clone, Debug, Default)]
+pub struct TaskReviewInput {
+    pub task_id: String,
+    pub run_id: String,
+    pub agent: String,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub score: Option<f64>,
+    pub defects: u64,
+    pub verdict: String,
+    pub category: Option<String>,
+    pub note: Option<String>,
+    pub reviewer: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BenchScoreInput {
+    pub model: String,
+    pub agent: Option<String>,
+    pub provider: Option<String>,
+    pub benchmark: String,
+    pub score: f64,
+    pub scale: Option<String>,
+    pub source: String,
+    pub url: Option<String>,
+    pub evaluator: Option<String>,
+    pub task_id: Option<String>,
+    pub note: Option<String>,
+    pub measured_at: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuotaSampleInput {
+    pub run_id: String,
+    pub agent: String,
+    pub model: String,
+    pub group: String,
+    pub window: String,
+    pub before_used_pct: f64,
+    pub after_used_pct: f64,
+    pub delta_pct: f64,
+    pub tokens: u64,
+    pub before_at: u64,
+    pub after_at: u64,
+    pub reset_at: Option<u64>,
+    pub excluded: bool,
+    pub reason: Option<String>,
+}
 
 #[derive(Clone, Debug)]
 pub struct CreatePlanInput {
@@ -703,6 +752,124 @@ impl Store {
         Ok(result)
     }
 
+    /// Authoritative reports replace all token fields, including unknowns.
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_model_usage_tokens(
+        &self, run_id: &str, model: &str, input_tokens: Option<u64>,
+        cached_input_tokens: Option<u64>, output_tokens: Option<u64>,
+        reasoning_tokens: Option<u64>, token_source: &str,
+    ) -> Result<RunModelUsage> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        let row = db.query_one(
+            "UPDATE run_model_usage SET inputTokens = ?, cachedInputTokens = ?, outputTokens = ?, reasoningTokens = ?, tokenSource = ?, updatedAt = ? WHERE runId = ? AND model = ? RETURNING *",
+            &[input_tokens.into(), cached_input_tokens.into(), output_tokens.into(),
+              reasoning_tokens.into(), token_source.into(), now_ms().into(), run_id.into(), model.into()],
+        )?.with_context(|| format!("model usage not found: {run_id}/{model}"))?;
+        row_to_model_usage(&row)
+    }
+
+    pub fn add_quota_sample(&self, s: QuotaSampleInput) -> Result<QuotaSample> {
+        let id = crate::core::random_uuid_v4()?;
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        let row = db.query_one(
+            "INSERT INTO quota_samples (id, runId, agent, model, \"group\", \"window\", beforeUsedPct, afterUsedPct, deltaPct, tokens, beforeAt, afterAt, resetAt, excluded, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+            &[id.into(), s.run_id.into(), s.agent.into(), s.model.into(), s.group.into(), s.window.into(),
+              s.before_used_pct.into(), s.after_used_pct.into(), s.delta_pct.into(), s.tokens.into(),
+              s.before_at.into(), s.after_at.into(), s.reset_at.into(), s.excluded.into(), s.reason.into()],
+        )?.context("quota sample missing after insert")?;
+        row_to_quota_sample(&row)
+    }
+
+    pub fn list_quota_samples(&self, agent: &str, since_ms: u64) -> Result<Vec<QuotaSample>> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        db.query_all("SELECT * FROM quota_samples WHERE agent = ? AND afterAt >= ? ORDER BY rowid ASC", &[agent.into(), since_ms.into()])?
+            .iter().map(row_to_quota_sample).collect()
+    }
+
+    pub fn upsert_task_review(&self, r: TaskReviewInput) -> Result<TaskReview> {
+        let id = format!("rv-{}", crate::core::random_uuid_v4()?);
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        let row = db.query_one(
+            "INSERT INTO task_reviews (id, taskId, runId, agent, model, provider, score, defects, verdict, category, note, reviewer, createdAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(runId, reviewer) DO UPDATE SET
+               taskId = excluded.taskId, agent = excluded.agent, model = excluded.model, provider = excluded.provider,
+               score = excluded.score, defects = excluded.defects, verdict = excluded.verdict,
+               category = excluded.category, note = excluded.note, createdAt = excluded.createdAt RETURNING *",
+            &[id.into(), r.task_id.into(), r.run_id.into(), r.agent.into(), r.model.into(),
+              r.provider.into(), r.score.into(), r.defects.into(), r.verdict.into(),
+              r.category.into(), r.note.into(), r.reviewer.into(), now_ms().into()],
+        )?.context("review missing after upsert")?;
+        row_to_task_review(&row)
+    }
+
+    pub fn get_task_review(&self, id: &str) -> Result<Option<TaskReview>> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        db.query_one("SELECT * FROM task_reviews WHERE id = ?", &[id.into()])?
+            .as_ref().map(row_to_task_review).transpose()
+    }
+
+    pub fn list_task_reviews(&self, task_id: Option<&str>, run_id: Option<&str>) -> Result<Vec<TaskReview>> {
+        let mut filters = Vec::new();
+        let mut params = Vec::new();
+        for (column, value) in [("taskId", task_id), ("runId", run_id)] {
+            if let Some(value) = value { filters.push(format!("{column} = ?")); params.push(value.into()); }
+        }
+        let mut sql = "SELECT * FROM task_reviews".to_string();
+        if !filters.is_empty() { sql.push_str(&format!(" WHERE {}", filters.join(" AND "))); }
+        sql.push_str(" ORDER BY createdAt ASC, rowid ASC");
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        db.query_all(&sql, &params)?.iter().map(row_to_task_review).collect()
+    }
+
+    pub fn delete_task_review(&self, id: &str) -> Result<bool> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        Ok(db.execute("DELETE FROM task_reviews WHERE id = ?", &[id.into()])? > 0)
+    }
+
+    pub fn add_bench_score(&self, b: BenchScoreInput) -> Result<BenchScore> {
+        self.add_bench_scores(&[b])?.pop().context("bench score missing after insert")
+    }
+
+    /// Hold the connection lock for the entire import, including rollback.
+    pub fn add_bench_scores(&self, list: &[BenchScoreInput]) -> Result<Vec<BenchScore>> {
+        if list.is_empty() { return Ok(Vec::new()); }
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        db.exec_batch("BEGIN")?;
+        let result = (|| -> Result<Vec<BenchScore>> {
+            let mut created = Vec::with_capacity(list.len());
+            for b in list {
+                let id = format!("bs-{}", crate::core::random_uuid_v4()?);
+                let row = db.query_one(
+                    "INSERT INTO bench_scores (id, model, agent, provider, benchmark, score, scale, source, url, evaluator, taskId, note, measuredAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+                    &[id.into(), b.model.as_str().into(), b.agent.as_deref().into(), b.provider.as_deref().into(),
+                      b.benchmark.as_str().into(), b.score.into(), b.scale.as_deref().into(), b.source.as_str().into(),
+                      b.url.as_deref().into(), b.evaluator.as_deref().into(), b.task_id.as_deref().into(),
+                      b.note.as_deref().into(), b.measured_at.into()],
+                )?.context("bench score missing after insert")?;
+                created.push(row_to_bench_score(&row)?);
+            }
+            db.exec_batch("COMMIT")?;
+            Ok(created)
+        })();
+        if result.is_err() { db.exec_batch("ROLLBACK")?; }
+        result
+    }
+
+    pub fn list_bench_scores(&self, model: Option<&str>) -> Result<Vec<BenchScore>> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        let (sql, params) = match model {
+            Some(model) => ("SELECT * FROM bench_scores WHERE model = ? ORDER BY measuredAt ASC, rowid ASC", vec![model.into()]),
+            None => ("SELECT * FROM bench_scores ORDER BY measuredAt ASC, rowid ASC", vec![]),
+        };
+        db.query_all(sql, &params)?.iter().map(row_to_bench_score).collect()
+    }
+
+    pub fn delete_bench_score(&self, id: &str) -> Result<bool> {
+        let db = self.db.lock().map_err(|e| anyhow::anyhow!("mutex poisoned: {e}"))?;
+        Ok(db.execute("DELETE FROM bench_scores WHERE id = ?", &[id.into()])? > 0)
+    }
+
     pub fn summarize_task_usage(&self, task_ids: &[String]) -> Result<Vec<TaskUsageSummary>> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
@@ -1076,6 +1243,37 @@ fn row_to_model_usage(row: &Row) -> Result<RunModelUsage> {
     })
 }
 
+fn row_to_quota_sample(row: &Row) -> Result<QuotaSample> {
+    Ok(QuotaSample {
+        id: row.get_string("id")?, run_id: row.get_string("runId")?, agent: row.get_string("agent")?,
+        model: row.get_string("model")?, group: row.get_string("group")?, window: row.get_string("window")?,
+        before_used_pct: row.get_f64("beforeUsedPct")?, after_used_pct: row.get_f64("afterUsedPct")?,
+        delta_pct: row.get_f64("deltaPct")?, tokens: row.get_u64("tokens")?, before_at: row.get_u64("beforeAt")?,
+        after_at: row.get_u64("afterAt")?, reset_at: row.get_opt_u64("resetAt")?,
+        excluded: row.get_bool("excluded")?, reason: row.get_opt_string("reason")?,
+    })
+}
+
+fn row_to_task_review(row: &Row) -> Result<TaskReview> {
+    Ok(TaskReview {
+        id: row.get_string("id")?, task_id: row.get_string("taskId")?, run_id: row.get_string("runId")?,
+        agent: row.get_string("agent")?, model: row.get_opt_string("model")?, provider: row.get_opt_string("provider")?,
+        score: row.get_opt_f64("score")?, defects: row.get_u64("defects")?, verdict: row.get_string("verdict")?,
+        category: row.get_opt_string("category")?, note: row.get_opt_string("note")?, reviewer: row.get_string("reviewer")?,
+        created_at: row.get_u64("createdAt")?,
+    })
+}
+
+fn row_to_bench_score(row: &Row) -> Result<BenchScore> {
+    Ok(BenchScore {
+        id: row.get_string("id")?, model: row.get_string("model")?, agent: row.get_opt_string("agent")?,
+        provider: row.get_opt_string("provider")?, benchmark: row.get_string("benchmark")?, score: row.get_f64("score")?,
+        scale: row.get_opt_string("scale")?, source: row.get_string("source")?, url: row.get_opt_string("url")?,
+        evaluator: row.get_opt_string("evaluator")?, task_id: row.get_opt_string("taskId")?, note: row.get_opt_string("note")?,
+        measured_at: row.get_u64("measuredAt")?,
+    })
+}
+
 // ── JSONL Event Log Helpers ───────────────────────────────────────────────────
 
 const TAIL_CHUNK: usize = 64 * 1024;
@@ -1200,6 +1398,95 @@ fn collect_tail(block: &[u8], tail: usize, after_seq: Option<u64>, found: &mut V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p4_review_upsert_filters_and_delete() {
+        let (paths, _guard) = temp_paths("reviews");
+        let store = Store::open(paths).unwrap();
+        let mut input = TaskReviewInput {
+            task_id: "task".into(), run_id: "run".into(), agent: "codex".into(),
+            score: Some(0.0), verdict: "pass".into(), reviewer: "leader".into(),
+            ..Default::default()
+        };
+        let first = store.upsert_task_review(input.clone()).unwrap();
+        assert!(first.id.starts_with("rv-"));
+        assert_eq!(first.score, Some(0.0));
+        input.score = None;
+        input.defects = 2;
+        input.note = Some("Regraded".into());
+        let second = store.upsert_task_review(input.clone()).unwrap();
+        assert_eq!(first.id, second.id);
+        assert_eq!(second.score, None);
+        assert_eq!(second.defects, 2);
+        assert_eq!(store.get_task_review(&first.id).unwrap(), Some(second));
+        input.reviewer = "other".into();
+        store.upsert_task_review(input).unwrap();
+        assert_eq!(store.list_task_reviews(Some("task"), Some("run")).unwrap().len(), 2);
+        assert!(store.list_task_reviews(Some("absent"), None).unwrap().is_empty());
+        assert!(store.delete_task_review(&first.id).unwrap());
+        assert!(!store.delete_task_review(&first.id).unwrap());
+        assert_eq!(store.get_task_review(&first.id).unwrap(), None);
+    }
+
+    #[test]
+    fn p4_bench_import_rolls_back_even_after_first_insert() {
+        let (paths, _guard) = temp_paths("bench");
+        let store = Store::open(paths).unwrap();
+        let b = BenchScoreInput { model: "m".into(), benchmark: "bench".into(),
+            score: 0.0, source: "local".into(), measured_at: 10, ..Default::default() };
+        let mut bad = b.clone();
+        // NaN is bound as SQLite NULL, violating the schema's NOT NULL score.
+        bad.score = f64::NAN;
+        assert!(store.add_bench_scores(&[b.clone(), bad]).is_err());
+        assert!(store.list_bench_scores(None).unwrap().is_empty());
+        let created = store.add_bench_scores(&[b.clone(), b.clone()]).unwrap();
+        assert_eq!(created.len(), 2);
+        assert!(created.iter().all(|s| s.id.starts_with("bs-")));
+        assert_eq!(store.list_bench_scores(Some("m")).unwrap(), created);
+        assert!(store.list_bench_scores(Some("absent")).unwrap().is_empty());
+        assert!(store.delete_bench_score(&created[0].id).unwrap());
+        assert!(!store.delete_bench_score(&created[0].id).unwrap());
+        assert_eq!(store.add_bench_score(b).unwrap().score, 0.0);
+        assert!(store.add_bench_scores(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn p4_quota_since_inclusive_and_bool_roundtrip() {
+        let (paths, _guard) = temp_paths("quota");
+        let store = Store::open(paths).unwrap();
+        let mut s = QuotaSampleInput { run_id: "r".into(), agent: "codex".into(),
+            model: "m".into(), group: "Codex".into(), window: "5h".into(), after_at: 10,
+            ..Default::default() };
+        let first = store.add_quota_sample(s.clone()).unwrap();
+        assert!(!first.excluded);
+        assert_eq!(first.reset_at, None);
+        s.after_at = 20; s.excluded = true; s.reason = Some("reset".into()); s.reset_at = Some(15);
+        let second = store.add_quota_sample(s.clone()).unwrap();
+        assert!(second.excluded);
+        assert_eq!(store.list_quota_samples("codex", 20).unwrap(), vec![second]);
+        assert!(store.list_quota_samples("agy", 0).unwrap().is_empty());
+        s.agent = "agy".into();
+        store.add_quota_sample(s).unwrap();
+        assert_eq!(store.list_quota_samples("codex", 0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn p4_replacement_clears_unknown_tokens_and_preserves_credits_day() {
+        let (paths, _guard) = temp_paths("replace");
+        let store = Store::open(paths).unwrap();
+        store.add_model_usage(ModelUsageDelta {
+            run_id: "r".into(), task_id: "t".into(), agent: "qodercli".into(), model: "m".into(),
+            day: "2026-11-09".into(), input_tokens: Some(4), cached_input_tokens: Some(2),
+            credits: Some(0.4), token_source: "measured".into(), ..Default::default()
+        }).unwrap();
+        let row = store.replace_model_usage_tokens("r", "m", None, None, Some(0), None, "reported").unwrap();
+        assert_eq!(row.input_tokens, None);
+        assert_eq!(row.cached_input_tokens, None);
+        assert_eq!(row.output_tokens, Some(0));
+        assert_eq!(row.day, "2026-11-09");
+        assert_eq!(row.credits, Some(0.4));
+        assert!(store.replace_model_usage_tokens("r", "missing", None, None, None, None, "reported").is_err());
+    }
 
     fn temp_paths(prefix: &str) -> (CorePaths, tempfile_guard::TempDirGuard) {
         let unique = format!("agent-fleet-test-{}-{}", prefix, now_ms());
