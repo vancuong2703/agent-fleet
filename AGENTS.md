@@ -2,6 +2,7 @@
 
 - Đọc `docs/codex-debug-playbook.md` trước khi làm task; tuân theo checklist ở mục 7.
 - Cách gọi/cấu hình các CLI agent (Codex, Qoder, AGY, OpenCode + DeepSeek 1017): `docs/agent-cli-guide.md`.
+- **Model mặc định của Qoder (`qodercli`):** dùng **`DeepSeek-Flash`** cho mọi lượt chạy (khớp `extraArgs: ["--model", "DeepSeek-Flash"]` trong cấu hình Fleet và truyền rõ `--model DeepSeek-Flash` khi giao qua `fleet`), trừ khi người dùng yêu cầu model khác.
 - Kế hoạch/đặc tả UI hiện tại: `docs/superpowers/plans/2026-11-06-calm-ui-ux-motion.md` — **đã triển khai một phần** trong 2.7.0–2.7.4 (bảng màu §2.2 không được dùng, T2 thiếu báo lỗi khi lưu, T6 thiếu dấu tích success; xem bảng trạng thái trong plan và `docs/releases/2.7.0.md`). Phần 1 dữ liệu model & token: `docs/superpowers/plans/2026-11-09-model-token-data.md` — **đã triển khai** trong 2.7.7; phần 2–5 chưa làm. Kế hoạch Dashboard v3 cũ: `docs/dashboard-v3-plan.md`; mockup lịch sử: `docs/mockups/dashboard-v3.html`.
 - **Đã triển khai phần cốt lõi:** `docs/superpowers/plans/2026-11-11-eval-speed-cost.md`, bản 2.7.15.
   - Nội dung: timeout 60 phút; trang Đánh giá thay Compare; token/s; điểm và lỗi do leader chấm (`fleet review`); điểm bench; ước tính chi phí.
