@@ -1232,13 +1232,13 @@ fn dispatch_p4(
         ("GET", ["api", "dashboard"]) => ok(json!({"generatedAt":now_ms(), "tools":dashboard_tools(service), "terminalSessions":terminals.list()})),
         ("POST", ["api", "dashboard", "check"]) => {
             let body = body()?;
-            let agent = dashboard_body(&body, &["agent"])?;
+            let agent = dashboard_body(&body, bytes, &["agent"])?;
             perform_dashboard_check(service, agent)?;
             ok(dashboard_tool(service, agent))
         }
         ("POST", ["api", "terminal-sessions"]) => {
             let body = body()?;
-            let agent = dashboard_body(&body, &["agent", "planId", "taskId"])?;
+            let agent = dashboard_body(&body, bytes, &["agent", "planId", "taskId"])?;
             ok(create_terminal(store, service, terminals, agent, &body)?)
         }
         ("DELETE", ["api", "terminal-sessions", id]) => {
@@ -1247,6 +1247,405 @@ fn dispatch_p4(
         }
         _ => Ok(None),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard & terminal sessions (`server/dashboard.ts`)
+// ---------------------------------------------------------------------------
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const PROBE_MAX_OUTPUT: usize = 16_000;
+static DASHBOARD_CACHE_LOCK: Mutex<()> = Mutex::new(());
+
+fn agent_title(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "Codex",
+        "qodercli" => "Qoder CLI",
+        "agy" => "Antigravity (AGY)",
+        "opencode" => "OpenCode",
+        _ => "DeepSeek Harness",
+    }
+}
+
+fn dashboard_suggestions(agent: &str) -> Value {
+    let cmd = |suffix: &str, label: &str, command: &str, context: &str, description: &str| json!({
+        "id": format!("{agent}-{suffix}"), "label": label, "command": command, "context": context, "description": description,
+    });
+    let stop = cmd("stop", "Dừng tiến trình", "\u{3}", "interactive", "Gửi Ctrl+C để dừng agent đang chạy trong phiên.");
+    let resources = |exe: &str| cmd("resources", "Xem tiến trình và RAM", &format!("tasklist /FI \"IMAGENAME eq {exe}\""), "shell",
+        "Lệnh Windows đọc các tiến trình cùng tên. Biểu đồ CPU/RAM trong app cho biết phạm vi đo chi tiết hơn.");
+    let list = match agent {
+        "codex" => vec![stop,
+            cmd("status", "Tài khoản và hạn mức", "/status", "interactive", "Đọc model, tài khoản, hạn mức 5 giờ và tuần do Codex trả về."),
+            cmd("model", "Chọn model khi mở CLI", "codex --model MODEL", "shell", "Thay MODEL bằng model có quyền truy cập; mở phiên mới với model đã chọn."),
+            resources("codex.exe"),
+            cmd("login", "Trạng thái đăng nhập", "codex login status", "shell", "Kiểm tra đăng nhập Codex (chạy tại CMD/PowerShell)."),
+            cmd("help", "Trợ giúp Codex", "codex --help", "shell", "Liệt kê lệnh và tùy chọn model của Codex."),
+        ],
+        "qodercli" => vec![stop, resources("qodercli.exe"),
+            cmd("model", "Đổi model", "/model", "interactive", "Slash command trong phiên Qoder (CLI xác nhận có lệnh này)."),
+            cmd("status", "Trạng thái phiên", "/status", "interactive", "Xem trạng thái phiên và tài khoản trong CLI."),
+            cmd("usage", "Sử dụng", "/usage", "interactive", "Xem mức sử dụng do Qoder báo trong phiên."),
+            cmd("models", "Liệt kê model", "qodercli --list-models", "shell", "Liệt kê model khả dụng (đã xác minh help)."),
+            cmd("help", "Trợ giúp Qoder", "qodercli --help", "shell", "Liệt kê lệnh Qoder CLI hỗ trợ."),
+        ],
+        "agy" => vec![stop,
+            cmd("credits", "Credit còn lại", "/credits", "interactive", "Đọc số AI Credits hoặc trạng thái chưa bật credit của AGY."),
+            cmd("model", "Chọn model khi mở CLI", "agy --model MODEL", "shell", "Thay MODEL bằng tên từ danh sách agy models; chỉ đổi model của phiên được mở."),
+            cmd("models", "Liệt kê model", "agy models", "shell", "Đọc danh sách model mà AGY cung cấp."),
+            resources("agy.exe"),
+            cmd("help", "Trợ giúp AGY", "agy --help", "shell", "Liệt kê lệnh AGY; dùng /help trong CLI để xem thêm các lệnh tương tác."),
+        ],
+        "opencode" => vec![stop,
+            cmd("stats", "Thống kê hôm nay", "opencode stats --json --days 0", "shell", "Đọc thống kê phiên, model, token và chi phí do OpenCode cung cấp."),
+            cmd("models", "Liệt kê model", "opencode models", "shell", "Xem model khả dụng trước khi chọn trong OpenCode."),
+            resources("opencode-cli.exe"),
+            cmd("help", "Trợ giúp OpenCode", "opencode --help", "shell", "Liệt kê lệnh OpenCode CLI hỗ trợ."),
+        ],
+        _ => vec![stop,
+            cmd("model", "Đổi model", "/models", "interactive", "Mở menu model có tìm kiếm trong DSH Chat; F2 cũng mở menu này."),
+            cmd("sessions", "Mở hội thoại cũ", "/sessions", "interactive", "Chọn session đã lưu trong profile DSH."),
+            cmd("commands", "Bảng lệnh", "/commands", "interactive", "Các lệnh và phím tắt của DSH Chat."),
+            cmd("version", "Kiểm tra version", "dsh -V", "shell", "Đọc version DeepSeek Harness (lệnh đọc, không tốn quota)."),
+            cmd("app", "Mở app DeepSeek Harness", "start \"\" \"%LOCALAPPDATA%\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe\"", "shell",
+                "Mở ứng dụng desktop; model và tài khoản nằm trong profile của app."),
+            resources("DeepSeek Harness.exe"),
+        ],
+    };
+    Value::Array(list)
+}
+
+fn is_word(c: char) -> bool { c.is_ascii_alphanumeric() || c == '_' }
+
+/// Mirrors `redactSensitive` in `server/dashboard.ts` without a regex dependency.
+fn redact_sensitive(text: &str) -> String {
+    fn run(chars: &[char], start: usize, accept: impl Fn(char) -> bool) -> usize {
+        chars[start.min(chars.len())..].iter().take_while(|c| accept(**c)).count()
+    }
+    fn pass(text: &str, step: impl Fn(&[char], usize, &mut Vec<char>) -> Option<usize>) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = Vec::with_capacity(chars.len());
+        let mut i = 0;
+        while i < chars.len() {
+            match step(&chars, i, &mut out) {
+                Some(consumed) => i += consumed,
+                None => { out.push(chars[i]); i += 1; }
+            }
+        }
+        out.into_iter().collect()
+    }
+    let text = pass(text, |c, i, out| {
+        if c[i..].starts_with(&['s', 'k', '-']) {
+            let n = run(c, i + 3, |ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+            if n >= 6 { out.extend("sk-***".chars()); return Some(3 + n); }
+        }
+        None
+    });
+    let text = pass(&text, |c, i, out| {
+        let word: String = c[i..].iter().take(6).collect();
+        if !word.eq_ignore_ascii_case("bearer") { return None; }
+        let ws = run(c, i + 6, char::is_whitespace);
+        if ws == 0 { return None; }
+        let n = run(c, i + 6 + ws, |ch| ch.is_ascii_alphanumeric() || "._~+/=-".contains(ch));
+        if n < 6 { return None; }
+        out.extend(c[i..i + 6 + ws].iter());
+        out.extend("***".chars());
+        Some(6 + ws + n)
+    });
+    let text = pass(&text, |c, i, out| {
+        let b64 = |ch: char| ch.is_ascii_alphanumeric() || ch == '+' || ch == '/';
+        if i > 0 && (b64(c[i - 1]) || is_word(c[i - 1])) { return None; }
+        let n = run(c, i, b64);
+        if n < 40 { return None; }
+        let pad = run(c, i + n, |ch| ch == '=').min(2);
+        out.extend("***".chars());
+        Some(n + pad)
+    });
+    pass(&text, |c, i, out| {
+        if c[i] != '@' { return None; }
+        let local = out.iter().rev().take_while(|ch| ch.is_ascii_alphanumeric() || "._%+-".contains(**ch)).count();
+        if local == 0 || (out.len() > local && is_word(out[out.len() - local - 1])) { return None; }
+        let domain_run = run(c, i + 1, |ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-');
+        let domain = &c[i + 1..i + 1 + domain_run];
+        let end = (1..=domain.len()).rev().find(|&end| {
+            let candidate = &domain[..end];
+            let next_ok = c.get(i + 1 + end).is_none_or(|ch| !is_word(*ch));
+            candidate.iter().rposition(|ch| *ch == '.').is_some_and(|p| p > 0 && end - p - 1 >= 2
+                && candidate[p + 1..].iter().all(char::is_ascii_alphabetic)) && next_ok
+        })?;
+        out.truncate(out.len() - local);
+        out.extend("***@".chars());
+        out.extend(domain[..end].iter());
+        Some(1 + end)
+    })
+}
+
+fn safe_summary(text: &str, limit: usize) -> String {
+    redact_sensitive(text).lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(limit).collect()
+}
+
+fn run_dashboard_probe(bin: &str, args: &[String], kind: &str, env: &[(String, String)]) -> quota::CommandProbeResult {
+    let base = Path::new(bin).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| bin.to_owned());
+    let command = format!("{base} {}", args.join(" ")).trim().to_owned();
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(args).stdin(std::process::Stdio::null());
+    for (k, v) in env { cmd.env(k, v); }
+    match quota::run_probe(&mut cmd, PROBE_TIMEOUT, PROBE_MAX_OUTPUT * 4, false) {
+        Ok(out) => {
+            let stdout: String = out.stdout.chars().take(PROBE_MAX_OUTPUT).collect();
+            let stderr = if out.timed_out { "Probe timed out.".to_owned() } else { String::new() };
+            quota::CommandProbeResult { command, kind: kind.into(), ok: out.ok && !out.timed_out, exit_code: out.exit_code, stdout, stderr }
+        }
+        Err(e) => quota::CommandProbeResult { command, kind: kind.into(), ok: false, exit_code: None, stdout: String::new(), stderr: e.to_string() },
+    }
+}
+
+fn dashboard_probes(paths: &crate::core::CorePaths, agent: &str, bin: &str) -> Vec<quota::CommandProbeResult> {
+    let s = |items: &[&str]| items.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+    let (specs, env): (Vec<(Vec<String>, &str)>, Vec<(String, String)>) = match agent {
+        "codex" => (vec![(s(&["--version"]), "version"), (s(&["login", "status"]), "status")], vec![]),
+        "qodercli" => (vec![(s(&["--version"]), "version"), (s(&["status", "-o", "json"]), "status")], vec![]),
+        "agy" => (vec![(s(&["--version"]), "version")], vec![]),
+        "opencode" => (vec![(s(&["--version"]), "version"), (s(&["auth", "list"]), "status"), (s(&["stats", "--json", "--days", "0"]), "usage")],
+            adapters::opencode::opencode_no_mcp_env()),
+        _ => {
+            let mut args = adapters::dsh::dsh_cli_args(bin);
+            args.push("-V".into());
+            (vec![(args, "version")], vec![("ELECTRON_RUN_AS_NODE".into(), "1".into())])
+        }
+    };
+    let mut results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = specs.iter().map(|(args, kind)| scope.spawn(|| run_dashboard_probe(bin, args, kind, &env))).collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    match agent {
+        "agy" => {
+            let version = results.iter().find(|r| r.kind == "version" && r.ok)
+                .map(|r| if r.stdout.is_empty() { r.stderr.clone() } else { r.stdout.clone() }).unwrap_or_default();
+            results.extend(quota::agy_status_reports(bin, paths, &version, false));
+        }
+        "codex" => results.push(quota::codex_status(bin)),
+        _ => {}
+    }
+    results
+}
+
+fn unknown_balance(source: &str, reason: &str) -> Value {
+    json!({"remaining": null, "unit": null, "resetAt": null, "source": source, "reason": reason})
+}
+
+fn contains_any(text: &str, needles: &[&str]) -> bool {
+    let lower = text.to_lowercase();
+    needles.iter().any(|n| lower.contains(n))
+}
+
+fn classify_account(agent: &str, results: &[quota::CommandProbeResult]) -> Value {
+    let status: Vec<_> = results.iter().filter(|r| r.kind == "status").collect();
+    let Some(first) = status.first() else {
+        return json!({"state":"unknown","label":null,"source":"không hỗ trợ",
+            "reason": format!("{} không có lệnh trạng thái đăng nhập đã xác minh; không suy diễn tài khoản.", agent_title(agent))});
+    };
+    let text = status.iter().map(|r| format!("{}\n{}", r.stdout, r.stderr)).collect::<Vec<_>>().join("\n");
+    let logged_out = contains_any(&text, &["not logged in", "not signed in", "not loggedin", "not signedin", "not authenticated", "no active session", "chưa đăng nhập"]);
+    let Some(ok) = status.iter().find(|r| r.ok) else {
+        if logged_out { return json!({"state":"unauthenticated","label":"Chưa đăng nhập","source":first.command,"reason":null}); }
+        let reason = Some(safe_summary(&first.stderr, 300)).filter(|s| !s.is_empty()).unwrap_or_else(|| "CLI không trả về trạng thái tài khoản.".into());
+        return json!({"state":"unknown","label":null,"source":first.command,"reason":reason});
+    };
+    if logged_out { return json!({"state":"unauthenticated","label":"Chưa đăng nhập","source":ok.command,"reason":null}); }
+    if contains_any(&text, &["logged in", "loggedin", "signed in", "signedin", "authenticated", "đã đăng nhập"]) {
+        return json!({"state":"authenticated","label":"Đã đăng nhập","source":ok.command,"reason":null});
+    }
+    let label = safe_summary(&text, 120);
+    if label.is_empty() { json!({"state":"unknown","label":null,"source":ok.command,"reason":"Không đọc được trạng thái tài khoản."}) }
+    else { json!({"state":"unknown","label":label,"source":ok.command,"reason":null}) }
+}
+
+/// Port of `buildDashboardCheck`; the quota parsers cover the Codex RPC and AGY status reports.
+fn build_dashboard_check(agent: &str, installed: bool, results: &[quota::CommandProbeResult], checked_at: u64) -> Value {
+    let version = results.iter().find(|r| r.kind == "version" && r.ok)
+        .map(|r| safe_summary(if r.stdout.is_empty() { &r.stderr } else { &r.stdout }, 300)).filter(|v| !v.is_empty());
+    let source = results.iter().find(|r| r.command.contains('→')).or_else(|| results.iter().find(|r| r.kind == "status"))
+        .map(|r| r.command.clone()).unwrap_or_else(|| "CLI".into());
+    let mut quota_balance = unknown_balance(&source, "Lệnh trạng thái chưa trả hạn mức còn lại.");
+    let mut credits = unknown_balance(&source, "Lệnh trạng thái chưa trả số credit còn lại.");
+    let mut windows: Vec<quota::QuotaWindow> = Vec::new();
+    if agent == "codex" {
+        if let Some(rpc) = results.iter().find(|r| r.ok && r.command == "codex app-server account/rateLimits/read")
+            && let Ok(data) = serde_json::from_str::<Value>(&rpc.stdout) {
+            let data = quota::codex_quota_data(&data);
+            if let Some(primary) = data.windows.iter().find(|w| w.group == "Codex" && w.window == "5h") {
+                quota_balance = json!({"remaining":primary.remaining_pct,"unit":"percent","resetAt":primary.reset_at,"source":rpc.command,"reason":null});
+            }
+            if let Some(value) = data.credits {
+                credits = json!({"remaining":value,"unit":"credits","resetAt":null,"source":rpc.command,"reason":null});
+            }
+            windows = data.windows;
+        }
+    } else if agent == "agy" {
+        let text = results.iter().filter(|r| r.kind != "version").map(|r| format!("{}\n{}", r.stdout, r.stderr)).collect::<Vec<_>>().join("\n");
+        windows = quota::parse_agy_status(&text);
+        if let Some(first) = windows.iter().find(|w| w.remaining_pct.is_some()) {
+            quota_balance = json!({"remaining":first.remaining_pct,"unit":"percent","resetAt":first.reset_at,"source":source,"reason":null});
+        }
+    }
+    let account = classify_account(agent, results);
+    let state = account["state"].as_str().unwrap_or("unknown");
+    let status = if !installed { "unavailable" }
+        else if state == "unauthenticated" { "needs-login" }
+        else if agent == "agy" && results.iter().any(|r| r.kind == "status" && !r.ok) { "error" }
+        else if version.is_some() || state == "authenticated" { "ready" }
+        else if !results.is_empty() && results.iter().all(|r| !r.ok) { "error" }
+        else { "unknown" };
+    let quotas: Vec<Value> = windows.iter().filter_map(|w| w.remaining_pct.map(|pct| json!({
+        "group": w.group, "window": w.window, "remaining": pct, "reset": w.reset_at,
+    }))).collect();
+    let probes: Vec<Value> = results.iter().map(|r| {
+        let mut output: String = redact_sensitive(&format!("{}\n{}", r.stdout, r.stderr)).chars()
+            .filter(|c| !matches!(*c as u32, 0..=8 | 0x0b..=0x1f | 0x7f)).collect();
+        while output.contains("\n\n\n") { output = output.replace("\n\n\n", "\n\n"); }
+        let count = output.chars().count();
+        let output: String = output.chars().skip(count.saturating_sub(8000)).collect();
+        json!({"command": r.command, "ok": r.ok, "exitCode": r.exit_code,
+            "summary": safe_summary(if r.stderr.is_empty() { &r.stdout } else { &r.stderr }, 300), "output": output})
+    }).collect();
+    json!({"checkedAt": checked_at, "status": status, "version": version, "account": account,
+        "quota": quota_balance, "credits": credits, "details": [], "quotas": quotas, "quotaWindows": windows, "probes": probes})
+}
+
+fn dashboard_cache_path(service: &TaskService) -> std::path::PathBuf {
+    service.paths().data_dir.join("dashboard-checks.json")
+}
+
+fn valid_cached_check(check: &Value) -> bool {
+    check["checkedAt"].is_number()
+        && matches!(check["status"].as_str(), Some("ready" | "needs-login" | "unavailable" | "unknown" | "error"))
+        && (check["version"].is_string() || check["version"].is_null())
+        && check["account"].is_object() && check["quota"].is_object() && check["credits"].is_object()
+        && check["probes"].is_array()
+}
+
+fn read_dashboard_checks(service: &TaskService) -> serde_json::Map<String, Value> {
+    let saved = std::fs::read_to_string(dashboard_cache_path(service)).ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let mut checks = serde_json::Map::new();
+    if let Some(saved) = saved.filter(|s| s["version"] == 1) {
+        for agent in DASHBOARD_AGENTS {
+            let check = &saved["checks"][agent];
+            if valid_cached_check(check) { checks.insert(agent.into(), check.clone()); }
+        }
+    }
+    checks
+}
+
+fn dashboard_tool(service: &TaskService, agent: &str) -> Value {
+    let checks = read_dashboard_checks(service);
+    dashboard_tool_with(service, agent, &checks)
+}
+
+fn dashboard_tool_with(service: &TaskService, agent: &str, checks: &serde_json::Map<String, Value>) -> Value {
+    let bin = service.effective_config().agents.get(agent).and_then(|c| c.bin.clone());
+    let installed = bin.as_deref().is_some_and(|b| Path::new(b).exists());
+    json!({"agent": agent, "title": agent_title(agent), "configuredBin": bin, "installed": installed,
+        "lastCheck": checks.get(agent).cloned().unwrap_or(Value::Null), "suggestions": dashboard_suggestions(agent)})
+}
+
+fn dashboard_tools(service: &TaskService) -> Value {
+    let checks = read_dashboard_checks(service);
+    Value::Array(DASHBOARD_AGENTS.iter().map(|a| dashboard_tool_with(service, a, &checks)).collect())
+}
+
+fn perform_dashboard_check(service: &TaskService, agent: &str) -> Result<(), FleetError> {
+    let bin = service.effective_config().agents.get(agent).and_then(|c| c.bin.clone());
+    let installed = bin.as_deref().is_some_and(|b| Path::new(b).exists());
+    let results = match bin.as_deref() {
+        Some(bin) if installed => dashboard_probes(service.paths(), agent, bin),
+        _ => Vec::new(),
+    };
+    let check = build_dashboard_check(agent, installed, &results, now_ms());
+    let _guard = DASHBOARD_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checks = read_dashboard_checks(service);
+    checks.insert(agent.into(), check);
+    let path = dashboard_cache_path(service);
+    let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    // A read-only data dir must not break the API.
+    if std::fs::write(&temporary, json!({"version":1,"checks":checks}).to_string()).is_ok() {
+        let _ = std::fs::rename(&temporary, &path);
+    }
+    Ok(())
+}
+
+/// Top-level object keys in document order; `serde_json::Map` sorts them.
+struct OrderedKeys(Vec<String>);
+
+impl<'de> serde::Deserialize<'de> for OrderedKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeysVisitor;
+        impl<'de> serde::de::Visitor<'de> for KeysVisitor {
+            type Value = OrderedKeys;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("an object") }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<OrderedKeys, A::Error> {
+                let mut keys = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                    if !keys.contains(&key) { keys.push(key); }
+                }
+                Ok(OrderedKeys(keys))
+            }
+        }
+        deserializer.deserialize_map(KeysVisitor)
+    }
+}
+
+/// Validates a dashboard body the way Fastify + `rejectUnknownKeys` do; returns the agent.
+fn dashboard_body<'a>(body: &'a Value, raw: &[u8], allowed: &[&str]) -> Result<&'a str, FleetError> {
+    let object = body.as_object().ok_or_else(|| FleetError::bad_request("body must be object"))?;
+    let keys = serde_json::from_slice::<OrderedKeys>(raw).map(|k| k.0).unwrap_or_else(|_| object.keys().cloned().collect());
+    let extra: Vec<&str> = keys.iter().map(String::as_str).filter(|k| !allowed.contains(k)).collect();
+    if !extra.is_empty() { return Err(FleetError::bad_request(format!("Unexpected properties: {}", extra.join(", ")))); }
+    let agent = object.get("agent").ok_or_else(|| FleetError::bad_request("body must have required property 'agent'"))?;
+    let agent = agent.as_str().filter(|a| DASHBOARD_AGENTS.contains(a))
+        .ok_or_else(|| FleetError::bad_request("body/agent must be equal to one of the allowed values"))?;
+    for field in ["planId", "taskId"] {
+        match object.get(field) {
+            None => {}
+            Some(Value::String(s)) if !s.is_empty() => {}
+            Some(Value::String(_)) => return Err(FleetError::bad_request(format!("body/{field} must NOT have fewer than 1 characters"))),
+            Some(_) => return Err(FleetError::bad_request(format!("body/{field} must be string"))),
+        }
+    }
+    Ok(agent)
+}
+
+fn create_terminal(store: &Store, service: &TaskService, terminals: &DashboardTerminals, agent: &str, body: &Value) -> Result<Value, FleetError> {
+    let plan_id = body["planId"].as_str();
+    let task_id = body["taskId"].as_str();
+    let title = agent_title(agent);
+    let (cwd, title, plan_id, task_id) = if let Some(task_id) = task_id {
+        let task = store.get_task(task_id).map_err(internal_error)?.ok_or_else(|| FleetError::not_found(format!("Task not found: {task_id}")))?;
+        if plan_id.is_some_and(|p| p != task.plan_id) { return Err(FleetError::bad_request("Task không thuộc plan đã chọn.")); }
+        if matches!(task.status.as_str(), "queued" | "running") {
+            return Err(FleetError::conflict(format!("Task {} đang chạy; không mở terminal trùng agent.", task.id)));
+        }
+        if !Path::new(&task.worktree_path).exists() {
+            return Err(FleetError::conflict(format!("Worktree của task {} không còn tồn tại.", task.id)));
+        }
+        (task.worktree_path, format!("{title} · {}", task.title), Some(task.plan_id), Some(task.id))
+    } else if let Some(plan_id) = plan_id {
+        let plan = store.get_plan(plan_id).map_err(internal_error)?.ok_or_else(|| FleetError::not_found(format!("Plan not found: {plan_id}")))?;
+        if !Path::new(&plan.repo_path).exists() {
+            return Err(FleetError::conflict(format!("Repo của plan {} không còn tồn tại.", plan.id)));
+        }
+        (plan.repo_path, format!("{title} · {}", plan.name), Some(plan.id), None)
+    } else {
+        (service.paths().terminal_workspace(agent).to_string_lossy().into_owned(), format!("{title} · Workspace"), None, None)
+    };
+    let bin = service.effective_config().agents.get(agent).and_then(|c| c.bin.clone())
+        .filter(|b| Path::new(b).exists())
+        .ok_or_else(|| FleetError::agent_unavailable(format!("Agent {agent} chưa có executable.")))?;
+    let spec = adapters::get_adapter(agent).interactive(&adapters::InteractiveInput { bin: &bin, cwd: &cwd, session_id: None, model: None });
+    let target = PtyTarget { cmd: spec.cmd, args: spec.args, cwd, env: Vec::new() };
+    json_value(terminals.create(target, agent, &title, plan_id.as_deref(), task_id.as_deref())?)
 }
 
 fn dispatch_request(
@@ -2331,13 +2730,26 @@ mod tests {
         }
 
         fn new() -> Self {
+            Self::with_config(crate::core::FleetConfig::default())
+        }
+
+        /// `codex` runs `cmd.exe` so terminal sessions spawn a harmless local shell.
+        fn with_terminal_agents() -> Self {
+            let mut config = crate::core::FleetConfig::default();
+            let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let agent = |bin: String| crate::core::AgentConfig { bin: Some(bin), ..Default::default() };
+            config.agents.insert("codex".into(), agent(format!(r"{system_root}\System32\cmd.exe")));
+            config.agents.insert("agy".into(), agent(r"Z:\fleet-missing\agy.exe".into()));
+            Self::with_config(config)
+        }
+
+        fn with_config(config: crate::core::FleetConfig) -> Self {
             let id = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
             let temp_dir = std::env::temp_dir().join(format!("fleet_core_test_{id}_{}", now_ms()));
             let _ = std::fs::create_dir_all(&temp_dir);
             let paths = crate::core::CorePaths::from_dir(temp_dir.clone()).unwrap();
             let store = Arc::new(Store::open(paths.clone()).unwrap());
             let bus = CoreBus::new();
-            let config = crate::core::FleetConfig::default();
             let service = TaskService::new(store.clone(), bus.clone(), paths, config, None);
             let _ = service.recover();
             let token = "test_secret_token_12345678901234".to_string();
@@ -2463,7 +2875,10 @@ mod tests {
     fn test_p4_eval_http_validation_and_atomic_import() {
         let f = TestFixture::new();
         let (task, run) = f.seed_run("codex", "p4-model");
-        let prices = json!({"version":1,"currency":"USD","models":{"p4-model":{"input":1,"output":2}}});
+        let (status, value) = f.request("PUT", "/api/model-prices", true, &[], Some(r#"{"currency":"USD","models":{"p4-model":{"input":1,"output":2}},"credits":{}}"#));
+        assert_eq!(status, 400);
+        assert_eq!(value["message"], "price for p4-model: cachedInput must be a non-negative number or null");
+        let prices = json!({"version":1,"currency":"USD","models":{"p4-model":{"input":1,"cachedInput":null,"output":2}},"credits":{}});
         let (status, saved) = f.request("PUT", "/api/model-prices", true, &[], Some(&prices.to_string()));
         assert_eq!(status, 200, "{saved}");
         assert_eq!(f.request("GET", "/api/model-prices", true, &[], None).1, saved);
@@ -2522,6 +2937,199 @@ mod tests {
         assert_eq!(status, 200, "{model}");
         assert_eq!(model["id"], "custom/v2-model");
         assert_eq!(model["pinned"], true);
+
+        let (status, list) = f.request("GET", "/api/agents/codex/models?refresh=0", true, &[], None);
+        assert_eq!(status, 200, "{list}");
+        assert_eq!(list["agent"], "codex");
+        let pinned = list["models"].as_array().unwrap().iter().find(|m| m["id"] == "custom/v2-model").expect("pinned model listed");
+        assert_eq!(pinned["pinned"], true);
+        assert!(pinned["tokens7d"].is_null());
+
+        let (status, rated) = f.request("PATCH", "/api/agents/codex/models/custom%2Fv2-model", true, &[], Some(r#"{"rate":{"credit":2}}"#));
+        assert_eq!(status, 200, "{rated}");
+        assert_eq!(rated["manualRates"]["credit"], 2.0);
+
+        let (status, reasoning) = f.request("GET", "/api/agents/qodercli/reasoning", true, &[], None);
+        assert_eq!(status, 200, "{reasoning}");
+        assert!(reasoning.is_object() || reasoning.is_array(), "{reasoning}");
+        assert_eq!(f.request("GET", "/api/agents/qodercli/reasoning?model=custom%2Fv2", true, &[], None).0, 200);
+
+        for (method, path, body, message) in [
+            ("GET", "/api/agents/bogus/models", None, "params/id must be equal to one of the allowed values"),
+            ("GET", "/api/agents/codex/models?refresh=yes", None, "querystring/refresh must be equal to one of the allowed values"),
+            ("GET", "/api/agents/codex/reasoning?model=-bad", None, "Invalid model id"),
+            ("PATCH", "/api/agents/codex/models/x", Some(r#"{"pinned":"yes"}"#), "Invalid model preference"),
+            ("PATCH", "/api/agents/codex/models/x", Some(r#"{"rates":{"credit":-1}}"#), "Invalid model rate"),
+            ("PATCH", "/api/agents/codex/models/x", Some(r#"{"color":"red"}"#), "body must NOT have additional properties"),
+            ("PATCH", "/api/agents/codex/models/%2Dbad", Some(r#"{"pinned":true}"#), "Invalid model id"),
+        ] {
+            let (status, value) = f.request(method, path, true, &[], body);
+            assert_eq!(status, 400, "{path}: {value}");
+            assert_eq!(value["message"], message, "{path}");
+        }
+    }
+
+    fn ws_next_json(ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) -> Option<Value> {
+        loop {
+            match ws.read() {
+                Ok(Message::Text(text)) => return serde_json::from_str(&text).ok(),
+                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    fn ws_close_code(ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) -> Option<u16> {
+        loop {
+            match ws.read() {
+                Ok(Message::Close(frame)) => return frame.map(|f| u16::from(f.code)),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Sends a shell line and reads `out` frames until `marker` appears.
+    fn ws_echo(ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>, marker: &str) -> bool {
+        let line = json!({"t":"in","d":format!("echo {marker}\r\n")}).to_string();
+        ws.send(Message::Text(line.into())).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut seen = String::new();
+        while std::time::Instant::now() < deadline {
+            let Some(frame) = ws_next_json(ws) else { return false; };
+            if frame["t"] == "out" {
+                seen.push_str(frame["d"].as_str().unwrap_or(""));
+                // The echoed command line also contains the marker; require it twice.
+                if seen.matches(marker).count() >= 2 { return true; }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn test_p4_ws_pty_takeover_attach_and_gate() {
+        let f = TestFixture::new();
+        let (task, _) = f.seed_run("fake", "fake-model");
+
+        let mut ws = f.websocket("/ws/pty?cols=100&rows=30");
+        assert_eq!(ws_close_code(&mut ws), Some(1008));
+
+        let (running, _) = f.seed_run("fake", "fake-model");
+        f.store.update_task(&running.id, crate::core::store::TaskPatch { status: Some("running".into()), ..Default::default() }).unwrap();
+        let mut ws = f.websocket(&format!("/ws/pty?taskId={}", running.id));
+        assert_eq!(ws_close_code(&mut ws), Some(1008));
+        assert!(f.server.pty_manager().get(&running.id).is_none());
+
+        let mut ws = f.websocket(&format!("/ws/pty?taskId={}&cols=100&rows=30", task.id));
+        ws.send(Message::Text(json!({"t":"resize","cols":120,"rows":40}).to_string().into())).unwrap();
+        assert!(ws_echo(&mut ws, "p4ptymarker"), "takeover PTY must echo input");
+        ws.close(None).unwrap();
+        while ws.read().is_ok() {}
+        std::thread::sleep(Duration::from_millis(150));
+        let session = f.server.pty_manager().get(&task.id).expect("closing the socket must not kill the takeover PTY");
+        assert!(session.exit_code().is_none());
+
+        let mut ws = f.websocket(&format!("/ws/pty?taskId={}", task.id));
+        assert!(ws_echo(&mut ws, "p4ptyagain"), "reattach must reuse the live PTY");
+        drop(ws);
+        f.server.pty_manager().kill_all();
+    }
+
+    #[test]
+    fn test_p4_dashboard_and_terminal_sessions() {
+        let f = TestFixture::with_terminal_agents();
+
+        let (status, snapshot) = f.request("GET", "/api/dashboard", true, &[], None);
+        assert_eq!(status, 200, "{snapshot}");
+        let tools = snapshot["tools"].as_array().unwrap();
+        assert_eq!(tools.iter().map(|t| t["agent"].as_str().unwrap()).collect::<Vec<_>>(), DASHBOARD_AGENTS);
+        assert_eq!(tools[0]["installed"], true);
+        assert_eq!(tools[0]["title"], "Codex");
+        assert!(tools[0]["suggestions"].as_array().unwrap().iter().any(|s| s["id"] == "codex-stop"));
+        assert_eq!(snapshot["terminalSessions"], json!([]));
+
+        // An uninstalled agent never spawns a probe and persists an `unavailable` check.
+        let (status, tool) = f.request("POST", "/api/dashboard/check", true, &[], Some(r#"{"agent":"agy"}"#));
+        assert_eq!(status, 200, "{tool}");
+        assert_eq!(tool["lastCheck"]["status"], "unavailable");
+        assert_eq!(tool["lastCheck"]["probes"], json!([]));
+        assert!(f._temp_dir.join("dashboard-checks.json").exists());
+        let (_, snapshot) = f.request("GET", "/api/dashboard", true, &[], None);
+        assert_eq!(snapshot["tools"][2]["lastCheck"]["status"], "unavailable");
+
+        for (path, body, status, message) in [
+            ("/api/dashboard/check", r#"{"agent":"codex","cmd":"calc.exe"}"#, 400, "Unexpected properties: cmd"),
+            ("/api/dashboard/check", r#"{"agent":"bogus"}"#, 400, "body/agent must be equal to one of the allowed values"),
+            ("/api/terminal-sessions", r#"{"agent":"codex","cwd":"C:\\","args":[]}"#, 400, "Unexpected properties: cwd, args"),
+            ("/api/terminal-sessions", r#"{}"#, 400, "body must have required property 'agent'"),
+            ("/api/terminal-sessions", r#"{"agent":"codex","taskId":""}"#, 400, "body/taskId must NOT have fewer than 1 characters"),
+            ("/api/terminal-sessions", r#"{"agent":"codex","taskId":"missing"}"#, 404, "Task not found: missing"),
+            ("/api/terminal-sessions", r#"{"agent":"codex","planId":"missing"}"#, 404, "Plan not found: missing"),
+            ("/api/terminal-sessions", r#"{"agent":"agy"}"#, 409, "Agent agy chưa có executable."),
+        ] {
+            let (got, value) = f.request("POST", path, true, &[], Some(body));
+            assert_eq!(got, status, "{body}: {value}");
+            assert_eq!(value["message"], message, "{body}");
+        }
+
+        let (running, _) = f.seed_run("codex", "m");
+        f.store.update_task(&running.id, crate::core::store::TaskPatch { status: Some("running".into()), ..Default::default() }).unwrap();
+        let (status, value) = f.request("POST", "/api/terminal-sessions", true, &[], Some(&json!({"agent":"codex","taskId":running.id}).to_string()));
+        assert_eq!(status, 409, "{value}");
+        let (status, value) = f.request("POST", "/api/terminal-sessions", true, &[], Some(&json!({"agent":"codex","taskId":running.id,"planId":"other"}).to_string()));
+        assert_eq!((status, value["message"].as_str()), (400, Some("Task không thuộc plan đã chọn.")));
+
+        let (task, _) = f.seed_run("codex", "m");
+        let (status, info) = f.request("POST", "/api/terminal-sessions", true, &[], Some(&json!({"agent":"codex","taskId":task.id}).to_string()));
+        assert_eq!(status, 200, "{info}");
+        assert_eq!(info["source"], "task");
+        assert_eq!(info["title"], "Codex · P4 task");
+        assert_eq!(info["planId"], task.plan_id);
+        f.request("DELETE", &format!("/api/terminal-sessions/{}", info["id"].as_str().unwrap()), true, &[], None);
+
+        let (status, info) = f.request("POST", "/api/terminal-sessions", true, &[], Some(r#"{"agent":"codex"}"#));
+        assert_eq!(status, 200, "{info}");
+        assert_eq!(info["source"], "workspace");
+        assert_eq!(info["title"], "Codex · Workspace");
+        assert!(info["cwd"].as_str().unwrap().ends_with(r"terminal-workspaces\codex"));
+        let id = info["id"].as_str().unwrap().to_owned();
+        let (_, snapshot) = f.request("GET", "/api/dashboard", true, &[], None);
+        assert_eq!(snapshot["terminalSessions"][0]["id"], id);
+
+        let mut ws = f.websocket(&format!("/ws/terminal?sessionId={id}&cols=100&rows=30"));
+        assert!(ws_echo(&mut ws, "p4termmarker"));
+        assert_eq!(f.request("GET", "/api/dashboard", true, &[], None).1["terminalSessions"][0]["connected"], true);
+        ws.close(None).unwrap();
+        while ws.read().is_ok() {}
+        std::thread::sleep(Duration::from_millis(150));
+        let (_, snapshot) = f.request("GET", "/api/dashboard", true, &[], None);
+        assert_eq!(snapshot["terminalSessions"][0]["id"], id, "detach keeps the session for the reconnect grace");
+        assert_eq!(snapshot["terminalSessions"][0]["connected"], false);
+
+        let mut ws = f.websocket(&format!("/ws/terminal?sessionId={id}"));
+        assert!(ws_echo(&mut ws, "p4reconnect"));
+        drop(ws);
+
+        let delete = format!("/api/terminal-sessions/{id}");
+        assert_eq!(f.request("DELETE", &delete, true, &[], None).0, 204);
+        let (status, value) = f.request("DELETE", &delete, true, &[], None);
+        assert_eq!(status, 404);
+        assert_eq!(value["message"], format!("Terminal session not found: {id}"));
+
+        for session in [id.as_str(), "term-unknown"] {
+            let mut ws = f.websocket(&format!("/ws/terminal?sessionId={session}"));
+            assert_eq!(ws_next_json(&mut ws), Some(json!({"t":"exit","code":1})));
+            assert_eq!(ws_close_code(&mut ws), Some(1008));
+        }
+    }
+
+    #[test]
+    fn test_redact_sensitive_matches_node_patterns() {
+        assert_eq!(redact_sensitive("key sk-abcdef123 ok"), "key sk-*** ok");
+        assert_eq!(redact_sensitive("Authorization: Bearer abc.def-123"), "Authorization: Bearer ***");
+        assert_eq!(redact_sensitive(&format!("t {} x", "A".repeat(44))), "t *** x");
+        assert_eq!(redact_sensitive("user jane.doe@example.com logged in"), "user ***@example.com logged in");
+        assert_eq!(redact_sensitive("short sk-ab and plain text"), "short sk-ab and plain text");
     }
 
     #[test]
@@ -2685,7 +3293,8 @@ mod tests {
         let (status, val) = f.request("GET", "/api/agents/codex/models", true, &[], None);
         assert_eq!(status, 200);
         assert_eq!(val["agent"], "codex");
-        assert!(val["models"].as_array().unwrap().is_empty());
+        // The catalog and default come from the machine's Codex install, so only the shape is fixed.
+        assert!(val["models"].as_array().unwrap().iter().all(|m| m["id"].is_string() && m["calibrated"].is_array()), "{val}");
 
         // 5. GET /api/agents/unknown/models returns 400
         let (status, val) = f.request("GET", "/api/agents/unknown/models", true, &[], None);
