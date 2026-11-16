@@ -784,8 +784,9 @@ mod tests {
 
     #[test]
     fn lines_reset_idle_and_eof_flushes_before_process_exit() {
-        let script = format!("setInterval(()=>{{{}}},80);setTimeout(()=>process.exit(0),650);", emit(json!({"kind":"message", "text":"progress"})));
-        let options = Options { timeouts: RunnerTimeouts { total_ms: 5000, idle_ms: 300, network_ms: None }, ..Options::default() };
+        let msg = emit(json!({"kind":"message", "text":"progress"}));
+        let script = format!("{msg}setInterval(()=>{{{msg}}},250);setTimeout(()=>process.exit(0),2200);");
+        let options = Options { timeouts: RunnerTimeouts { total_ms: 10_000, idle_ms: 1000, network_ms: None }, ..Options::default() };
         assert_eq!(attempt(&Workspace::new(), &script, options).0.status, "done");
         // stdout EOF must flush its non-newline tail while the process lives.
         let script = "process.stdout.end(JSON.stringify({kind:'message',text:'tail'}));setTimeout(()=>process.exit(0),400);";

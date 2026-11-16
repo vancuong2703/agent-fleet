@@ -1517,24 +1517,116 @@ pub fn run_local_pty_smoke() -> io::Result<String> {
 mod tests {
     #[test]
     fn piped_child_inherits_only_the_three_stdio_handles() {
-        let node = super::find_node_binary().unwrap();
-        let (extra_read, extra_write) = super::inheritable_pipe(true).unwrap();
-        let _child = super::spawn_piped_in_job(&node.to_string_lossy(), &[
-            "-e".into(), "setInterval(()=>{},1000)".into()
-        ], &std::env::current_dir().unwrap(), &[]).unwrap();
-        drop(extra_write);
+        #[repr(C)]
+        #[derive(Default)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct ByHandleFileInformation {
+            file_attributes: u32,
+            creation_time: FileTime,
+            last_access_time: FileTime,
+            last_write_time: FileTime,
+            volume_serial_number: u32,
+            file_size_high: u32,
+            file_size_low: u32,
+            number_of_links: u32,
+            file_index_high: u32,
+            file_index_low: u32,
+        }
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn PeekNamedPipe(pipe: super::HANDLE, buffer: *mut std::ffi::c_void,
-                size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+            fn CreateFileW(
+                name: *const u16,
+                access: u32,
+                share: u32,
+                security: *const std::ffi::c_void,
+                creation: u32,
+                flags: u32,
+                template: super::HANDLE,
+            ) -> super::HANDLE;
+            fn GetFileInformationByHandle(
+                file: super::HANDLE,
+                info: *mut ByHandleFileInformation,
+            ) -> super::BOOL;
         }
-        // With no writer in this process, an unrelated pipe must immediately
-        // break. A broad bInheritHandles=true spawn would leave it open in child.
-        let mut available = 0;
-        let ok = unsafe { PeekNamedPipe(extra_read.get(), std::ptr::null_mut(), 0,
-            std::ptr::null_mut(), &mut available, std::ptr::null_mut()) };
-        assert_eq!(ok, 0, "child inherited an unrelated inheritable handle");
-        assert_eq!(unsafe { super::GetLastError() }, 109);
+        let node = super::find_node_binary().unwrap();
+        let (cwd, _cleanup) = super::create_unique_temp_dir("piped inherit check").unwrap();
+        let sentinel_path = cwd.join("sentinel.txt");
+        let wide_path = super::os_to_wide_null(sentinel_path.as_os_str());
+        let security = super::PipeSecurityAttributes {
+            length: std::mem::size_of::<super::PipeSecurityAttributes>() as u32,
+            descriptor: std::ptr::null_mut(),
+            inherit: 1,
+        };
+        let raw_extra = unsafe {
+            CreateFileW(
+                wide_path.as_ptr(),
+                0xC000_0000, // GENERIC_READ | GENERIC_WRITE
+                7,           // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+                &security as *const _ as *const std::ffi::c_void,
+                2,    // CREATE_ALWAYS
+                0x80, // FILE_ATTRIBUTE_NORMAL
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(
+            raw_extra,
+            -1isize as super::HANDLE,
+            "CreateFileW failed: {:?}",
+            super::win32_error("CreateFileW")
+        );
+        let extra_file = super::RawHandle::from_owned(raw_extra);
+        let mut expected_info = ByHandleFileInformation::default();
+        assert_ne!(
+            unsafe { GetFileInformationByHandle(extra_file.get(), &mut expected_info) },
+            0
+        );
+        let child = super::spawn_piped_in_job(
+            &node.to_string_lossy(),
+            &["-e".into(), "setInterval(()=>{},1000)".into()],
+            &cwd,
+            &[],
+        )
+        .unwrap();
+        // Inspect the spawned child's own handle table directly so concurrent
+        // tests using std::process::Command cannot keep unrelated inheritable handles open.
+        let mut dup_raw = std::ptr::null_mut();
+        let dup_ok = unsafe {
+            super::DuplicateHandle(
+                child.process_handle.get(),
+                extra_file.get(),
+                super::GetCurrentProcess(),
+                &mut dup_raw,
+                0,
+                0,
+                2,
+            )
+        };
+        if dup_ok != 0 {
+            let dup = super::RawHandle::from_owned(dup_raw);
+            let mut child_info = ByHandleFileInformation::default();
+            if unsafe { GetFileInformationByHandle(dup.get(), &mut child_info) } != 0 {
+                assert_ne!(
+                    (
+                        child_info.volume_serial_number,
+                        child_info.file_index_high,
+                        child_info.file_index_low
+                    ),
+                    (
+                        expected_info.volume_serial_number,
+                        expected_info.file_index_high,
+                        expected_info.file_index_low
+                    ),
+                    "child inherited an unrelated inheritable file handle"
+                );
+            }
+        }
+        drop(child);
+        drop(extra_file);
     }
 
     #[test]
@@ -1829,9 +1921,43 @@ mod tests {
         let (workspace, _cleanup) =
             create_unique_temp_dir("agent fleet 30 sessions").expect("create temp workspace");
 
+        fn process_creation_time(pid: u32) -> Option<(u32, u32)> {
+            #[repr(C)]
+            #[derive(Default)]
+            struct FileTime {
+                low: u32,
+                high: u32,
+            }
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetProcessTimes(
+                    process: HANDLE,
+                    creation: *mut FileTime,
+                    exit: *mut FileTime,
+                    kernel: *mut FileTime,
+                    user: *mut FileTime,
+                ) -> BOOL;
+            }
+            let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if raw.is_null() {
+                return None;
+            }
+            let handle = RawHandle::from_owned(raw);
+            let (mut c, mut e, mut k, mut u) = (
+                FileTime::default(),
+                FileTime::default(),
+                FileTime::default(),
+                FileTime::default(),
+            );
+            if unsafe { GetProcessTimes(handle.get(), &mut c, &mut e, &mut k, &mut u) } == 0 {
+                return None;
+            }
+            Some((c.high, c.low))
+        }
+
         let node_text = node.to_string_lossy().into_owned();
         let args = vec![fixture.to_string_lossy().into_owned()];
-        let mut all_pids = Vec::with_capacity(60);
+        let mut all_pids: Vec<(u32, Option<(u32, u32)>)> = Vec::with_capacity(60);
         let mut private_after_5 = None;
 
         for session in 1..=30usize {
@@ -1862,8 +1988,8 @@ mod tests {
                 "session {session} job_pids {job_pids:?} missing child={child_pid}/grandchild={grandchild_pid}"
             );
 
-            all_pids.push(child_pid);
-            all_pids.push(grandchild_pid);
+            all_pids.push((child_pid, process_creation_time(child_pid)));
+            all_pids.push((grandchild_pid, process_creation_time(grandchild_pid)));
 
             drop(pty);
             drop(receiver);
@@ -1884,7 +2010,17 @@ mod tests {
         }
 
         assert_eq!(all_pids.len(), 60);
-        let surviving: Vec<u32> = all_pids.into_iter().filter(|&pid| is_pid_alive(pid)).collect();
+        let surviving: Vec<u32> = all_pids
+            .into_iter()
+            .filter_map(|(pid, ctime)| {
+                let alive = is_pid_alive(pid)
+                    && match ctime {
+                        Some(expected) => process_creation_time(pid) == Some(expected),
+                        None => true,
+                    };
+                alive.then_some(pid)
+            })
+            .collect();
         assert!(surviving.is_empty(), "orphaned PIDs remained alive: {surviving:?}");
 
         let baseline = private_after_5.expect("private bytes after session 5");
