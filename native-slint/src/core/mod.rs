@@ -1,10 +1,19 @@
 //! Shared Rust core contract modules: paths, config, IDs, errors, and live bus.
 
+pub mod adapters;
+pub mod eval;
 pub mod http_server;
 pub mod lock;
+pub mod prices;
+pub mod process;
+pub mod pty_manager;
+pub mod quota;
+pub mod runner;
 pub mod service;
 pub mod sqlite;
 pub mod store;
+pub mod token_meter;
+pub mod usage;
 pub mod worktree;
 
 use anyhow::{Context, Result};
@@ -305,6 +314,26 @@ impl CorePaths {
         self.data_dir.join("core.lock")
     }
 
+    pub fn model_catalog(&self) -> PathBuf {
+        self.data_dir.join("model-catalog.json")
+    }
+
+    pub fn model_prices(&self) -> PathBuf {
+        self.data_dir.join("model-prices.json")
+    }
+
+    pub fn terminal_workspace(&self, agent: &str) -> PathBuf {
+        let dir = self.data_dir.join("terminal-workspaces").join(agent);
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn agy_status_workspace(&self) -> PathBuf {
+        let dir = self.data_dir.join("status-workspaces").join("agy");
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
     pub fn log_file(&self, run_id: &str) -> PathBuf {
         let dir = self.data_dir.join("logs");
         let _ = fs::create_dir_all(&dir);
@@ -351,6 +380,81 @@ impl CorePaths {
         let parsed: FleetConfig = serde_json::from_str(&raw).unwrap_or_default();
         Ok(parsed)
     }
+}
+
+fn non_empty_env_path(key: &str) -> Option<PathBuf> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn user_home_dir() -> Option<PathBuf> {
+    non_empty_env_path("USERPROFILE").or_else(|| non_empty_env_path("HOME"))
+}
+
+pub fn resolve_codex_home() -> Option<PathBuf> {
+    non_empty_env_path("CODEX_HOME").or_else(|| user_home_dir().map(|h| h.join(".codex")))
+}
+
+pub fn resolve_dsh_home() -> Option<PathBuf> {
+    non_empty_env_path("DSH_HOME").or_else(|| user_home_dir().map(|h| h.join(".dsh")))
+}
+
+pub fn resolve_opencode_config() -> Option<PathBuf> {
+    non_empty_env_path("OPENCODE_CONFIG").or_else(|| {
+        user_home_dir().map(|h| h.join(".config").join("opencode").join("opencode.json"))
+    })
+}
+
+/// Convert UNIX epoch milliseconds to local `YYYY-MM-DD` (Windows local timezone parity with JS Date).
+pub fn local_day_from_ms(epoch_ms: u64) -> String {
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct SystemTimeWin {
+        wYear: u16,
+        wMonth: u16,
+        wDayOfWeek: u16,
+        wDay: u16,
+        wHour: u16,
+        wMinute: u16,
+        wSecond: u16,
+        wMilliseconds: u16,
+    }
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct FileTime {
+        dwLowDateTime: u32,
+        dwHighDateTime: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToSystemTime(ft: *const FileTime, st: *mut SystemTimeWin) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(
+            tz: *const c_void,
+            utc: *const SystemTimeWin,
+            local: *mut SystemTimeWin,
+        ) -> i32;
+    }
+    // Windows FILETIME starts at 1601-01-01 in 100-ns intervals (11_644_473_600 s before UNIX epoch).
+    let ticks = (epoch_ms / 1000).saturating_add(11_644_473_600).saturating_mul(10_000_000)
+        .saturating_add((epoch_ms % 1000).saturating_mul(10_000));
+    let ft = FileTime {
+        dwLowDateTime: (ticks & 0xffff_ffff) as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SystemTimeWin { wYear: 0, wMonth: 0, wDayOfWeek: 0, wDay: 0, wHour: 0, wMinute: 0, wSecond: 0, wMilliseconds: 0 };
+    let mut local = SystemTimeWin { wYear: 0, wMonth: 0, wDayOfWeek: 0, wDay: 0, wHour: 0, wMinute: 0, wSecond: 0, wMilliseconds: 0 };
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc) != 0 {
+            if SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0 {
+                return format!("{:04}-{:02}-{:02}", local.wYear, local.wMonth, local.wDay);
+            }
+            return format!("{:04}-{:02}-{:02}", utc.wYear, utc.wMonth, utc.wDay);
+        }
+    }
+    "1970-01-01".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -292,6 +292,27 @@ pub struct AgentInfo {
     pub max_parallel: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRates {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pct5h: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pct_week: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibratedRate {
+    pub unit: String,
+    #[serde(rename = "per1M")]
+    pub per1_m: Option<f64>,
+    pub samples: u64,
+    pub enough: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModel {
@@ -302,7 +323,273 @@ pub struct AgentModel {
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
+    pub manual_rates: ModelRates,
+    #[serde(default)]
+    pub calibrated: Vec<CalibratedRate>,
+    #[serde(default, rename = "tokens7d")]
     pub tokens7d: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaSample {
+    pub id: String,
+    pub run_id: String,
+    pub agent: String,
+    pub model: String,
+    pub group: String,
+    pub window: String,
+    pub before_used_pct: f64,
+    pub after_used_pct: f64,
+    pub delta_pct: f64,
+    pub tokens: u64,
+    pub before_at: u64,
+    pub after_at: u64,
+    pub reset_at: Option<u64>,
+    pub excluded: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchScore {
+    pub id: String,
+    pub model: String,
+    pub agent: Option<String>,
+    pub provider: Option<String>,
+    pub benchmark: String,
+    pub score: f64,
+    pub scale: Option<String>,
+    pub source: String,
+    pub url: Option<String>,
+    pub evaluator: Option<String>,
+    pub task_id: Option<String>,
+    pub note: Option<String>,
+    pub measured_at: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPrice {
+    pub input: Option<f64>,
+    pub cached_input: Option<f64>,
+    pub output: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equivalent_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aliases: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_score: Option<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditPrice {
+    pub usd_per_credit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankWeights {
+    pub review: f64,
+    pub success: f64,
+    pub speed: f64,
+    pub cost: f64,
+}
+
+impl Default for RankWeights {
+    fn default() -> Self {
+        Self { review: 0.5, success: 0.25, speed: 0.15, cost: 0.1 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPrices {
+    pub currency: String,
+    #[serde(default)]
+    pub models: std::collections::BTreeMap<String, ModelPrice>,
+    #[serde(default)]
+    pub credits: std::collections::BTreeMap<String, CreditPrice>,
+    #[serde(default)]
+    pub rank_weights: RankWeights,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalTokens {
+    pub input: Option<u64>,
+    pub cached: Option<u64>,
+    pub output: Option<u64>,
+    pub total: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalSpeed {
+    pub out_tps: Option<f64>,
+    pub total_tps: Option<f64>,
+    pub samples: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalReviewSummary {
+    pub count: u64,
+    pub scored: u64,
+    pub avg_score: Option<f64>,
+    pub defects: u64,
+    pub pass: u64,
+    pub partial: u64,
+    pub fail: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalCost {
+    pub usd: Option<f64>,
+    pub equivalent_usd: Option<f64>,
+    pub basis: String,
+    pub per_run_usd: Option<f64>,
+    pub coverage: u64,
+    pub total_runs: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalRow {
+    pub id: String,
+    pub model: String,
+    pub agent: Option<String>,
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_configured: Option<bool>,
+    #[serde(default)]
+    pub user_score: Option<f64>,
+    pub identity_verified: bool,
+    pub runs: u64,
+    pub success_rate: Option<f64>,
+    pub avg_duration_ms: Option<f64>,
+    pub tokens: EvalTokens,
+    pub speed: EvalSpeed,
+    pub review: EvalReviewSummary,
+    #[serde(default)]
+    pub bench: Vec<BenchScore>,
+    pub cost: EvalCost,
+    pub rank: Option<u64>,
+    pub rank_score: Option<f64>,
+    pub provisional: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalResponse {
+    pub rows: Vec<EvalRow>,
+    pub days: u64,
+    pub category: Option<String>,
+    pub categories: Vec<String>,
+    pub generated_at: u64,
+    pub rank_weights: RankWeights,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalDaily {
+    pub day: String,
+    pub tokens: EvalTokens,
+    pub cost_usd: Option<f64>,
+    pub equivalent_usd: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalDetail {
+    pub row: EvalRow,
+    pub reviews: Vec<TaskReview>,
+    pub daily: Vec<EvalDaily>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportTokens {
+    pub input: Option<u64>,
+    pub cached: Option<u64>,
+    pub output: Option<u64>,
+    pub total: Option<u64>,
+    pub uncached_input: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportCost {
+    pub market_usd: Option<f64>,
+    pub priced_entries: u64,
+    pub total_entries: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportMetrics {
+    pub tokens: UsageReportTokens,
+    pub runs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete_input_entries: Option<u64>,
+    pub cost: UsageReportCost,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportAgentRow {
+    pub agent: String,
+    #[serde(flatten)]
+    pub metrics: UsageReportMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportModelRow {
+    pub agent: String,
+    pub model: String,
+    pub provider: Option<String>,
+    #[serde(flatten)]
+    pub metrics: UsageReportMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReportDailyRow {
+    pub day: String,
+    #[serde(flatten)]
+    pub metrics: UsageReportMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReport {
+    pub days: u64,
+    pub generated_at: u64,
+    pub totals: UsageReportMetrics,
+    pub by_agent: Vec<UsageReportAgentRow>,
+    pub by_model: Vec<UsageReportModelRow>,
+    pub daily: Vec<UsageReportDailyRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
