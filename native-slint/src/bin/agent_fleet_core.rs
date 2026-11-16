@@ -117,7 +117,7 @@ fn main() -> Result<()> {
         port,
         token,
         instance_id,
-        store,
+        store.clone(),
         service.clone(),
         bus,
     )?;
@@ -149,7 +149,13 @@ fn main() -> Result<()> {
     server.run();
 
     // Clean shutdown sequence
+    server.pty_manager().kill_all();
+    server.dashboard_terminals().close_all();
     service.close();
+    // Release the server/service's Store references before releasing the profile lock.
+    drop(server);
+    drop(service);
+    drop(store);
     lock.release();
 
     Ok(())
