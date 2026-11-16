@@ -728,6 +728,173 @@ fn read_u32_at(buffer: &[u64], byte_offset: usize) -> u32 {
     unsafe { std::ptr::read_unaligned(base.add(byte_offset) as *const u32) }
 }
 
+// Headless children use an explicit inheritance allowlist, unlike ConPTY.
+#[repr(C)]
+struct PipeSecurityAttributes {
+    length: u32,
+    descriptor: *mut c_void,
+    inherit: BOOL,
+}
+
+const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HANDLE_FLAG_INHERIT: u32 = 1;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetHandleInformation(handle: HANDLE, mask: u32, flags: u32) -> BOOL;
+    fn DuplicateHandle(source_process: HANDLE, source: HANDLE, target_process: HANDLE,
+        target: *mut HANDLE, access: u32, inherit: BOOL, options: u32) -> BOOL;
+}
+
+/// A piped child owned by a kill-on-close job from its very first instruction.
+pub struct JobPipedChild {
+    pub pid: u32,
+    pub job: JobGuard,
+    pub stdin: Option<std::fs::File>,
+    pub stdout: Option<std::fs::File>,
+    pub stderr: Option<std::fs::File>,
+    process_handle: RawHandle,
+}
+
+impl JobPipedChild {
+    pub fn try_wait(&self) -> io::Result<Option<u32>> {
+        match unsafe { WaitForSingleObject(self.process_handle.get(), 0) } {
+            WAIT_TIMEOUT => Ok(None),
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(self.process_handle.get(), &mut code) } == 0 {
+                    return Err(win32_error("GetExitCodeProcess"));
+                }
+                Ok(Some(code))
+            }
+            _ => Err(win32_error("WaitForSingleObject")),
+        }
+    }
+
+    pub fn wait(&self) -> io::Result<u32> {
+        if unsafe { WaitForSingleObject(self.process_handle.get(), u32::MAX) } != WAIT_OBJECT_0 {
+            return Err(win32_error("WaitForSingleObject"));
+        }
+        self.try_wait()?.ok_or_else(|| io::Error::other("child is still running"))
+    }
+
+    pub fn terminate(&self, code: u32) -> io::Result<()> { self.job.terminate(code) }
+
+    /// The service can retain a handle for cancellation while the runner owns IO.
+    pub fn duplicate_job(&self) -> io::Result<JobGuard> {
+        let mut raw = std::ptr::null_mut();
+        let current = unsafe { GetCurrentProcess() };
+        if unsafe { DuplicateHandle(current, self.job.handle.get(), current, &mut raw, 0, 0, 2) } == 0 {
+            return Err(win32_error("DuplicateHandle(job)"));
+        }
+        Ok(JobGuard { handle: RawHandle::from_owned(raw) })
+    }
+}
+
+impl Drop for JobPipedChild {
+    fn drop(&mut self) {
+        // A service may still hold a duplicate job handle; completion still reaps helpers.
+        let _ = self.job.terminate(1);
+    }
+}
+
+fn inheritable_pipe(parent_reads: bool) -> io::Result<(RawHandle, RawHandle)> {
+    let attributes = PipeSecurityAttributes {
+        length: std::mem::size_of::<PipeSecurityAttributes>() as u32,
+        descriptor: std::ptr::null_mut(), inherit: 1,
+    };
+    let (mut read, mut write) = (std::ptr::null_mut(), std::ptr::null_mut());
+    if unsafe { CreatePipe(&mut read, &mut write, &attributes as *const _ as *const c_void, 0) } == 0 {
+        return Err(win32_error("CreatePipe(headless)"));
+    }
+    let (read, write) = (RawHandle::from_owned(read), RawHandle::from_owned(write));
+    let parent = if parent_reads { read.get() } else { write.get() };
+    if unsafe { SetHandleInformation(parent, HANDLE_FLAG_INHERIT, 0) } == 0 {
+        return Err(win32_error("SetHandleInformation"));
+    }
+    Ok((read, write))
+}
+
+/// stdin is returned to the caller so large input can be written concurrently
+/// with output draining and watchdogs. Drop it after writing to deliver EOF.
+pub fn spawn_piped_in_job(cmd: &str, args: &[String], cwd: &Path,
+    env_overrides: &[(String, String)]) -> io::Result<JobPipedChild> {
+    spawn_piped_command_line_in_job(&build_command_line(cmd, args), cwd, env_overrides)
+}
+
+/// Raw command line variant for cmd.exe /s /c (CRT escaping would corrupt it).
+pub fn spawn_piped_command_line_in_job(command_line: &str, cwd: &Path,
+    env_overrides: &[(String, String)]) -> io::Result<JobPipedChild> {
+    spawn_piped_command_line_with_assign(command_line, cwd, env_overrides,
+        |job, process| job.assign_handle(process))
+}
+
+fn spawn_piped_command_line_with_assign(command_line: &str, cwd: &Path,
+    env_overrides: &[(String, String)],
+    assign: impl FnOnce(&JobGuard, HANDLE) -> io::Result<()>) -> io::Result<JobPipedChild> {
+    use std::os::windows::io::FromRawHandle;
+    if command_line.contains('\0') || command_line.encode_utf16().count() > 30_000 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,
+            "Brief quá dài cho dòng lệnh (giới hạn ~32k ký tự trên Windows), hoặc chứa NUL"));
+    }
+    let job = JobGuard::new_kill_on_close()?;
+    let (input_read, input_write) = inheritable_pipe(false)?;
+    let (output_read, output_write) = inheritable_pipe(true)?;
+    let (error_read, error_write) = inheritable_pipe(true)?;
+    let handles = [input_read.get(), output_write.get(), error_write.get()];
+    let mut size = 0;
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size); }
+    if size == 0 { return Err(win32_error("InitializeProcThreadAttributeList(size)")); }
+    let mut storage = vec![0usize; size / std::mem::size_of::<usize>() + 2];
+    let pointer = storage.as_mut_ptr() as *mut c_void;
+    if unsafe { InitializeProcThreadAttributeList(pointer, 1, 0, &mut size) } == 0 {
+        return Err(win32_error("InitializeProcThreadAttributeList"));
+    }
+    let _guard = AttrListGuard { pointer };
+    if unsafe { UpdateProcThreadAttribute(pointer, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        handles.as_ptr() as *const c_void, std::mem::size_of_val(&handles),
+        std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(win32_error("UpdateProcThreadAttribute(HANDLE_LIST)"));
+    }
+    let mut startup = STARTUPINFOEXW::default();
+    startup.startup_info.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+    startup.startup_info.dw_flags = STARTF_USESTDHANDLES;
+    startup.startup_info.h_std_input = handles[0];
+    startup.startup_info.h_std_output = handles[1];
+    startup.startup_info.h_std_error = handles[2];
+    startup.attribute_list = pointer;
+    let mut line = to_wide_null(command_line);
+    let directory = os_to_wide_null(cwd.as_os_str());
+    let environment = environment_block_for_process(env_overrides);
+    let mut info = PROCESS_INFORMATION::default();
+    if unsafe { CreateProcessW(std::ptr::null(), line.as_mut_ptr(), std::ptr::null(),
+        std::ptr::null(), 1, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
+        | CREATE_SUSPENDED | CREATE_NO_WINDOW, environment.as_ptr() as *const c_void,
+        directory.as_ptr(), &startup as *const _ as *const STARTUPINFOW, &mut info) } == 0 {
+        return Err(win32_error("CreateProcessW(headless)"));
+    }
+    let process = RawHandle::from_owned(info.h_process);
+    let thread = RawHandle::from_owned(info.h_thread);
+    if let Err(error) = assign(&job, process.get()) {
+        unsafe { TerminateProcess(process.get(), 1); }
+        return Err(error);
+    }
+    if unsafe { ResumeThread(thread.get()) } == u32::MAX {
+        let error = win32_error("ResumeThread");
+        unsafe { TerminateProcess(process.get(), 1); }
+        return Err(error);
+    }
+    // Transfer just the parent pipe ends to File; child ends close on return.
+    let into_file = |handle: RawHandle| {
+        let raw = handle.handle.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        unsafe { std::fs::File::from_raw_handle(raw) }
+    };
+    Ok(JobPipedChild { pid: info.process_id, job,
+        stdin: Some(into_file(input_write)), stdout: Some(into_file(output_read)),
+        stderr: Some(into_file(error_read)), process_handle: process })
+}
+
 fn read_usize_at(buffer: &[u64], byte_offset: usize) -> usize {
     let base = buffer.as_ptr() as *const u8;
     unsafe { std::ptr::read_unaligned(base.add(byte_offset) as *const usize) }
@@ -1348,6 +1515,86 @@ pub fn run_local_pty_smoke() -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn piped_child_inherits_only_the_three_stdio_handles() {
+        let node = super::find_node_binary().unwrap();
+        let (extra_read, extra_write) = super::inheritable_pipe(true).unwrap();
+        let _child = super::spawn_piped_in_job(&node.to_string_lossy(), &[
+            "-e".into(), "setInterval(()=>{},1000)".into()
+        ], &std::env::current_dir().unwrap(), &[]).unwrap();
+        drop(extra_write);
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn PeekNamedPipe(pipe: super::HANDLE, buffer: *mut std::ffi::c_void,
+                size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+        }
+        // With no writer in this process, an unrelated pipe must immediately
+        // break. A broad bInheritHandles=true spawn would leave it open in child.
+        let mut available = 0;
+        let ok = unsafe { PeekNamedPipe(extra_read.get(), std::ptr::null_mut(), 0,
+            std::ptr::null_mut(), &mut available, std::ptr::null_mut()) };
+        assert_eq!(ok, 0, "child inherited an unrelated inheritable handle");
+        assert_eq!(unsafe { super::GetLastError() }, 109);
+    }
+
+    #[test]
+    fn piped_child_roundtrips_unicode_and_is_owned_before_running() {
+        use std::io::{Read, Write};
+        let node = super::find_node_binary().expect("node.exe");
+        let (cwd, _cleanup) = super::create_unique_temp_dir("piped child tiếng Việt").unwrap();
+        let mut child = super::spawn_piped_in_job(&node.to_string_lossy(), &[
+            "-e".into(), "process.stdin.setEncoding('utf8');let s='';process.stdin.on('data',v=>s+=v);process.stdin.on('end',()=>{process.stdout.write(s);process.stderr.write(process.env.FLEET_PIPE_TEST);});".into()
+        ], &cwd, &[("FLEET_PIPE_TEST".into(), "stderr ✓".into())]).unwrap();
+        assert!(child.job.process_ids().unwrap().contains(&child.pid));
+        child.stdin.take().unwrap().write_all("Sửa \"lỗi\" — ✓".as_bytes()).unwrap();
+        let mut stdout = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
+        let mut stderr = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        assert_eq!(child.wait().unwrap(), 0);
+        assert_eq!(stdout, "Sửa \"lỗi\" — ✓");
+        assert_eq!(stderr, "stderr ✓");
+    }
+
+    #[test]
+    fn piped_assign_failure_never_executes_child() {
+        let node = super::find_node_binary().unwrap();
+        let (cwd, _cleanup) = super::create_unique_temp_dir("piped assign denied").unwrap();
+        let marker = cwd.join("must-not-run.txt");
+        let mut pid = 0;
+        let result = super::spawn_piped_command_line_with_assign(
+            &super::build_command_line(&node.to_string_lossy(), &[
+                "-e".into(), "require('fs').writeFileSync('must-not-run.txt','ran')".into()]),
+            &cwd, &[], |_, process| {
+                pid = unsafe { super::GetProcessId(process) };
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected assign failure"))
+            });
+        assert!(result.is_err());
+        assert!(pid > 0);
+        super::wait_until(std::time::Duration::from_secs(3), || !super::is_pid_alive(pid));
+        assert!(!super::is_pid_alive(pid));
+        assert!(!marker.exists(), "suspended child executed outside ownership");
+    }
+
+    #[test]
+    fn piped_drop_kills_detached_descendants_with_duplicate_job_retained() {
+        use std::io::{BufRead, BufReader};
+        let node = super::find_node_binary().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let mut child = super::spawn_piped_in_job(&node.to_string_lossy(), &[
+            "-e".into(), "const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)".into()
+        ], &cwd, &[]).unwrap();
+        let retained = child.duplicate_job().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let descendant: u32 = line.trim().parse().unwrap();
+        let root = child.pid;
+        assert!(retained.process_ids().unwrap().contains(&descendant));
+        drop(child);
+        super::wait_until(std::time::Duration::from_secs(3), || !super::is_pid_alive(root) && !super::is_pid_alive(descendant));
+        assert!(!super::is_pid_alive(root) && !super::is_pid_alive(descendant));
+        drop(retained);
+    }
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
