@@ -797,9 +797,26 @@ mod tests {
 
     #[test]
     fn abort_during_check_is_stoppable_and_failed_check_gets_check_category() {
-        let aborted = Arc::new(AtomicBool::new(false)); let flag = aborted.clone();
-        let thread = thread::spawn(move || { thread::sleep(Duration::from_millis(650)); flag.store(true, Ordering::SeqCst); });
-        let result = attempt(&Workspace::new(), "", Options { aborted, check: Some("for /l %i in (0,0,1) do @rem"), ..Options::default() }).0;
+        let workspace = Workspace::new();
+        let marker = workspace.0.join("check-started.txt");
+        let aborted = Arc::new(AtomicBool::new(false));
+        let flag = aborted.clone();
+        let done_watching = Arc::new(AtomicBool::new(false));
+        let stop_watch = done_watching.clone();
+        let thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !marker.exists() && !stop_watch.load(Ordering::SeqCst) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            thread::sleep(Duration::from_millis(80));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let result = attempt(&workspace, "", Options {
+            aborted,
+            check: Some("echo ok > check-started.txt && for /l %i in (0,0,1) do @rem"),
+            ..Options::default()
+        }).0;
+        done_watching.store(true, Ordering::SeqCst);
         thread.join().unwrap();
         assert_eq!(result.status, "interrupted"); assert_eq!(result.check_passed, Some(false));
         let result = attempt(&Workspace::new(), "", Options { check: Some("exit /b 7"), ..Options::default() }).0;

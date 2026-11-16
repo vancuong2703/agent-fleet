@@ -745,12 +745,16 @@ fn handle_connection(
 // ---------------------------------------------------------------------------
 
 fn handle_websocket(prefixed: PrefixedStream, bus: &CoreBus, shutdown_flag: &AtomicBool) {
+    // Subscribe before completing the 101 handshake so immediate post-connect emissions aren't missed.
+    let (sub_id, rx) = bus.subscribe();
     let mut ws = match tungstenite::accept(prefixed) {
         Ok(w) => w,
-        Err(_) => return,
+        Err(_) => {
+            bus.unsubscribe(sub_id);
+            return;
+        }
     };
 
-    let (sub_id, rx) = bus.subscribe();
     let _ = ws
         .get_ref()
         .inner()
@@ -2191,6 +2195,9 @@ mod tests {
         // Connect via tungstenite with ?token=...
         let ws_url = format!("ws://127.0.0.1:{}/ws?token={}", f.port, f.token);
         let (mut socket, _) = tungstenite::connect(ws_url).expect("WebSocket connect failed");
+        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        }
 
         // Emit a bus message
         let plan = crate::protocol::Plan {
