@@ -374,11 +374,169 @@ impl CorePaths {
     pub fn load_config(&self) -> Result<FleetConfig> {
         let path = self.config();
         if !path.exists() {
-            return Ok(FleetConfig::default());
+            let cfg = config_with_defaults(&serde_json::json!({}));
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let rendered = serde_json::to_string_pretty(&cfg)? + "\n";
+            fs::write(&path, rendered)?;
+            return Ok(cfg);
         }
         let raw = fs::read_to_string(&path)?;
-        let parsed: FleetConfig = serde_json::from_str(&raw).unwrap_or_default();
-        Ok(parsed)
+        let value = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        Ok(config_with_defaults(&value))
+    }
+}
+
+fn where_exe(name: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let output = std::process::Command::new("where.exe")
+        .arg(name)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = line.to_ascii_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            continue;
+        }
+        if Path::new(line).exists() {
+            return Some(line.to_string());
+        }
+    }
+    None
+}
+
+fn known_agent_paths(agent: &str) -> Vec<PathBuf> {
+    let profile = user_home_dir();
+    let local_app_data = non_empty_env_path("LOCALAPPDATA")
+        .or_else(|| profile.as_ref().map(|h| h.join("AppData").join("Local")));
+    match agent {
+        "codex" => local_app_data
+            .map(|l| vec![l.join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe")])
+            .unwrap_or_default(),
+        "qodercli" => profile
+            .map(|h| vec![h.join(".qoder").join("bin").join("qodercli").join("qodercli.exe")])
+            .unwrap_or_default(),
+        "agy" => local_app_data
+            .map(|l| vec![l.join("agy").join("bin").join("agy.exe")])
+            .unwrap_or_default(),
+        "opencode" => local_app_data
+            .map(|l| vec![l.join("Programs").join("ai.opencode.desktop").join("resources").join("opencode-cli.exe")])
+            .unwrap_or_default(),
+        "dsh" => local_app_data
+            .map(|l| vec![l.join("Programs").join("DeepSeek Harness").join("DeepSeek Harness.exe")])
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Locate an agent executable (`where.exe` first skipping `.cmd`/`.bat`, then known install paths).
+pub fn detect_bin(agent: &str) -> Option<String> {
+    if agent == "fake" {
+        return std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+    }
+    if let Some(found) = where_exe(agent) {
+        return Some(found);
+    }
+    for candidate in known_agent_paths(agent) {
+        if candidate.exists() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn default_key_pool_config() -> Option<String> {
+    user_home_dir().map(|h| {
+        h.join(".config")
+            .join("opencode")
+            .join("key-pool.json")
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+fn config_with_defaults(raw: &serde_json::Value) -> FleetConfig {
+    let as_usize = |v: Option<&serde_json::Value>, fallback: usize| -> usize {
+        v.and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .map(|n| n as usize)
+            .unwrap_or(fallback)
+    };
+    let as_f64 = |v: Option<&serde_json::Value>, fallback: f64| -> f64 {
+        v.and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite())
+            .unwrap_or(fallback)
+    };
+    let as_non_negative = |v: Option<&serde_json::Value>, fallback: f64| -> f64 {
+        v.and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .unwrap_or(fallback)
+    };
+    let as_str_non_empty = |v: Option<&serde_json::Value>| -> Option<String> {
+        v.and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let raw_agents = raw.get("agents").and_then(|v| v.as_object());
+    let mut agents = BTreeMap::new();
+    for id in ["codex", "qodercli", "agy", "opencode", "dsh"] {
+        let entry = raw_agents.and_then(|m| m.get(id)).and_then(|v| v.as_object());
+        let has_bin = entry.is_some_and(|e| e.contains_key("bin"));
+        let bin = if has_bin {
+            as_str_non_empty(entry.and_then(|e| e.get("bin")))
+        } else {
+            detect_bin(id)
+        };
+        let max_parallel = as_usize(entry.and_then(|e| e.get("maxParallel")), 2).max(1);
+        let extra_args = entry
+            .and_then(|e| e.get("extraArgs"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        agents.insert(
+            id.to_string(),
+            AgentConfig {
+                bin,
+                max_parallel,
+                extra_args,
+            },
+        );
+    }
+    let timeouts_raw = raw.get("timeouts");
+    let key_pool_config = as_str_non_empty(
+        raw.get("dashboard")
+            .and_then(|d| d.get("opencode"))
+            .and_then(|o| o.get("keyPoolConfig")),
+    )
+    .or_else(default_key_pool_config);
+    FleetConfig {
+        port: u16::try_from(as_usize(raw.get("port"), 4500)).unwrap_or(4500),
+        agents,
+        max_parallel_total: as_usize(raw.get("maxParallelTotal"), 4).max(1),
+        timeouts: TimeoutConfig {
+            total_min: as_f64(timeouts_raw.and_then(|t| t.get("totalMin")), 60.0),
+            idle_min: as_f64(timeouts_raw.and_then(|t| t.get("idleMin")), 10.0),
+            network_min: Some(as_non_negative(
+                timeouts_raw.and_then(|t| t.get("networkMin")),
+                5.0,
+            )),
+        },
+        dashboard: DashboardConfig {
+            opencode: DashboardOpenCodeConfig { key_pool_config },
+        },
     }
 }
 
@@ -513,6 +671,20 @@ impl Default for TimeoutConfig {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardOpenCodeConfig {
+    #[serde(default)]
+    pub key_pool_config: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardConfig {
+    #[serde(default)]
+    pub opencode: DashboardOpenCodeConfig,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FleetConfig {
@@ -524,6 +696,8 @@ pub struct FleetConfig {
     pub max_parallel_total: usize,
     #[serde(default)]
     pub timeouts: TimeoutConfig,
+    #[serde(default)]
+    pub dashboard: DashboardConfig,
 }
 
 fn default_port() -> u16 {
@@ -547,6 +721,7 @@ impl Default for FleetConfig {
             agents: default_agents(),
             max_parallel_total: 4,
             timeouts: TimeoutConfig::default(),
+            dashboard: DashboardConfig::default(),
         }
     }
 }
@@ -584,5 +759,22 @@ impl CoreBus {
     pub fn emit(&self, msg: BusMsg) {
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain(|(_, tx)| tx.send(msg.clone()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_with_defaults_preserves_explicit_null_and_zero_network() {
+        let parsed = config_with_defaults(&serde_json::json!({
+            "agents": { "codex": { "bin": null, "maxParallel": 3 } },
+            "timeouts": { "networkMin": 0 }
+        }));
+        assert_eq!(parsed.agents["codex"].bin, None);
+        assert_eq!(parsed.agents["codex"].max_parallel, 3);
+        assert_eq!(parsed.timeouts.network_min, Some(0.0));
+        assert!(parsed.dashboard.opencode.key_pool_config.is_some());
     }
 }

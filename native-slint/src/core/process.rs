@@ -74,8 +74,12 @@ fn snapshot() -> io::Result<HashMap<u32, u32>> {
 fn terminate(process: &OwnedHandle) -> io::Result<()> {
     if unsafe { WaitForSingleObject(process.0, 0) } == 0 { return Ok(()); }
     if unsafe { TerminateProcess(process.0, 1) } == 0 {
-        if unsafe { WaitForSingleObject(process.0, 0) } == 0 { return Ok(()); }
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        // When we already hold PROCESS_TERMINATE, ACCESS_DENIED indicates the
+        // process is already mid-teardown (e.g. from TerminateJobObject).
+        let wait_ms = if error.raw_os_error() == Some(5) { 5000 } else { 0 };
+        if unsafe { WaitForSingleObject(process.0, wait_ms) } == 0 { return Ok(()); }
+        return Err(error);
     }
     if unsafe { WaitForSingleObject(process.0, 5000) } != 0 {
         return Err(io::Error::other("Process did not exit after termination"));

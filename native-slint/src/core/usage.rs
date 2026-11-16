@@ -565,7 +565,7 @@ fn dsh_profile_model() -> Option<String> {
     None
 }
 
-fn dsh_default_model_at(paths: &CorePaths, bin: &str) -> Option<String> {
+pub fn dsh_default_model_at(paths: &CorePaths, bin: &str) -> Option<String> {
     dsh_profile_model().or_else(|| list_agent_models(paths, "dsh", bin, false, now_ms()).ids.first().map(|row| row.id.clone()))
 }
 

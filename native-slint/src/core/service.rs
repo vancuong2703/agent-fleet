@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -70,6 +70,8 @@ pub struct TaskService {
     task_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     closed: Arc<AtomicBool>,
     weak_self: Mutex<Option<std::sync::Weak<TaskService>>>,
+    worktree_guards: Arc<Mutex<Vec<(u64, Arc<dyn Fn(&str) + Send + Sync>)>>>,
+    next_guard_id: Arc<AtomicU64>,
 }
 
 #[repr(C)]
@@ -364,9 +366,138 @@ impl TaskService {
             task_locks: Arc::new(Mutex::new(HashMap::new())),
             closed: Arc::new(AtomicBool::new(false)),
             weak_self: Mutex::new(None),
+            worktree_guards: Arc::new(Mutex::new(Vec::new())),
+            next_guard_id: Arc::new(AtomicU64::new(1)),
         });
         *svc.weak_self.lock().unwrap() = Some(Arc::downgrade(&svc));
         svc
+    }
+
+    pub fn paths(&self) -> &CorePaths {
+        &self.paths
+    }
+
+    pub fn config(&self) -> &FleetConfig {
+        &self.config
+    }
+
+    pub fn effective_config(&self) -> FleetConfig {
+        if self.paths.config().is_file() {
+            self.paths.load_config().unwrap_or_else(|_| self.config.clone())
+        } else {
+            self.config.clone()
+        }
+    }
+
+    pub fn add_worktree_guard(&self, guard: Arc<dyn Fn(&str) + Send + Sync>) -> u64 {
+        let id = self.next_guard_id.fetch_add(1, Ordering::SeqCst);
+        self.worktree_guards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id, guard));
+        id
+    }
+
+    pub fn remove_worktree_guard(&self, id: u64) {
+        self.worktree_guards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(entry_id, _)| *entry_id != id);
+    }
+
+    pub(crate) fn run_worktree_guards(&self, task_id: &str) {
+        let guards: Vec<_> = self
+            .worktree_guards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(_, g)| g.clone())
+            .collect();
+        for guard in guards {
+            guard(task_id);
+        }
+    }
+
+    pub fn resolve_pty_target(
+        &self,
+        task_id: &str,
+    ) -> Result<crate::core::pty_manager::PtyTarget, FleetError> {
+        let task = self.task(task_id)?;
+        let run = self
+            .store
+            .latest_run(task_id)
+            .map_err(|e| FleetError::internal(e.to_string()))?;
+        let cfg = self.effective_config();
+        let bin = cfg
+            .agents
+            .get(&task.agent)
+            .and_then(|c| c.bin.as_deref())
+            .unwrap_or("");
+        if task.agent == "fake" || bin.is_empty() {
+            return Ok(crate::core::pty_manager::PtyTarget {
+                cmd: "cmd.exe".to_string(),
+                args: Vec::new(),
+                cwd: task.worktree_path,
+                env: Vec::new(),
+            });
+        }
+        let adapter = crate::core::adapters::get_adapter(&task.agent);
+        let model = run.as_ref().and_then(|r| r.model.as_deref());
+        let effort = run.as_ref().and_then(|r| r.reasoning_effort.as_deref());
+        let session_id = run.as_ref().and_then(|r| r.session_id.as_deref());
+        let mut spec = adapter.interactive(&crate::core::adapters::InteractiveInput {
+            bin,
+            cwd: &task.worktree_path,
+            session_id,
+            model,
+        });
+        spec.args = crate::core::adapters::metadata::apply_model_arg(&spec.args, model)?;
+        spec.args = crate::core::adapters::metadata::apply_reasoning_arg(
+            &task.agent,
+            &spec.args,
+            effort,
+            model,
+        )?;
+        let final_args = if task.agent == "agy" {
+            if let Some(ref r) = run {
+                let plan = self.plan(&task.plan_id)?;
+                let opts = crate::core::adapters::permissions::CommandOptions {
+                    command_policy: r.command_policy.clone(),
+                    allowed_commands: r.allowed_commands.clone(),
+                    allowed_read_dirs: r.allowed_read_dirs.clone(),
+                };
+                crate::core::adapters::permissions::agy_command_args(
+                    &spec.args,
+                    &opts,
+                    task.check_cmd.as_deref(),
+                    &task.worktree_path,
+                    Some(&plan.repo_path),
+                    r.allowed_read_dirs.as_deref(),
+                )?
+                .args
+            } else {
+                spec.args
+            }
+        } else if task.agent == "dsh" {
+            if let Some(ref r) = run {
+                let opts = crate::core::adapters::permissions::CommandOptions {
+                    command_policy: r.command_policy.clone(),
+                    allowed_commands: r.allowed_commands.clone(),
+                    allowed_read_dirs: r.allowed_read_dirs.clone(),
+                };
+                crate::core::adapters::permissions::dsh_command_args(&spec.args, &opts).args
+            } else {
+                spec.args
+            }
+        } else {
+            spec.args
+        };
+        Ok(crate::core::pty_manager::PtyTarget {
+            cmd: spec.cmd,
+            args: final_args,
+            cwd: task.worktree_path,
+            env: Vec::new(),
+        })
     }
 
     fn schedule(&self) {
