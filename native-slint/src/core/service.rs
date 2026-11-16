@@ -615,7 +615,7 @@ impl TaskService {
             if self.closed.load(Ordering::SeqCst) { return; }
             if let Some(old) = timers.insert(task.id.clone(), cancel.clone()) { old.store(true, Ordering::SeqCst); }
         }
-        let delay = (reset_at.saturating_sub(now).saturating_add(1000)).clamp(50, MAX_DELAY);
+        let delay = (reset_at as i64 - now as i64 + 1000).clamp(50, MAX_DELAY as i64) as u64;
         let weak = self.weak_self.lock().unwrap().clone();
         let closed = self.closed.clone();
         let task_id = task.id.clone();
@@ -721,6 +721,41 @@ impl TaskService {
         }
     }
 
+    fn prepare_command(&self, run: &Run, task: &Task, plan: &Plan, args: &[String]) -> Result<CommandArgs, FleetError> {
+        let options = CommandOptions {
+            command_policy: run.command_policy.clone(),
+            allowed_commands: run.allowed_commands.clone(),
+            allowed_read_dirs: run.allowed_read_dirs.clone(),
+        };
+        let approval = match run.agent.as_str() {
+            "agy" => agy_command_args(args, &options, task.check_cmd.as_deref(), &task.worktree_path,
+                Some(&plan.repo_path), run.allowed_read_dirs.as_deref())?,
+            "dsh" => dsh_command_args(args, &options),
+            _ => CommandArgs { args: args.to_vec(), rules: vec![] },
+        };
+        if let Some(model) = &run.model {
+            self.append_event(&run.id, serde_json::json!({"kind":"model", "model":model, "source":"selected"}))?;
+        }
+        if !approval.rules.is_empty() {
+            self.append_event(&run.id, serde_json::json!({"kind":"tool", "name":"command_permissions",
+                "detail":format!("{} {}: {} (session only)", if run.agent == "dsh" { "DSH" } else { "AGY" },
+                    run.command_policy.as_deref().unwrap_or("ask"), approval.rules.join(", "))}))?;
+        }
+        Ok(approval)
+    }
+
+    fn record_reported_model(&self, run: &Run, observed: &[Value], usage_models: &[String]) -> Result<Option<String>, FleetError> {
+        let reported_model = reported_concrete_model(observed, run.model.as_deref())
+            .or_else(|| usage_models.first().cloned());
+        let summary = crate::protocol::model_display_summary(run.model.as_deref(), reported_model.as_deref(), &[]);
+        if summary.mismatch {
+            self.append_event(&run.id, serde_json::json!({"kind":"warning", "code":"model_mismatch",
+                "text":format!("Model yêu cầu là {}, nhưng CLI chạy thực tế bằng {}",
+                    summary.requested.unwrap_or_default(), summary.actual.unwrap_or_default())}))?;
+        }
+        Ok(reported_model)
+    }
+
     fn execute_run(
         &self,
         run: &Run,
@@ -733,26 +768,8 @@ impl TaskService {
         let bin = if run.agent == "fake" { node_bin.as_str() } else { cfg.bin.as_deref().unwrap_or("") };
         let args = apply_model_arg(&cfg.extra_args, run.model.as_deref())?;
         let args = apply_reasoning_arg(&run.agent, &args, run.reasoning_effort.as_deref(), run.model.as_deref())?;
-        let options = CommandOptions {
-            command_policy: run.command_policy.clone(),
-            allowed_commands: run.allowed_commands.clone(),
-            allowed_read_dirs: run.allowed_read_dirs.clone(),
-        };
         let plan = self.plan(&task.plan_id)?;
-        let approval = match run.agent.as_str() {
-            "agy" => agy_command_args(&args, &options, task.check_cmd.as_deref(), &task.worktree_path,
-                Some(&plan.repo_path), run.allowed_read_dirs.as_deref())?,
-            "dsh" => dsh_command_args(&args, &options),
-            _ => CommandArgs { args, rules: vec![] },
-        };
-        if let Some(model) = &run.model {
-            self.append_event(&run.id, serde_json::json!({"kind":"model", "model":model, "source":"selected"}))?;
-        }
-        if !approval.rules.is_empty() {
-            self.append_event(&run.id, serde_json::json!({"kind":"tool", "name":"command_permissions",
-                "detail":format!("{} {}: {} (session only)", if run.agent == "dsh" { "DSH" } else { "AGY" },
-                    run.command_policy.as_deref().unwrap_or("ask"), approval.rules.join(", "))}))?;
-        }
+        let approval = self.prepare_command(run, task, &plan, &args)?;
         let minutes = run.timeout_min.unwrap_or(effective_cfg.timeouts.total_min);
         let brief = budget_brief(&run.agent, &approval.args, minutes, &run.brief);
         let note = run.note.as_deref().unwrap_or("");
@@ -830,24 +847,18 @@ impl TaskService {
         });
         let ended_at = now_ms();
         recorder.finalize(&mut on_row).map_err(|error| FleetError::internal(error.to_string()))?;
-        let reported_model = reported_concrete_model(&observed_events, run.model.as_deref())
-            .or_else(|| recorder.observed_reported_models().first().cloned());
-        let summary = crate::protocol::model_display_summary(run.model.as_deref(), reported_model.as_deref(), &[]);
-        if summary.mismatch {
-            self.append_event(&run.id, serde_json::json!({"kind":"warning", "code":"model_mismatch",
-                "text":format!("Model yêu cầu là {}, nhưng CLI chạy thực tế bằng {}",
-                    summary.requested.unwrap_or_default(), summary.actual.unwrap_or_default())}))?;
-        }
+        let reported_model = self.record_reported_model(run, &observed_events, recorder.observed_reported_models())?;
         let mut branch_warning = None;
         let mut wip_committed = false;
         let aborted = attempt.aborted.load(Ordering::SeqCst);
         if !aborted && outcome.status != "taken_over" && outcome.status != "interrupted" && Path::new(&task.worktree_path).exists() {
             if let Ok(rec) = worktree::reconcile_worktree_on_finish(Path::new(&plan.repo_path), Path::new(&task.worktree_path),
                 &plan.base_branch, &task.branch, outcome.status == "timeout", &format!("fleet: {}", task.title)) {
-                let actual_branch = if !rec.reconciled && rec.actual_branch.as_deref().is_some_and(|b| b != task.branch) {
-                    rec.actual_branch
-                } else { None };
-                self.update_task(&task.id, TaskPatch { actual_branch: Some(actual_branch), ..Default::default() })?;
+                if !rec.reconciled && rec.actual_branch.as_deref().is_some_and(|b| b != task.branch) {
+                    self.update_task(&task.id, TaskPatch { actual_branch: Some(rec.actual_branch.clone()), ..Default::default() })?;
+                } else if rec.reconciled && self.task(&task.id)?.actual_branch.is_some() {
+                    self.update_task(&task.id, TaskPatch { actual_branch: Some(None), ..Default::default() })?;
+                }
                 if let Some(warning) = rec.warning {
                     self.append_event(&run.id, serde_json::json!({"kind":"warning", "code":"branch_mismatch", "text":warning}))?;
                     branch_warning = Some(warning);
@@ -869,19 +880,23 @@ impl TaskService {
         })?;
         // Register before releasing the scheduler slot so close can join every probe.
         if matches!(run.agent.as_str(), "codex" | "agy") {
-            let finished = self.latest(&task.id)?;
+            let finished = self.store.get_run(&run.id)?.unwrap_or_else(|| run.clone());
             let bin = bin.to_string();
             let aborted = attempt.aborted.clone();
+            let is_codex = run.agent == "codex";
             let service = self.weak_self.lock().unwrap().as_ref().and_then(|w| w.upgrade());
             let handle = std::thread::spawn(move || {
-                let before = before.and_then(|thread| thread.join().ok().flatten()).or(codex_before);
+                let before = if is_codex { codex_before } else { before.and_then(|thread| thread.join().ok().flatten()) };
                 if sample {
                     if let Some(service) = service { let _ = service.sample_quota(&finished, &bin, before, &aborted); }
                 }
             });
             self.pending_samples.lock().unwrap().push(handle);
         }
-        if let Some(error) = spawn_error.or(event_error) { return Err(error); }
+        // The run is already finished; surfacing these would make the scheduler finish it twice.
+        if let Some(error) = spawn_error.or(event_error) {
+            eprintln!("Run {} callback failed: {}", run.id, error.message);
+        }
         Ok(())
     }
 
@@ -1170,6 +1185,7 @@ impl TaskService {
                     return Err(FleetError::invalid_state("Quota retry was cancelled"));
                 }
             }
+            self.clear_quota_timer(task_id);
             if !task.is_retryable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
@@ -1220,7 +1236,6 @@ impl TaskService {
                 &allowed_read_dirs,
             )?;
             self.available(&agent)?;
-            self.clear_quota_timer(task_id);
             self.run_worktree_guards(task_id);
             let plan = self.plan(&task.plan_id)?;
             let worktree_dir = PathBuf::from(&task.worktree_path);
@@ -1314,8 +1329,9 @@ impl TaskService {
 
     pub fn stop(&self, task_id: &str) -> Result<(), FleetError> {
         self.with_task(task_id, || {
+            self.clear_quota_timer(task_id);
             let task = self.task(task_id)?;
-            if !task.is_pending() && task.status != "quota" {
+            if !task.is_pending() {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
                     task.id, task.status
@@ -1377,8 +1393,9 @@ impl TaskService {
         allow_dirty_unrelated: bool,
     ) -> Result<MergeResult, FleetError> {
         self.with_task(task_id, || {
-            let task = self.task(task_id)?;
             self.clear_quota_timer(task_id);
+            self.run_worktree_guards(task_id);
+            let task = self.task(task_id)?;
             if !task.is_mergeable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
@@ -1398,7 +1415,6 @@ impl TaskService {
                 ));
             }
             let plan = self.plan(&task.plan_id)?;
-            self.run_worktree_guards(task_id);
             let _ = self.capture_files(&task);
 
             let mut commit_message = format!("fleet: {}", task.title);
@@ -1445,8 +1461,9 @@ impl TaskService {
 
     pub fn discard(&self, task_id: &str) -> Result<(), FleetError> {
         self.with_task(task_id, || {
-            let task = self.task(task_id)?;
             self.clear_quota_timer(task_id);
+            self.run_worktree_guards(task_id);
+            let task = self.task(task_id)?;
             if !task.is_discardable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task is {}",
@@ -1456,7 +1473,6 @@ impl TaskService {
             if task.is_pending() {
                 self.stop_attempt(&task)?;
             }
-            self.run_worktree_guards(task_id);
             let _ = self.capture_files(&task);
             let plan = self.plan(&task.plan_id)?;
             let _ = worktree::remove_worktree(
@@ -1931,5 +1947,244 @@ mod tests {
         assert_eq!(rec_run.status, "interrupted");
 
         let _ = child.kill();
+    }
+
+    fn run_fake(service: &Arc<TaskService>, plan: &Plan, title: &str, brief: &str, retry_on_quota: Option<bool>) -> String {
+        let task = service
+            .run(RunTaskOptions {
+                plan_id: plan.id.clone(),
+                agent: "fake".to_string(),
+                title: title.to_string(),
+                brief: brief.to_string(),
+                retry_on_quota,
+                ..Default::default()
+            })
+            .unwrap();
+        let id = task["id"].as_str().unwrap().to_string();
+        let res = service.wait(&[id.clone()], 15_000, false).unwrap();
+        assert!(!res[0].task.is_pending(), "task {id} did not finish");
+        id
+    }
+
+    fn insert_run(
+        service: &Arc<TaskService>,
+        plan: &Plan,
+        agent: &str,
+        model: Option<&str>,
+        command_policy: Option<&str>,
+        check_cmd: Option<&str>,
+    ) -> (Task, Run) {
+        let task = service
+            .store
+            .create_task(CreateTaskInput {
+                id: None,
+                plan_id: plan.id.clone(),
+                agent: agent.to_string(),
+                title: format!("{agent} task"),
+                branch: format!("fleet/test/{agent}"),
+                worktree_path: plan.repo_path.clone(),
+                check_cmd: check_cmd.map(str::to_owned),
+                deps_mode: None,
+                timeout_min: None,
+            })
+            .unwrap();
+        let run = service
+            .store
+            .create_run(CreateRunInput {
+                task_id: task.id.clone(),
+                agent: agent.to_string(),
+                brief: "brief".to_string(),
+                note: None,
+                command_policy: command_policy.map(str::to_owned),
+                allowed_commands: None,
+                session_id: None,
+                model: model.map(str::to_owned),
+                reasoning_effort: None,
+                allowed_read_dirs: None,
+                timeout_min: None,
+                retry_on_quota: None,
+            })
+            .unwrap();
+        (task, run)
+    }
+
+    fn events(service: &TaskService, run_id: &str) -> Vec<Value> {
+        service
+            .store
+            .read_events(run_id, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.event)
+            .collect()
+    }
+
+    fn arm_quota(service: &Arc<TaskService>, task_id: &str, reset_in_ms: i64) {
+        let run = service.latest(task_id).unwrap();
+        let reset_at = (now_ms() as i64 + reset_in_ms) as u64;
+        service
+            .finish(&run, RunPatch {
+                status: Some("failed".into()),
+                error_category: Some(Some("quota".into())),
+                quota_reset_at: Some(Some(reset_at)),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(service.task(task_id).unwrap().status, "quota");
+    }
+
+    #[test]
+    fn test_worktree_guards_run_before_retry_merge_and_discard() {
+        let (_rg, _dg, service, plan) = setup_test_service("fake-agent.mjs");
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = calls.clone();
+        let guard_id = service.add_worktree_guard(Arc::new(move |id: &str| sink.lock().unwrap().push(id.to_string())));
+
+        let a = run_fake(&service, &plan, "Guard A", "ok", None);
+        assert!(calls.lock().unwrap().is_empty());
+        service.retry(&a, RetryTaskOptions { note: "again".into(), ..Default::default() }).unwrap();
+        assert_eq!(*calls.lock().unwrap(), vec![a.clone()]);
+        service.wait(&[a.clone()], 15_000, false).unwrap();
+        assert!(service.merge(&a, false, false).unwrap().ok);
+        assert_eq!(*calls.lock().unwrap(), vec![a.clone(), a.clone()]);
+
+        let b = run_fake(&service, &plan, "Guard B", "ok", None);
+        service.discard(&b).unwrap();
+        assert_eq!(*calls.lock().unwrap(), vec![a.clone(), a.clone(), b.clone()]);
+
+        service.remove_worktree_guard(guard_id);
+        let c = run_fake(&service, &plan, "Guard C", "ok", None);
+        service.discard(&c).unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn test_retry_on_quota_timer_retries_with_note() {
+        let (_rg, _dg, service, plan) = setup_test_service("fake-agent.mjs");
+        let id = run_fake(&service, &plan, "Quota", "[[quota]] hit limit", Some(true));
+        let first = service.latest(&id).unwrap();
+        assert_eq!(service.task(&id).unwrap().status, "quota");
+        assert_eq!(first.retry_on_quota, Some(true));
+        // No reset time reported: nothing to schedule.
+        assert!(service.quota_timers.lock().unwrap().is_empty());
+
+        arm_quota(&service, &id, -5_000);
+        assert!(service.quota_timers.lock().unwrap().contains_key(&id));
+        let start = Instant::now();
+        while service.store.list_runs(Some(&id), None).unwrap().len() < 2 {
+            assert!(start.elapsed() < Duration::from_secs(5), "auto retry did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let res = service.wait(&[id.clone()], 15_000, false).unwrap();
+        let retried = res[0].run.as_ref().unwrap();
+        assert_eq!(retried.attempt, 2);
+        assert_eq!(retried.note.as_deref(), Some("Tự động chạy lại sau khi reset hạn mức"));
+        assert_eq!(retried.retry_on_quota, Some(true));
+        assert!(service.quota_timers.lock().unwrap().is_empty());
+        service.close();
+    }
+
+    #[test]
+    fn test_retry_on_quota_timer_cancelled_by_stop_discard_and_close() {
+        let (_rg, _dg, service, plan) = setup_test_service("fake-agent.mjs");
+        let a = run_fake(&service, &plan, "Quota A", "[[quota]] a", Some(true));
+        let b = run_fake(&service, &plan, "Quota B", "[[quota]] b", Some(true));
+
+        arm_quota(&service, &a, 300);
+        arm_quota(&service, &b, 300);
+        assert_eq!(service.quota_timers.lock().unwrap().len(), 2);
+
+        let err = service.stop(&a).unwrap_err();
+        assert!(matches!(err.code, crate::core::ErrorCode::InvalidState));
+        assert!(!service.quota_timers.lock().unwrap().contains_key(&a));
+        assert_eq!(service.task(&a).unwrap().status, "quota");
+
+        service.discard(&b).unwrap();
+        assert!(service.quota_timers.lock().unwrap().is_empty());
+
+        // A reset beyond 12 hours is never scheduled.
+        arm_quota(&service, &a, 13 * 3_600_000);
+        assert!(service.quota_timers.lock().unwrap().is_empty());
+
+        arm_quota(&service, &a, 300);
+        assert!(service.quota_timers.lock().unwrap().contains_key(&a));
+        service.close();
+        assert!(service.quota_timers.lock().unwrap().is_empty());
+
+        std::thread::sleep(Duration::from_millis(1_800));
+        assert_eq!(service.store.list_runs(Some(&a), None).unwrap().len(), 1);
+        assert_eq!(service.store.list_runs(Some(&b), None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_model_mismatch_warning_and_reported_model() {
+        let (_rg, _dg, service, plan) = setup_test_service("fake-agent.mjs");
+        let (_task, run) = insert_run(&service, &plan, "codex", Some("gpt-5.5"), None, None);
+
+        let observed = vec![serde_json::json!({"kind":"model", "model":"gpt-5.4", "source":"reported"})];
+        let reported = service.record_reported_model(&run, &observed, &[]).unwrap();
+        assert_eq!(reported.as_deref(), Some("gpt-5.4"));
+        let warnings: Vec<_> = events(&service, &run.id).into_iter().filter(|e| e["code"] == "model_mismatch").collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0]["kind"], "warning");
+        assert_eq!(warnings[0]["text"], "Model yêu cầu là gpt-5.5, nhưng CLI chạy thực tế bằng gpt-5.4");
+
+        service
+            .finish(&run, RunPatch { status: Some("done".into()), reported_model: Some(reported), ..Default::default() })
+            .unwrap();
+        assert_eq!(service.store.get_run(&run.id).unwrap().unwrap().reported_model.as_deref(), Some("gpt-5.4"));
+
+        let (_t2, same) = insert_run(&service, &plan, "codex", Some("gpt-5.5"), None, None);
+        let from_usage = service.record_reported_model(&same, &[], &["gpt-5.5".to_string()]).unwrap();
+        assert_eq!(from_usage.as_deref(), Some("gpt-5.5"));
+        assert!(events(&service, &same.id).iter().all(|e| e["code"] != "model_mismatch"));
+    }
+
+    #[test]
+    fn test_command_permissions_and_dsh_sandbox_guidance() {
+        let (_rg, _dg, service, plan) = setup_test_service("fake-agent.mjs");
+
+        let (task, run) = insert_run(&service, &plan, "dsh", Some("deepseek-v4"), Some("auto"), None);
+        let approval = service.prepare_command(&run, &task, &plan, &[]).unwrap();
+        assert!(has_dsh_full_access(&approval.args));
+        assert_eq!(approval.rules, vec!["danger-full-access"]);
+        let evs = events(&service, &run.id);
+        assert!(evs.iter().any(|e| e["kind"] == "model" && e["model"] == "deepseek-v4" && e["source"] == "selected"));
+        assert!(evs.iter().any(|e| e["kind"] == "tool" && e["name"] == "command_permissions"
+            && e["detail"] == "DSH auto: danger-full-access (session only)"));
+        let full = budget_brief("dsh", &approval.args, 30.0, "làm việc");
+        assert_eq!(full, "Time budget: at most 30 minutes for this attempt.\n\nlàm việc");
+
+        let (task, run) = insert_run(&service, &plan, "dsh", None, Some("ask"), None);
+        let approval = service.prepare_command(&run, &task, &plan, &[]).unwrap();
+        assert!(approval.rules.is_empty());
+        assert!(events(&service, &run.id).is_empty());
+        let sandboxed = budget_brief("dsh", &approval.args, 30.0, "làm việc");
+        assert!(sandboxed.starts_with("Time budget: at most 30 minutes for this attempt. Windows workspace-write sandbox"));
+        assert!(sandboxed.contains(".fleet/commit-message.txt"));
+        assert!(sandboxed.ends_with("\n\nlàm việc"));
+
+        let (task, run) = insert_run(&service, &plan, "agy", None, Some("check-only"), Some("npm test"));
+        let approval = service.prepare_command(&run, &task, &plan, &[]).unwrap();
+        assert!(approval.rules.iter().any(|r| r == "command(npm test)"));
+        assert!(approval.rules.iter().any(|r| r.starts_with("read_file(")));
+        assert!(approval.args.iter().any(|a| a == "--settings"));
+        assert!(events(&service, &run.id).iter().any(|e| e["kind"] == "tool"
+            && e["detail"].as_str().is_some_and(|d| d.starts_with("AGY check-only: read_file("))));
+
+        assert_eq!(budget_brief("fake", &[], 30.0, "raw"), "raw");
+        assert_eq!(budget_brief("codex", &[], 12.5, "x"), "Time budget: at most 12.5 minutes for this attempt.\n\nx");
+
+        let reject = |agent: &str, policy: Option<&str>, dirs: Option<Vec<String>>| {
+            let err = service.run(RunTaskOptions {
+                plan_id: plan.id.clone(), agent: agent.into(), title: "bad".into(), brief: "bad".into(),
+                command_policy: policy.map(str::to_owned), allowed_read_dirs: dirs, ..Default::default()
+            }).unwrap_err();
+            assert!(matches!(err.code, crate::core::ErrorCode::BadRequest), "{agent}: {}", err.message);
+        };
+        reject("dsh", Some("check-only"), None);
+        reject("fake", Some("auto"), None);
+        reject("fake", Some("bogus"), None);
+        reject("fake", None, Some(vec!["C:/other".into()]));
+        assert!(service.store.list_tasks(None, None).unwrap().iter().all(|t| t.title != "bad"));
     }
 }
