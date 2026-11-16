@@ -14,9 +14,10 @@ use tungstenite::Message;
 
 use crate::core::service::{RetryTaskOptions, RunTaskOptions, TaskService};
 use crate::core::store::Store;
-use crate::core::{now_ms, CoreBus, FleetError};
+use crate::core::{now_ms, CoreBus, FleetError, adapters, eval, prices, quota, usage};
+use crate::core::pty_manager::{DashboardTerminals, PtyManager, PtySession, PtyTarget};
 use crate::protocol::{
-    AgentModelList, TaskFileCount, TaskFileCountsResponse,
+    AgentModel, AgentModelList, TaskFileCount, TaskFileCountsResponse,
 };
 
 /// A stream wrapper that first yields all bytes from `prefix` (the HTTP request head
@@ -91,6 +92,9 @@ pub struct HttpServer {
     instance_id: String,
     store: Arc<Store>,
     service: Arc<TaskService>,
+    pty_manager: Arc<PtyManager>,
+    dashboard_terminals: Arc<DashboardTerminals>,
+    worktree_guard_id: u64,
     bus: CoreBus,
     shutdown_flag: Arc<AtomicBool>,
     threads: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
@@ -107,6 +111,14 @@ impl HttpServer {
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
         let bound_port = listener.local_addr()?.port();
+        let pty_manager = Arc::new(PtyManager::new());
+        let dashboard_terminals = Arc::new(DashboardTerminals::new(pty_manager.clone()));
+        let guard_pty = pty_manager.clone();
+        let guard_dash = dashboard_terminals.clone();
+        let worktree_guard_id = service.add_worktree_guard(Arc::new(move |task_id| {
+            guard_pty.kill(task_id);
+            guard_dash.close_for_task(task_id);
+        }));
         Ok(Self {
             listener,
             bound_port,
@@ -114,6 +126,9 @@ impl HttpServer {
             instance_id,
             store,
             service,
+            pty_manager,
+            dashboard_terminals,
+            worktree_guard_id,
             bus,
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             threads: Arc::new(Mutex::new(Vec::new())),
@@ -122,6 +137,14 @@ impl HttpServer {
 
     pub fn port(&self) -> u16 {
         self.bound_port
+    }
+
+    pub fn pty_manager(&self) -> Arc<PtyManager> {
+        self.pty_manager.clone()
+    }
+
+    pub fn dashboard_terminals(&self) -> Arc<DashboardTerminals> {
+        self.dashboard_terminals.clone()
     }
 
     pub fn shutdown_flag(&self) -> Arc<AtomicBool> {
@@ -152,6 +175,8 @@ impl HttpServer {
                     let instance_id = self.instance_id.clone();
                     let store = self.store.clone();
                     let service = self.service.clone();
+                    let pty_manager = self.pty_manager.clone();
+                    let dashboard_terminals = self.dashboard_terminals.clone();
                     let bus = self.bus.clone();
                     let shutdown_flag = self.shutdown_flag.clone();
                     let handle = self.handle();
@@ -168,6 +193,8 @@ impl HttpServer {
                             &bus,
                             &shutdown_flag,
                             &handle,
+                            &pty_manager,
+                            &dashboard_terminals,
                         );
                     });
 
@@ -198,6 +225,14 @@ impl HttpServer {
 
     pub fn join(self) {
         self.wait_threads();
+    }
+}
+
+impl Drop for HttpServer {
+    fn drop(&mut self) {
+        self.service.remove_worktree_guard(self.worktree_guard_id);
+        self.pty_manager.kill_all();
+        self.dashboard_terminals.close_all();
     }
 }
 
@@ -448,6 +483,8 @@ fn handle_connection(
     bus: &CoreBus,
     shutdown_flag: &AtomicBool,
     server_handle: &ServerHandle,
+    pty_manager: &PtyManager,
+    dashboard_terminals: &DashboardTerminals,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -549,6 +586,14 @@ fn handle_connection(
                     &json!({"error": "bad_request", "message": "Invalid percent encoding in path"}),
                     false,
                 );
+                return;
+            }
+        };
+        // Decode only after splitting: an encoded slash belongs to its model ID.
+        let segments: Vec<String> = match raw_path.trim_matches('/').split('/').map(url_decode).collect::<Option<_>>() {
+            Some(segments) => segments,
+            None => {
+                let _ = send_fleet_error(&mut stream, &FleetError::bad_request("Invalid percent encoding in path"), false);
                 return;
             }
         };
@@ -660,7 +705,14 @@ fn handle_connection(
         if is_ws_upgrade {
             // Hand off full buffer (request head + whatever bytes were already read)
             let prefixed = PrefixedStream::new(buf, stream);
-            handle_websocket(prefixed, bus, shutdown_flag);
+            match path.as_str() {
+                "/ws/pty" | "/ws/terminal" => handle_terminal_websocket(
+                    prefixed, &path, &query_params, store, service,
+                    pty_manager, dashboard_terminals, shutdown_flag,
+                ),
+                "/ws" => handle_websocket(prefixed, bus, shutdown_flag),
+                _ => { /* Unknown WebSocket routes must not subscribe to the event bus. */ }
+            }
             return;
         }
 
@@ -715,13 +767,16 @@ fn handle_connection(
         let dispatch_result = dispatch_request(
             &method,
             &path,
+            &segments,
             &query_params,
+            &headers,
             &body_bytes,
             token,
             instance_id,
             store,
             service,
             server_handle,
+            dashboard_terminals,
             &mut stream,
             keep_alive,
         );
@@ -758,7 +813,8 @@ fn handle_websocket(prefixed: PrefixedStream, bus: &CoreBus, shutdown_flag: &Ato
     let _ = ws
         .get_ref()
         .inner()
-        .set_read_timeout(Some(Duration::from_millis(50)));
+        .set_read_timeout(Some(Duration::from_millis(25)));
+    let _ = ws.get_ref().inner().set_write_timeout(Some(Duration::from_millis(25)));
 
     while !shutdown_flag.load(Ordering::SeqCst) {
         match ws.read() {
@@ -774,7 +830,7 @@ fn handle_websocket(prefixed: PrefixedStream, bus: &CoreBus, shutdown_flag: &Ato
             Err(_) => break,
         }
 
-        match rx.recv_timeout(Duration::from_millis(100)) {
+        match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(msg) => {
                 if let Ok(json_str) = serde_json::to_string(&msg) {
                     if ws.send(Message::Text(json_str.into())).is_err() {
@@ -797,20 +853,429 @@ fn handle_websocket(prefixed: PrefixedStream, bus: &CoreBus, shutdown_flag: &Ato
 // Request Dispatcher & Route Handlers
 // ---------------------------------------------------------------------------
 
+fn ws_json(ws: &mut tungstenite::WebSocket<PrefixedStream>, value: Value) -> bool {
+    ws.send(Message::Text(value.to_string().into())).is_ok()
+}
+
+fn ws_close(ws: &mut tungstenite::WebSocket<PrefixedStream>, code: u16, reason: &str) {
+    let _ = ws.close(Some(tungstenite::protocol::CloseFrame {
+        code: code.into(), reason: reason.to_owned().into(),
+    }));
+    let _ = ws.flush();
+}
+
+fn initial_dimension(query: &[(String, String)], name: &str, fallback: i16) -> i16 {
+    query_get(query, name).and_then(|v| v.parse::<u16>().ok())
+        .filter(|n| (1..=5000).contains(n)).map(|n| n as i16).unwrap_or(fallback)
+}
+
+fn resize_dimension(value: &Value) -> Option<i16> {
+    value.as_f64().filter(|n| n.is_finite()).map(|n| n.clamp(1.0, 5000.0) as i16)
+}
+
+fn handle_terminal_websocket(
+    prefixed: PrefixedStream,
+    path: &str,
+    query: &[(String, String)],
+    store: &Store,
+    service: &Arc<TaskService>,
+    pty: &PtyManager,
+    terminals: &DashboardTerminals,
+    shutdown: &AtomicBool,
+) {
+    let Ok(mut ws) = tungstenite::accept(prefixed) else { return; };
+    let _ = ws.get_ref().inner().set_read_timeout(Some(Duration::from_millis(25)));
+    let _ = ws.get_ref().inner().set_write_timeout(Some(Duration::from_millis(25)));
+    let cols = initial_dimension(query, "cols", 80);
+    let rows = initial_dimension(query, "rows", 24);
+    let terminal_id = query_get(query, "sessionId").unwrap_or("");
+    let session = if path == "/ws/terminal" {
+        match terminals.attach(terminal_id, cols, rows) {
+            Ok(Some(attach)) => attach.session,
+            _ => {
+                ws_json(&mut ws, json!({"t":"exit","code":1}));
+                ws_close(&mut ws, 1008, "Phiên terminal không hợp lệ");
+                return;
+            }
+        }
+    } else {
+        let task_id = query_get(query, "taskId").unwrap_or("");
+        let eligible = !task_id.is_empty() && store.get_task(task_id).ok().flatten().is_some_and(|t| {
+            matches!(t.status.as_str(), "taken_over" | "review" | "done" | "failed" | "timeout" | "quota" | "interrupted")
+        });
+        if !eligible {
+            ws_close(&mut ws, 1008, "Thiếu task hoặc terminal không khả dụng");
+            return;
+        }
+        match pty.open_or_attach(task_id, || service.resolve_pty_target(task_id), cols, rows) {
+            Ok(session) => session,
+            Err(_) => {
+                ws_json(&mut ws, json!({"t":"exit","code":1}));
+                ws_close(&mut ws, 1011, "Terminal không khả dụng");
+                return;
+            }
+        }
+    };
+    stream_terminal(&mut ws, &session, shutdown);
+    if path == "/ws/terminal" {
+        // Detach starts the manager's grace timer, even after socket I/O failure.
+        terminals.detach(terminal_id);
+    }
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
+fn stream_terminal(ws: &mut tungstenite::WebSocket<PrefixedStream>, session: &PtySession, shutdown: &AtomicBool) {
+    let output = session.subscribe();
+    let exit = session.subscribe_exit();
+    while !shutdown.load(Ordering::SeqCst) {
+        // Bound each batch so a continuously writing process cannot starve shutdown/input.
+        for _ in 0..64 {
+            if shutdown.load(Ordering::SeqCst) { return; }
+            let Ok(bytes) = output.try_recv() else { break; };
+            if !ws_json(ws, json!({"t":"out","d":String::from_utf8_lossy(&bytes)})) { return; }
+        }
+        if let Ok(code) = exit.try_recv() {
+            // Finish draining output published before the exit notification.
+            for bytes in output.try_iter() {
+                if shutdown.load(Ordering::SeqCst) || !ws_json(ws, json!({"t":"out","d":String::from_utf8_lossy(&bytes)})) { return; }
+            }
+            ws_json(ws, json!({"t":"exit","code":code}));
+            return;
+        }
+        match ws.read() {
+            Ok(Message::Text(text)) => {
+                let Ok(value) = serde_json::from_str::<Value>(&text) else { continue; };
+                match value["t"].as_str() {
+                    Some("in") => if let Some(data) = value["d"].as_str() { let _ = session.write(data.as_bytes()); },
+                    Some("resize") => if let (Some(cols), Some(rows)) = (resize_dimension(&value["cols"]), resize_dimension(&value["rows"])) {
+                        let _ = session.resize(cols, rows);
+                    },
+                    _ => {}
+                }
+            }
+            Ok(Message::Close(_)) => return,
+            Ok(Message::Ping(data)) => if ws.send(Message::Pong(data)).is_err() { return; },
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn internal_error(error: impl std::fmt::Display) -> FleetError {
+    FleetError::internal(error.to_string())
+}
+
+fn json_value(value: impl serde::Serialize) -> Result<Value, FleetError> {
+    serde_json::to_value(value).map_err(internal_error)
+}
+
+const DASHBOARD_AGENTS: [&str; 5] = ["codex", "qodercli", "agy", "opencode", "dsh"];
+
+fn validate_model_id(model: &str) -> Result<(), FleetError> {
+    if model.is_empty() || model.len() > 200 || !model.as_bytes()[0].is_ascii_alphanumeric()
+        || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/#@+-".contains(&b)) {
+        return Err(FleetError::bad_request("Invalid model id"));
+    }
+    Ok(())
+}
+
+fn default_model(service: &TaskService, agent: &str, cfg: &crate::core::AgentConfig) -> Option<String> {
+    adapters::metadata::configured_model(&cfg.extra_args).or_else(|| match agent {
+        "codex" => usage::codex_default_model(),
+        "dsh" => usage::dsh_default_model_at(service.paths(), cfg.bin.as_deref().unwrap_or("")),
+        _ => None,
+    })
+}
+
+fn agent_models(store: &Store, service: &TaskService, agent: &str, refresh: bool) -> Result<AgentModelList, FleetError> {
+    let config = service.effective_config();
+    let cfg = config.agents.get(agent).cloned().unwrap_or_default();
+    let now = now_ms();
+    let list = usage::list_agent_models(service.paths(), agent, cfg.bin.as_deref().unwrap_or(""), refresh, now);
+    let prefs = usage::read_model_prefs(service.paths(), agent);
+    let default_model = default_model(service, agent, &cfg);
+    let mut labels: Vec<(String, String)> = list.ids.into_iter().map(|m| (m.id, m.label)).collect();
+    for id in prefs.pinned.iter().chain(&prefs.hidden).chain(prefs.rates.keys()).chain(default_model.iter()) {
+        if !labels.iter().any(|(model, _)| model == id) { labels.push((id.clone(), id.clone())); }
+    }
+    let since_day = usage::local_day(now.saturating_sub(6 * 86_400_000));
+    let rows = store.list_model_usage(None, None).map_err(internal_error)?;
+    let mut models = Vec::new();
+    for (id, label) in labels {
+        let mut tokens = None;
+        for row in rows.iter().filter(|r| r.agent == agent && r.model == id && r.day >= since_day) {
+            if row.input_tokens.is_some() || row.output_tokens.is_some() {
+                tokens = Some(tokens.unwrap_or(0u64).saturating_add(row.input_tokens.unwrap_or(0)).saturating_add(row.output_tokens.unwrap_or(0)));
+            }
+        }
+        models.push(AgentModel {
+            pinned: prefs.pinned.contains(&id), hidden: prefs.hidden.contains(&id),
+            manual_rates: prefs.rates.get(&id).cloned().unwrap_or_default(),
+            calibrated: usage::calibrated_rates(store, agent, &id, now).map_err(internal_error)?,
+            id, label, tokens7d: tokens,
+        });
+    }
+    Ok(AgentModelList { agent: agent.into(), default_model, verified: list.verified, fetched_at: list.fetched_at, models })
+}
+
+fn optional_text(body: &Value, field: &str, max: usize) -> Result<Option<String>, FleetError> {
+    match body.get(field).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(text)) if text.encode_utf16().count() <= max => Ok(Some(text.clone())),
+        _ => Err(FleetError::bad_request(format!("{field} must be a string of at most {max} characters"))),
+    }
+}
+
+fn parse_days(query: &[(String, String)], default: u64, usage_report: bool) -> Result<u64, FleetError> {
+    let raw = query_get(query, "days");
+    if raw.is_none() || (!usage_report && raw == Some("")) { return Ok(default); }
+    let raw = raw.unwrap();
+    let parsed = if usage_report {
+        (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit())).then(|| raw.parse::<f64>().ok()).flatten()
+    } else { raw.trim().parse::<f64>().ok() };
+    parsed.filter(|n| n.is_finite() && n.fract() == 0.0 && (1.0..=365.0).contains(n)).map(|n| n as u64)
+        .ok_or_else(|| FleetError::bad_request("days must be an integer between 1 and 365"))
+}
+
+fn validate_bench(body: &Value, store: &Store) -> Result<crate::core::store::BenchScoreInput, FleetError> {
+    if !body.is_object() { return Err(FleetError::bad_request("bench score must be an object")); }
+    let required = |field: &str| body[field].as_str().filter(|s| !s.is_empty() && s.encode_utf16().count() <= 200)
+        .map(str::to_owned).ok_or_else(|| FleetError::bad_request(format!("{field} must be a non-empty string (max 200)")));
+    let model = required("model")?;
+    let benchmark = required("benchmark")?;
+    let score = body["score"].as_f64().filter(|n| n.is_finite()).ok_or_else(|| FleetError::bad_request("score must be a finite number"))?;
+    let source = body["source"].as_str().filter(|s| matches!(*s, "local" | "web"))
+        .ok_or_else(|| FleetError::bad_request("source must be local or web"))?;
+    let url = optional_text(body, "url", 2048)?;
+    if url.as_ref().is_some_and(|s| reqwest::Url::parse(s).map_or(true, |u| !matches!(u.scheme(), "http" | "https"))) {
+        return Err(FleetError::bad_request("url must be an http(s) URL"));
+    }
+    if source == "web" && url.is_none() { return Err(FleetError::bad_request("web bench scores require a source url")); }
+    let measured_at = match body.get("measuredAt").filter(|v| !v.is_null()) {
+        None if source == "web" => return Err(FleetError::bad_request("web bench scores require measuredAt")),
+        None => now_ms(),
+        Some(v) => v.as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n as u64)
+            .ok_or_else(|| FleetError::bad_request("measuredAt must be a positive epoch-ms number"))?,
+    };
+    let agent = optional_text(body, "agent", usize::MAX).map_err(|_| FleetError::bad_request("unknown agent"))?;
+    if agent.as_deref().is_some_and(|a| !DASHBOARD_AGENTS.contains(&a) && a != "fake") { return Err(FleetError::bad_request("unknown agent")); }
+    let task_id = optional_text(body, "taskId", 100)?;
+    if let Some(id) = task_id.as_deref() {
+        if store.get_task(id).map_err(internal_error)?.is_none() { return Err(FleetError::bad_request(format!("task not found: {id}"))); }
+    }
+    Ok(crate::core::store::BenchScoreInput { model, benchmark, score, source: source.into(), url, measured_at, agent,
+        provider: optional_text(body, "provider", 100)?, scale: optional_text(body, "scale", 32)?,
+        evaluator: optional_text(body, "evaluator", 100)?, task_id, note: optional_text(body, "note", 4000)?,
+    })
+}
+
+fn create_review(store: &Store, id: &str, body: &Value, headers: &[(String, String)]) -> Result<Value, FleetError> {
+    let task = store.get_task(id).map_err(internal_error)?.ok_or_else(|| FleetError::not_found(format!("Task not found: {id}")))?;
+    if !body.is_object() { return Err(FleetError::bad_request("review body must be an object")); }
+    let verdict = body["verdict"].as_str().filter(|s| matches!(*s, "pass" | "partial" | "fail"))
+        .ok_or_else(|| FleetError::bad_request("verdict must be pass, partial or fail"))?;
+    let score = body.get("score").filter(|v| !v.is_null()).map(|v| v.as_f64().filter(|n| n.is_finite() && (0.0..=10.0).contains(n))
+        .ok_or_else(|| FleetError::bad_request("score must be between 0 and 10"))).transpose()?;
+    let defects = body.get("defects").filter(|v| !v.is_null()).map(|v| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
+        .map(|n| n as u64).ok_or_else(|| FleetError::bad_request("defects must be a non-negative integer"))).transpose()?.unwrap_or(0);
+    let run = match body.get("runId").filter(|v| !v.is_null()) {
+        None => store.latest_run(id),
+        Some(v) => store.get_run(&v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())),
+    }.map_err(internal_error)?.ok_or_else(|| FleetError::bad_request("task has no run to review"))?;
+    if run.task_id != task.id { return Err(FleetError::bad_request(format!("run {} does not belong to task {}", run.id, task.id))); }
+    let rows: Vec<_> = store.list_model_usage(Some(id), None).map_err(internal_error)?.into_iter().filter(|u| u.run_id == run.id).collect();
+    let model = run.model.or_else(|| (rows.len() == 1).then(|| rows[0].model.clone()));
+    let provider = rows.iter().find(|r| Some(&r.model) == model.as_ref()).and_then(|r| r.provider.clone());
+    let tool = get_header(headers, "x-fleet-client-tool").unwrap_or("").trim().to_lowercase();
+    let reviewer = if ["agy", "codex", "qodercli", "opencode", "dsh", "claude", "powershell"].contains(&tool.as_str()) { tool } else { "user".into() };
+    json_value(store.upsert_task_review(crate::core::store::TaskReviewInput {
+        task_id: task.id, run_id: run.id, agent: run.agent, model, provider, score, defects, verdict: verdict.into(),
+        category: optional_text(body, "category", 64)?, note: optional_text(body, "note", 4000)?, reviewer,
+    }).map_err(internal_error)?)
+}
+
+fn dispatch_p4(
+    method: &str, segs: &[&str], query: &[(String, String)], headers: &[(String, String)], bytes: &[u8],
+    store: &Store, service: &Arc<TaskService>, terminals: &DashboardTerminals,
+) -> Result<Option<(u16, Value)>, FleetError> {
+    let body = || serde_json::from_slice::<Value>(bytes).map_err(|_| FleetError::bad_request("Invalid JSON body"));
+    let ok = |value| Ok(Some((200, value)));
+    let paths = service.paths();
+    match (method, segs) {
+        ("GET", ["api", "agents", id, "models"]) | ("GET", ["api", "agents", id, "reasoning"])
+        | ("PATCH", ["api", "agents", id, "models", _]) if !DASHBOARD_AGENTS.contains(id) => {
+            Err(FleetError::bad_request("params/id must be equal to one of the allowed values"))
+        }
+        ("GET", ["api", "agents", id, "models"]) => {
+            let refresh = match query_get(query, "refresh") {
+                None | Some("0") => false, Some("1") => true,
+                _ => return Err(FleetError::bad_request("querystring/refresh must be equal to one of the allowed values")),
+            };
+            ok(json_value(agent_models(store, service, id, refresh)?)?)
+        }
+        ("PATCH", ["api", "agents", id, "models", model]) => {
+            let mut patch = body()?;
+            let object = patch.as_object_mut().ok_or_else(|| FleetError::bad_request("Invalid model preference patch"))?;
+            if object.keys().any(|k| !matches!(k.as_str(), "pinned" | "hidden" | "rate" | "rates")) {
+                return Err(FleetError::bad_request("body must NOT have additional properties"));
+            }
+            for field in ["pinned", "hidden"] {
+                if object.get(field).is_some_and(|v| !v.is_boolean()) { return Err(FleetError::bad_request("Invalid model preference")); }
+            }
+            for field in ["rate", "rates"] {
+                if let Some(v) = object.get(field).filter(|v| !v.is_null()) {
+                    let rates = v.as_object().ok_or_else(|| FleetError::bad_request("Invalid model rate"))?;
+                    if rates.iter().any(|(k, v)| !["credit", "pct5h", "pctWeek"].contains(&k.as_str()) || !v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0)) {
+                        return Err(FleetError::bad_request("Invalid model rate"));
+                    }
+                }
+            }
+            if let Some(rate) = object.remove("rate") { object.entry("rates").or_insert(rate); }
+            validate_model_id(model)?;
+            let prefs = usage::update_model_pref(paths, id, model, &patch)?;
+            let result = agent_models(store, service, id, false)?.models.into_iter().find(|m| m.id == *model)
+                .unwrap_or_else(|| AgentModel { id: (*model).into(), label: (*model).into(), pinned: prefs.pinned.iter().any(|p| p == model),
+                    hidden: prefs.hidden.iter().any(|p| p == model), manual_rates: prefs.rates.get(*model).cloned().unwrap_or_default(),
+                    calibrated: vec![], tokens7d: None });
+            ok(json_value(result)?)
+        }
+        ("GET", ["api", "agents", id, "reasoning"]) => {
+            let requested = query_get(query, "model").map(str::trim).filter(|s| !s.is_empty());
+            if let Some(model) = requested { validate_model_id(model)?; }
+            let config = service.effective_config();
+            let cfg = config.agents.get(*id).cloned().unwrap_or_default();
+            let selected = requested.map(str::to_owned).or_else(|| default_model(service, id, &cfg));
+            ok(json_value(usage::reasoning_options_full(paths, id, cfg.bin.as_deref().unwrap_or(""), selected.as_deref()))?)
+        }
+        ("GET", ["api", "model-prices"]) => ok(json_value(prices::load_prices(paths)?)?),
+        ("PUT", ["api", "model-prices"]) => ok(json_value(prices::save_prices(paths, &body()?)?)?),
+        ("POST", ["api", "tasks", id, "review"]) => ok(create_review(store, id, &body()?, headers)?),
+        ("GET", ["api", "tasks", id, "reviews"]) => {
+            if store.get_task(id).map_err(internal_error)?.is_none() { return Err(FleetError::not_found(format!("Task not found: {id}"))); }
+            ok(json_value(store.list_task_reviews(Some(id), None).map_err(internal_error)?)?)
+        }
+        ("GET", ["api", "reviews"]) => {
+            let mut reviews = store.list_task_reviews(None, None).map_err(internal_error)?;
+            if let Some(model) = query_get(query, "model").filter(|s| !s.is_empty()) {
+                let prices = prices::load_prices(paths)?;
+                let canonical = eval::canonical_model(model, &prices, None);
+                reviews.retain(|r| r.model.as_deref().is_some_and(|m| m == model || eval::canonical_model(m, &prices, None) == canonical));
+            }
+            ok(json_value(reviews)?)
+        }
+        ("DELETE", ["api", "reviews", id]) => {
+            if !store.delete_task_review(id).map_err(internal_error)? { return Err(FleetError::not_found(format!("Review not found: {id}"))); }
+            ok(json!({"ok":true}))
+        }
+        ("POST", ["api", "bench-scores"]) => ok(json_value(store.add_bench_score(validate_bench(&body()?, store)?).map_err(internal_error)?)?),
+        ("POST", ["api", "bench-scores", "import"]) => {
+            let body = body()?;
+            let array = body.as_array().ok_or_else(|| FleetError::bad_request("import body must be a JSON array of bench scores"))?;
+            if array.len() > 1000 { return Err(FleetError::bad_request("import is limited to 1000 items")); }
+            let validated = array.iter().map(|v| validate_bench(v, store)).collect::<Result<Vec<_>, _>>()?;
+            ok(json_value(store.add_bench_scores(&validated).map_err(internal_error)?)?)
+        }
+        ("GET", ["api", "bench-scores"]) => {
+            let mut benches = store.list_bench_scores(None).map_err(internal_error)?;
+            if let Some(model) = query_get(query, "model").filter(|s| !s.is_empty()) {
+                let prices = prices::load_prices(paths)?;
+                let canonical = eval::canonical_model(model, &prices, None);
+                benches.retain(|b| b.model == model || eval::canonical_model(&b.model, &prices, None) == canonical);
+            }
+            ok(json_value(benches)?)
+        }
+        ("DELETE", ["api", "bench-scores", id]) => {
+            if !store.delete_bench_score(id).map_err(internal_error)? { return Err(FleetError::not_found(format!("Bench score not found: {id}"))); }
+            ok(json!({"ok":true}))
+        }
+        ("GET", ["api", "eval"]) | ("GET", ["api", "eval", "model"]) => {
+            let detail = segs.len() == 3;
+            let model = query_get(query, "model").filter(|s| !s.is_empty());
+            let agent = query_get(query, "agent").filter(|s| !s.is_empty());
+            if detail {
+                if model.is_none() { return Err(FleetError::bad_request("model is required")); }
+                if agent.is_some_and(|a| !DASHBOARD_AGENTS.contains(&a) && a != "fake") { return Err(FleetError::bad_request("unknown agent")); }
+            }
+            let days = parse_days(query, 30, false)?;
+            let category = optional_text(&json!({"category":query_get(query, "category").filter(|s| !s.is_empty())}), "category", 64)?;
+            let all = if detail { true } else { match query_get(query, "all") {
+                None | Some("" | "0") => false, Some("1") => true, _ => return Err(FleetError::bad_request("all must be 0 or 1")),
+            }};
+            let now = now_ms();
+            let prices = prices::load_prices(paths)?;
+            let runs = store.list_runs(None, None).map_err(internal_error)?;
+            let usage = store.list_model_usage(None, None).map_err(internal_error)?;
+            let reviews = store.list_task_reviews(None, None).map_err(internal_error)?;
+            let benches = store.list_bench_scores(None).map_err(internal_error)?;
+            let mut events = Vec::new();
+            let since = now.saturating_sub(days * 86_400_000);
+            for run in runs.iter().filter(|r| r.agent == "qodercli" && r.ended_at.or(r.started_at).is_some_and(|t| t >= since)) {
+                events.extend(store.read_events(&run.id, None, None).map_err(internal_error)?);
+            }
+            let inputs = eval::EvalInputs { runs: &runs, usage: &usage, reviews: &reviews, benches: &benches, events: &events };
+            if detail {
+                let model = model.unwrap();
+                let result = eval::compute_eval_detail_from(&inputs, &prices, agent, query_get(query, "provider").filter(|s| !s.is_empty()), model, days, category.as_deref(), now)
+                    .ok_or_else(|| FleetError::not_found(format!("No evaluation row for model {model}")))?;
+                ok(json_value(result)?)
+            } else { ok(json_value(eval::compute_eval_from(&inputs, &prices, days, category.as_deref(), all, now))?) }
+        }
+        ("GET", ["api", "usage-report"]) => {
+            let days = parse_days(query, 7, true)?;
+            let prices = prices::load_prices(paths)?;
+            let runs = store.list_runs(None, None).map_err(internal_error)?;
+            let usage = store.list_model_usage(None, None).map_err(internal_error)?;
+            ok(json_value(eval::compute_usage_report_from(&eval::UsageReportInputs { runs: &runs, usage: &usage }, &prices, days, now_ms())?)?)
+        }
+        ("GET", ["api", "dashboard"]) => ok(json!({"generatedAt":now_ms(), "tools":dashboard_tools(service), "terminalSessions":terminals.list()})),
+        ("POST", ["api", "dashboard", "check"]) => {
+            let body = body()?;
+            let agent = dashboard_body(&body, &["agent"])?;
+            perform_dashboard_check(service, agent)?;
+            ok(dashboard_tool(service, agent))
+        }
+        ("POST", ["api", "terminal-sessions"]) => {
+            let body = body()?;
+            let agent = dashboard_body(&body, &["agent", "planId", "taskId"])?;
+            ok(create_terminal(store, service, terminals, agent, &body)?)
+        }
+        ("DELETE", ["api", "terminal-sessions", id]) => {
+            if !terminals.delete(id) { return Err(FleetError::not_found(format!("Terminal session not found: {id}"))); }
+            Ok(Some((204, Value::Null)))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn dispatch_request(
     method: &str,
     path: &str,
+    segments: &[String],
     query_params: &[(String, String)],
+    headers: &[(String, String)],
     body_bytes: &[u8],
     token: &str,
     instance_id: &str,
     store: &Store,
     service: &Arc<TaskService>,
     server_handle: &ServerHandle,
+    dashboard_terminals: &DashboardTerminals,
     stream: &mut TcpStream,
     keep_alive: bool,
 ) -> Result<bool, FleetError> {
-    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let segs: Vec<&str> = segments.iter().map(String::as_str).collect();
+
+    if let Some((status, value)) = dispatch_p4(method, &segs, query_params, headers, body_bytes, store, service, dashboard_terminals)? {
+        if status == 204 {
+            send_response(stream, 204, "No Content", &[], &[], keep_alive)
+                .map_err(internal_error)?;
+        } else {
+            send_json(stream, status, "OK", &value, keep_alive).map_err(internal_error)?;
+        }
+        return Ok(keep_alive);
+    }
 
     // 1. GET /api/health
     if method == "GET" && path == "/api/health" {
@@ -1555,18 +2020,6 @@ fn dispatch_request(
         return Ok(keep_alive);
     }
 
-    // 16. GET /api/tasks/:id/reviews
-    if method == "GET" && segs.len() == 4 && segs[0] == "api" && segs[1] == "tasks" && segs[3] == "reviews" {
-        let id = segs[2];
-        let _task = store
-            .get_task(id)
-            .map_err(|e| FleetError::internal(e.to_string()))?
-            .ok_or_else(|| FleetError::not_found(format!("Task not found: {id}")))?;
-        send_json(stream, 200, "OK", &json!([]), keep_alive)
-            .map_err(|e| FleetError::internal(e.to_string()))?;
-        return Ok(keep_alive);
-    }
-
     // 17. GET /api/tasks/:id
     if method == "GET" && segs.len() == 3 && segs[0] == "api" && segs[1] == "tasks" {
         let id = segs[2];
@@ -1700,45 +2153,6 @@ fn dispatch_request(
     if method == "GET" && segs == ["api", "agents"] {
         let agents = service.list_agents();
         let val = serde_json::to_value(&agents).map_err(|e| FleetError::internal(e.to_string()))?;
-        send_json(stream, 200, "OK", &val, keep_alive)
-            .map_err(|e| FleetError::internal(e.to_string()))?;
-        return Ok(keep_alive);
-    }
-
-    // 23. GET /api/agents/:id/models
-    if method == "GET" && segs.len() == 4 && segs[0] == "api" && segs[1] == "agents" && segs[3] == "models" {
-        let id = segs[2];
-        if !matches!(id, "codex" | "qodercli" | "agy" | "opencode" | "dsh") {
-            return Err(FleetError::bad_request(
-                "params/id must be equal to one of the allowed values",
-            ));
-        }
-        let list = AgentModelList {
-            agent: id.to_string(),
-            default_model: None,
-            verified: false,
-            fetched_at: None,
-            models: vec![],
-        };
-        let val = serde_json::to_value(&list).map_err(|e| FleetError::internal(e.to_string()))?;
-        send_json(stream, 200, "OK", &val, keep_alive)
-            .map_err(|e| FleetError::internal(e.to_string()))?;
-        return Ok(keep_alive);
-    }
-
-    // 24. GET /api/agents/:id/reasoning
-    if method == "GET" && segs.len() == 4 && segs[0] == "api" && segs[1] == "agents" && segs[3] == "reasoning" {
-        let id = segs[2];
-        if !matches!(id, "codex" | "qodercli" | "agy" | "opencode" | "dsh") {
-            return Err(FleetError::bad_request(
-                "params/id must be equal to one of the allowed values",
-            ));
-        }
-        let model = query_get(query_params, "model")
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let reasoning = service.reasoning_options(id, model);
-        let val = serde_json::to_value(&reasoning).map_err(|e| FleetError::internal(e.to_string()))?;
         send_json(stream, 200, "OK", &val, keep_alive)
             .map_err(|e| FleetError::internal(e.to_string()))?;
         return Ok(keep_alive);
@@ -1880,6 +2294,42 @@ mod tests {
     }
 
     impl TestFixture {
+        fn seed_run(&self, agent: &str, model: &str) -> (crate::protocol::Task, crate::protocol::Run) {
+            use crate::core::store::{CreatePlanInput, CreateTaskInput, CreateRunInput, RunPatch, TaskPatch};
+            let plan = self.store.create_plan(CreatePlanInput {
+                name: "P4 integration".into(), repo_path: self._temp_dir.to_string_lossy().into_owned(),
+                base_branch: "main".into(), deps_mode: None,
+            }).unwrap();
+            let task = self.store.create_task(CreateTaskInput {
+                id: None, plan_id: plan.id, agent: agent.into(), title: "P4 task".into(),
+                branch: "p4-test".into(), worktree_path: self._temp_dir.to_string_lossy().into_owned(),
+                check_cmd: None, deps_mode: None, timeout_min: None,
+            }).unwrap();
+            let run = self.store.create_run(CreateRunInput {
+                task_id: task.id.clone(), agent: agent.into(), brief: "P4".into(), model: Some(model.into()),
+                note: None, command_policy: None, allowed_commands: None, session_id: None,
+                reasoning_effort: None, allowed_read_dirs: None, timeout_min: None, retry_on_quota: None,
+            }).unwrap();
+            let run = self.store.update_run(&run.id, RunPatch {
+                status: Some("done".into()), started_at: Some(Some(now_ms() - 1000)),
+                ended_at: Some(Some(now_ms())), duration_ms: Some(Some(1000)),
+                input_tokens: Some(Some(100)), output_tokens: Some(Some(50)), ..Default::default()
+            }).unwrap();
+            let task = self.store.update_task(&task.id, TaskPatch {
+                status: Some("review".into()), ..Default::default()
+            }).unwrap();
+            (task, run)
+        }
+
+        fn websocket(&self, path: &str) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>> {
+            let separator = if path.contains('?') { '&' } else { '?' };
+            let (socket, _) = tungstenite::connect(format!("ws://127.0.0.1:{}{path}{separator}token={}", self.port, self.token)).unwrap();
+            if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            }
+            socket
+        }
+
         fn new() -> Self {
             let id = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
             let temp_dir = std::env::temp_dir().join(format!("fleet_core_test_{id}_{}", now_ms()));
@@ -2007,6 +2457,71 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&self._temp_dir);
         }
+    }
+
+    #[test]
+    fn test_p4_eval_http_validation_and_atomic_import() {
+        let f = TestFixture::new();
+        let (task, run) = f.seed_run("codex", "p4-model");
+        let prices = json!({"version":1,"currency":"USD","models":{"p4-model":{"input":1,"output":2}}});
+        let (status, saved) = f.request("PUT", "/api/model-prices", true, &[], Some(&prices.to_string()));
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(f.request("GET", "/api/model-prices", true, &[], None).1, saved);
+        let review_url = format!("/api/tasks/{}/review", task.id);
+        let (status, review) = f.request("POST", &review_url, true, &[("X-Fleet-Client-Tool", " CoDeX ")], Some(r#"{"verdict":"pass","score":8,"defects":0,"category":"code"}"#));
+        assert_eq!(status, 200, "{review}");
+        assert_eq!(review["runId"], run.id);
+        assert_eq!(review["reviewer"], "codex");
+        assert_eq!(review["model"], "p4-model");
+        assert_eq!(f.request("GET", &format!("/api/tasks/{}/reviews", task.id), true, &[], None).1.as_array().unwrap().len(), 1);
+        let bench = json!({"model":"p4-model","benchmark":"P4 bench","score":70,"source":"local"});
+        let (status, imported) = f.request("POST", "/api/bench-scores/import", true, &[], Some(&json!([bench]).to_string()));
+        assert_eq!(status, 200, "{imported}");
+        let (status, _) = f.request("POST", "/api/bench-scores/import", true, &[], Some(&json!([bench,{"model":"bad"}]).to_string()));
+        assert_eq!(status, 400);
+        assert_eq!(f.store.list_bench_scores(None).unwrap().len(), 1);
+        for path in ["/api/eval?days=30&all=0", "/api/eval?days=30&all=1", "/api/eval/model?model=p4-model&agent=codex", "/api/usage-report?days=7"] {
+            let (status, value) = f.request("GET", path, true, &[], None);
+            assert_eq!(status, 200, "{path}: {value}");
+        }
+        for (path, message) in [
+            ("/api/eval?days=abc", "days must be an integer between 1 and 365"),
+            ("/api/eval?all=2", "all must be 0 or 1"),
+            ("/api/eval/model", "model is required"),
+            ("/api/eval/model?model=x&agent=bad", "unknown agent"),
+            ("/api/usage-report?days=abc", "days must be an integer between 1 and 365"),
+            ("/api/usage-report?days=", "days must be an integer between 1 and 365"),
+        ] {
+            let (status, value) = f.request("GET", path, true, &[], None);
+            assert_eq!(status, 400, "{path}: {value}");
+            assert_eq!(value["message"], message);
+        }
+        for (body, message) in [
+            (r#"[]"#, "review body must be an object"),
+            (r#"{"verdict":"bad"}"#, "verdict must be pass, partial or fail"),
+            (r#"{"verdict":"pass","score":11}"#, "score must be between 0 and 10"),
+            (r#"{"verdict":"pass","defects":-1}"#, "defects must be a non-negative integer"),
+        ] {
+            let (status, value) = f.request("POST", &review_url, true, &[], Some(body));
+            assert_eq!(status, 400, "{value}");
+            assert_eq!(value["message"], message);
+        }
+        let (status, value) = f.request("GET", "/api/eval/model?model=missing", true, &[], None);
+        assert_eq!(status, 404);
+        assert_eq!(value["message"], "No evaluation row for model missing");
+        for path in [format!("/api/reviews/{}", review["id"].as_str().unwrap()), format!("/api/bench-scores/{}", imported[0]["id"].as_str().unwrap())] {
+            assert_eq!(f.request("DELETE", &path, true, &[], None), (200, json!({"ok":true})));
+            assert_eq!(f.request("DELETE", &path, true, &[], None).0, 404);
+        }
+    }
+
+    #[test]
+    fn test_p4_encoded_model_preference() {
+        let f = TestFixture::new();
+        let (status, model) = f.request("PATCH", "/api/agents/codex/models/custom%2Fv2-model", true, &[], Some(r#"{"pinned":true}"#));
+        assert_eq!(status, 200, "{model}");
+        assert_eq!(model["id"], "custom/v2-model");
+        assert_eq!(model["pinned"], true);
     }
 
     #[test]
