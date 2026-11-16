@@ -1,5 +1,7 @@
 # Renew P4 — Runner và agent thật (Parity Gate G2)
 
+> **Trạng thái:** Đã hoàn thành và kiểm chứng trong [`AgentFleetSlint-0.4.0`](../../releases/slint-0.4.0.md) (16/11/2026). Ngoại trừ `POST /api/dashboard/check` hiện mới port phần quota Codex/AGY (parser plan/models/key-pool/qoder PTY giữ sang P5–P6) và nhánh 7 SQLite `dbMaintenance` giữ bên Node tới P6.
+
 > **For agentic workers:** Mỗi task dưới đây sở hữu danh sách file hoàn toàn tách biệt trong cùng wave để Leader điều phối song song qua Agent Fleet worktrees (`--deps link`), rồi review diff, re-test độc lập và merge vào `main` theo từng wave.
 
 Ngày: 16/11/2026. Thuộc kế hoạch tổng [`2026-11-14-agent-fleet-renew-rust-slint.md`](2026-11-14-agent-fleet-renew-rust-slint.md) (mục **P4 — Runner và agent thật** và **Gate G2 — Đúng hành vi nghiệp vụ**), nối tiếp [P0-B kiến trúc](../../renew/p0-architecture-contract.md), [hợp đồng v2](../../../test/fixtures/renew/contract-v2.json) và [P3 `AgentFleetSlint-0.3.0`](../../releases/slint-0.3.0.md).

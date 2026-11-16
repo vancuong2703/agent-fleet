@@ -1660,7 +1660,7 @@ fn parse_command_options(
                 }
                 if s.contains(['\r', '\n', '\0']) {
                     return Err(FleetError::bad_request(format!(
-                        "body/allowedCommands/{idx} must match pattern \"^[^\\\\r\\\\n\\\\u0000]+$\""
+                        "body/allowedCommands/{idx} must match pattern \"^[^\\r\\n\\u0000]+$\""
                     )));
                 }
                 cmds.push(s.to_string());

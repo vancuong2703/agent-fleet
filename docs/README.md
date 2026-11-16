@@ -1,5 +1,7 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet Slint 0.4.0 — hoàn thành renew P4 & Gate G2 (runner, 5 agent CLI thật, usage/eval, ConPTY `/ws/pty` & `/ws/terminal`, đối chứng `contract-v2.json` sections 1–6)](releases/slint-0.4.0.md)
+- [Kế hoạch renew P4 — Runner và agent thật (đã hoàn thành trong `AgentFleetSlint-0.4.0`)](superpowers/plans/2026-11-16-renew-p4-real-runner-adapters.md)
 - [Agent Fleet Slint 0.3.0 — hoàn thành renew P3 lát cắt Rust core đầu tiên (`agent-fleet-core.exe` + đối chứng `contract-v1.json`)](releases/slint-0.3.0.md)
 - [Kế hoạch renew P3 — Lát cắt Rust core đầu tiên (đã hoàn thành trong `AgentFleetSlint-0.3.0`)](superpowers/plans/2026-11-15-renew-p3-rust-core-slice.md)
 - [Agent Fleet Slint 0.2.0 — hoàn thành renew P2 UI native alpha (Jobs/Composer/Detail/Terminal/Settings + EXE đóng gói)](releases/slint-0.2.0.md)
@@ -13,7 +15,7 @@
 
 - [Agent Fleet 2.7.39 — sửa Qoder từ chối task khi chọn thinking](releases/2.7.39.md)
 
-- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đã xong P0-A, P0-B, P1 (Gate G1), P2 (`AgentFleetSlint-0.2.0`) và P3 (`AgentFleetSlint-0.3.0`); còn P4–P6](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
+- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đã xong P0-A, P0-B, P1 (Gate G1), P2 (`AgentFleetSlint-0.2.0`), P3 (`AgentFleetSlint-0.3.0`) và P4 / Gate G2 (`AgentFleetSlint-0.4.0`); còn P5–P6](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
 
 - [Agent Fleet 2.7.38 — thinking Qoder/DSH theo đúng model](releases/2.7.38.md)
 

@@ -156,3 +156,31 @@ $env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.3.0\A
 npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=60000
 npx tsc --noEmit
 ```
+
+## P4 — Runner và agent thật (Parity Gate G2 · `AgentFleetSlint-0.4.0`)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.4.0](../releases/slint-0.4.0.md), [plan chi tiết P4](../superpowers/plans/2026-11-16-renew-p4-real-runner-adapters.md), đóng gói tại `dist/AgentFleetSlint-0.4.0`).
+
+- **`native-slint/src/core/` & `src/bin/agent_fleet_core.rs` (`0.4.0`, zero crate mới ngoài `Cargo.lock`):**
+  - `adapters/*` (`codex`, `qodercli`, `agy`, `opencode`, `dsh`, `fake`, `metadata`, `permissions`): port đủ CLI specs/parsers thật, model alias normalization (`Qwen4-Max-Preview` → `qmodel_latest`), command permissions AGY `--settings` và DSH sandbox (`has_dsh_full_access`).
+  - `process.rs` + `runner.rs`: `JobGuard` fail-closed + `Toolhelp32` + `GetProcessTimes` cleanup, watchdog tổng (cảnh báo 80%)/idle/mạng, thử lại Qoder `auto` fallback (tối đa 3 lượt), bounded drain OpenCode, `checkCmd`, `redact_sensitive`.
+  - `token_meter.rs` + `usage.rs` + `quota.rs`: `create_qoder_meter` (`attributionOnly`), `UsageRecorder`, model catalog/prefs 24h cache, calibrated rates, Codex RPC + AGY `/usage` + rollout + outlier filter (`build_quota_samples`).
+  - `prices.rs` + `eval.rs` + `pty_manager.rs`: `ModelPrices` validation, `Eval`/`UsageReport` giữ `null` ≠ `0`, ConPTY `/ws/pty` & `/ws/terminal` (`DashboardTerminals` 60 s unclaimed TTL / 300 s grace / 200 KiB replay).
+  - `service.rs` + `http_server.rs` + `bin/agent_fleet_core.rs`: tích hợp đầy đủ adapter thật, `model_mismatch`, `retryOnQuota`, khóa nguyên tử `schedule_queued`, `worktree_guards`, URL segment decode `%2F`, HTTP/WS P4 và thứ tự đóng server sạch.
+- **Kiểm chứng chéo & Đóng gói (`dist/AgentFleetSlint-0.4.0`):**
+  - `AgentFleetSlint.exe` (`24.561.152` B / `23,42 MiB`) + `agent-fleet-core.exe` (`4.312.576` B / `4,11 MiB`); unpacked `505` tệp (`31.779.666` B), ZIP `12.072.090` B.
+  - Rust Medium-IL: **284 passed, 0 failed** (`210` `agent_fleet_core` + `74` `agent_fleet_slint`).
+  - Dual-backend contract (`scripts/renew-contract-v2.mts` + `renew-contract-v2-rust.mts` + `test/renew/contract-v2.test.ts` trỏ thẳng EXE đóng gói): **7/7 tests PASS** (cả Node lẫn Rust khớp 100% [`contract-v1.json`](../../test/fixtures/renew/contract-v1.json) và sections 1–6 [`contract-v2.json`](../../test/fixtures/renew/contract-v2.json)), `npx tsc --noEmit` PASS, `--local-pty-smoke` PASS, `scripts/slint-smoke.mts` PASS, probe chỉ-đọc `GET /api/agents*` xác nhận 5/5 CLI cài thật trên máy.
+- **Chưa làm (mở đường P5–P6):** `POST /api/dashboard/check` đầy đủ (parser plan/models/key-pool/qoder PTY từ Node), UI Slint cho các trang Dashboard/Agent CLI/Usage/Eval/Bảng giá (P5), nhánh 7 `dbMaintenance` & `--repair-db`, CLI `fleet` Rust và thay thế hoàn toàn app C#/WebView2 (P6).
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.4.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.4.0/AgentFleetSlint.exe
+$env:FLEET_RUST_CORE_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.4.0\agent-fleet-core.exe"
+$env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.4.0\AgentFleetSlint.exe"
+npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=60000
+npx tsc --noEmit
+```

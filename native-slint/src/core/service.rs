@@ -904,6 +904,10 @@ impl TaskService {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
+        let mut attempts = self.active_attempts.lock().unwrap();
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         let queued_runs = match self.store.list_runs(None, Some("queued")) {
             Ok(runs) => runs,
             Err(_) => return,
@@ -911,12 +915,13 @@ impl TaskService {
         if queued_runs.is_empty() {
             return;
         }
-
-        let mut attempts = self.active_attempts.lock().unwrap();
         let effective_config = self.effective_config();
         let max_total = effective_config.max_parallel_total;
 
         for run in queued_runs {
+            if attempts.contains_key(&run.id) {
+                continue;
+            }
             if attempts.len() >= max_total {
                 break;
             }
@@ -1952,6 +1957,60 @@ mod tests {
         assert_eq!(rec_run.status, "interrupted");
 
         let _ = child.kill();
+    }
+
+    #[test]
+    fn test_recover_never_resends_interrupted_prompt() {
+        let (_repo_guard, repo_path) = init_test_git_repo("fleet-recover-noprompt");
+        let id = crate::core::random_hex(6).unwrap();
+        let data_dir = std::env::temp_dir().join(format!("fleet-recover-data-{id}"));
+        fs::create_dir_all(&data_dir).unwrap();
+        let _data_guard = TempDirGuard { path: data_dir.clone() };
+        let counter_file = data_dir.join("prompt-count.txt");
+        let script_path = data_dir.join("count-fake.mjs");
+        fs::write(&script_path, format!(
+            "import {{ appendFileSync }} from 'node:fs'; let b=''; for await (const c of process.stdin) b+=c; appendFileSync({}, b.trim() + '\\n'); console.log(JSON.stringify({{type:'message',text:'ok'}}));",
+            serde_json::to_string(&counter_file.to_string_lossy().into_owned()).unwrap()
+        )).unwrap();
+        let paths = CorePaths::from_dir(data_dir).unwrap();
+        let mut cfg = FleetConfig::default();
+        cfg.max_parallel_total = 0;
+        fs::write(paths.config(), serde_json::to_string(&cfg).unwrap()).unwrap();
+        let store = Arc::new(Store::open(paths.clone()).unwrap());
+        let service = TaskService::new(store.clone(), CoreBus::new(), paths.clone(), cfg, Some(script_path));
+        let plan = service.create_plan("Recover No Resend", repo_path.to_str().unwrap(), Some("main"), Some("link")).unwrap();
+        let orphan = store.create_task(CreateTaskInput {
+            id: None, plan_id: plan.id.clone(), agent: "fake".into(), title: "Orphan".into(),
+            branch: "fleet/test/orphan-no-resend".into(), worktree_path: "wt".into(),
+            check_cmd: None, deps_mode: None, timeout_min: None,
+        }).unwrap();
+        let orphan_run = store.create_run(CreateRunInput {
+            task_id: orphan.id.clone(), agent: "fake".into(), brief: "ORPHAN_PROMPT".into(),
+            note: None, command_policy: None, allowed_commands: None, session_id: None,
+            model: None, reasoning_effort: None, allowed_read_dirs: None, timeout_min: None, retry_on_quota: None,
+        }).unwrap();
+        store.update_run(&orphan_run.id, RunPatch { status: Some("running".into()), pid: Some(Some(999_999)), ..Default::default() }).unwrap();
+        store.update_task(&orphan.id, TaskPatch { status: Some("running".into()), ..Default::default() }).unwrap();
+
+        let queued = service.run(RunTaskOptions {
+            plan_id: plan.id.clone(), agent: "fake".into(), title: "Queued".into(),
+            brief: "QUEUED_PROMPT".into(), ..Default::default()
+        }).unwrap();
+        let queued_id = queued["id"].as_str().unwrap().to_string();
+
+        let mut resumed_cfg = FleetConfig::default();
+        resumed_cfg.max_parallel_total = 2;
+        fs::write(paths.config(), serde_json::to_string(&resumed_cfg).unwrap()).unwrap();
+
+        service.recover().unwrap();
+        service.recover().unwrap();
+        let waited = service.wait(&[queued_id], 15_000, false).unwrap();
+        assert_eq!(waited[0].task.status, "review");
+        assert_eq!(service.task(&orphan.id).unwrap().status, "interrupted");
+        assert_eq!(service.store.list_runs(Some(&orphan.id), None).unwrap().len(), 1);
+        let recorded = fs::read_to_string(&counter_file).unwrap_or_default();
+        assert_eq!(recorded.lines().collect::<Vec<_>>(), vec!["QUEUED_PROMPT"]);
+        service.close();
     }
 
     fn run_fake(service: &Arc<TaskService>, plan: &Plan, title: &str, brief: &str, retry_on_quota: Option<bool>) -> String {

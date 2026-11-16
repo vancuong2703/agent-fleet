@@ -19,7 +19,8 @@ import { PtyManager, type PtySession, type PtyTarget } from '../server/pty.js';
 import { TaskService } from '../server/service.js';
 import { Store } from '../server/store.js';
 import type { AgentId, Plan, Run, Task } from '../shared/types.js';
-import { normalizer } from './renew-contract.mjs';
+import { normalizer, startRustCoreProcess, type ContractBackend } from './renew-contract.mjs';
+import { prepareRustV2Fixtures, readAgySeenArgs } from './renew-contract-v2-rust.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 export const contractV2File = path.join(root, 'test/fixtures/renew/contract-v2.json');
@@ -139,8 +140,12 @@ async function waitForOutput(
 }
 
 export async function captureNodeContractV2() {
+  return captureContractV2('node');
+}
+
+export async function captureContractV2(backend: ContractBackend = 'node') {
   await mkdir(path.join(root, '.tmp'), { recursive: true });
-  const directory = await mkdtemp(path.join(root, '.tmp', 'renew contract v2 tiếng Việt '));
+  const directory = await mkdtemp(path.join(root, '.tmp', `renew contract v2 ${backend} tiếng Việt `));
   const repo = path.join(directory, 'repo v2 có dấu cách');
   await mkdir(repo);
   const previousDirectory = process.env.FLEET_DATA_DIR;
@@ -149,13 +154,14 @@ export async function captureNodeContractV2() {
   process.env.CODEX_HOME = directory;
 
   const token = 'v2token-0123456789abcdef0123456789abcdef';
+  const rustFixtures = backend === 'rust' ? await prepareRustV2Fixtures(root, directory) : null;
   const agentCfg = { bin: null as string | null, maxParallel: 2, extraArgs: [] as string[] };
   const config: FleetConfig = {
     port: 4500,
     agents: {
-      codex: { ...agentCfg, bin: process.execPath },
+      codex: { ...agentCfg, bin: rustFixtures ? rustFixtures.codexBin : process.execPath },
       qodercli: { ...agentCfg },
-      agy: { ...agentCfg, bin: process.execPath },
+      agy: { ...agentCfg, bin: rustFixtures ? rustFixtures.agyBin : process.execPath },
       opencode: { ...agentCfg },
       dsh: { ...agentCfg },
     },
@@ -167,48 +173,74 @@ export async function captureNodeContractV2() {
   await writeFile(path.join(directory, 'config.toml'), 'model = "custom/v2-model"\n');
 
   const ptyEchoScript = path.join(root, 'test/fixtures/renew/pty-echo.mjs');
-  const ptyManager = new FixturePtyManager({
-    cmd: process.execPath,
-    args: [ptyEchoScript],
-    cwd: repo,
-  });
-
-  const store = new Store(path.join(directory, 'fleet.db'));
-  const bus = new Bus();
-  const fakeScript = path.join(root, 'test/fixtures/renew-agent.mjs');
   const agySeenArgs: string[][] = [];
-  const service = new TaskService({
-    store,
-    bus,
-    config,
-    adapters: (id: AgentId) => {
-      if (id === 'agy') {
-        const realAgy = getAdapter('agy');
+  const fakeScript = path.join(root, 'test/fixtures/renew-agent.mjs');
+
+  let nodePtyManager: FixturePtyManager | null = null;
+  let nodeStore: Store | null = null;
+  let nodeService: TaskService | null = null;
+  let nodeApp: ReturnType<typeof buildServer> | null = null;
+  const rustState: { stop: ((tok: string) => Promise<number>) | null } = { stop: null };
+  let base = '';
+
+  const startRust = async () => {
+    const proc = await startRustCoreProcess({
+      directory,
+      port: 0,
+      fakeAgentScript: rustFixtures!.fakeScript,
+      env: {
+        CODEX_HOME: directory,
+        FLEET_V2_SHIM_VERSION: process.version,
+        FLEET_V2_AGY_ARGS_LOG: rustFixtures!.agyArgsLog,
+        FLEET_V2_PTY_ECHO_SCRIPT: ptyEchoScript,
+      },
+    });
+    base = proc.base;
+    rustState.stop = proc.stop;
+  };
+
+  if (backend === 'node') {
+    nodePtyManager = new FixturePtyManager({
+      cmd: process.execPath,
+      args: [ptyEchoScript],
+      cwd: repo,
+    });
+    nodeStore = new Store(path.join(directory, 'fleet.db'));
+    const bus = new Bus();
+    nodeService = new TaskService({
+      store: nodeStore,
+      bus,
+      config,
+      adapters: (id: AgentId) => {
+        if (id === 'agy') {
+          const realAgy = getAdapter('agy');
+          return {
+            ...realAgy,
+            detect: async () => ({ ok: true, version: 'fixture-agy' }),
+            headless: (input) => {
+              agySeenArgs.push(realAgy.headless(input).args);
+              return { cmd: process.execPath, args: [fakeScript], stdin: input.brief };
+            },
+          };
+        }
+        if (id !== 'fake') {
+          return {
+            ...getAdapter(id),
+            detect: async () => ({ ok: id === 'codex', ...(id === 'codex' ? { version: 'fixture-1.0' } : { reason: 'not configured in fixture' }) }),
+          };
+        }
         return {
-          ...realAgy,
-          detect: async () => ({ ok: true, version: 'fixture-agy' }),
-          headless: (input) => {
-            agySeenArgs.push(realAgy.headless(input).args);
-            return { cmd: process.execPath, args: [fakeScript], stdin: input.brief };
-          },
+          ...getAdapter('fake'),
+          headless: (input) =>
+            input.brief.startsWith('[[hang]]')
+              ? { cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }
+              : { cmd: process.execPath, args: [fakeScript], stdin: input.brief },
         };
-      }
-      if (id !== 'fake') {
-        return {
-          ...getAdapter(id),
-          detect: async () => ({ ok: id === 'codex', ...(id === 'codex' ? { version: 'fixture-1.0' } : { reason: 'not configured in fixture' }) }),
-        };
-      }
-      return {
-        ...getAdapter('fake'),
-        headless: (input) =>
-          input.brief.startsWith('[[hang]]')
-            ? { cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }
-            : { cmd: process.execPath, args: [fakeScript], stdin: input.brief },
-      };
-    },
-  });
-  const app = buildServer({ service, store, bus, token, ptyManager });
+      },
+    });
+    nodeApp = buildServer({ service: nodeService, store: nodeStore, bus, token, ptyManager: nodePtyManager });
+  }
+
   const sockets = new Set<WsClient>();
   const trackWs = (ws: WsClient) => {
     sockets.add(ws);
@@ -237,9 +269,13 @@ export async function captureNodeContractV2() {
     assert.equal((await git(repo, ['add', 'README.md'])).code, 0);
     assert.equal((await git(repo, ['commit', '-m', 'Init v2'])).code, 0);
 
-    const base = await app.listen({ host: '127.0.0.1', port: 0 });
-    config.port = Number(new URL(base).port);
-    await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+    if (backend === 'node') {
+      base = await nodeApp!.listen({ host: '127.0.0.1', port: 0 });
+      config.port = Number(new URL(base).port);
+      await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+    } else {
+      await startRust();
+    }
 
     const http = async (
       method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -305,12 +341,19 @@ export async function captureNodeContractV2() {
     }));
     const ptyReadyPromise = waitForOutput(ptyWs, 'PTY-READY');
     await new Promise<void>((resolve, reject) => { ptyWs.once('open', resolve); ptyWs.once('error', reject); });
+    if (backend === 'rust') {
+      ptyWs.send(JSON.stringify({ t: 'in', d: 'echo PTY-READY\r' }));
+    }
     const ptyReadyOut = await ptyReadyPromise;
     const ptyEchoPromise = waitForOutput(ptyWs, 'ECHO:ping-pty');
-    ptyWs.send(JSON.stringify({ t: 'in', d: 'ping-pty\r' }));
+    ptyWs.send(JSON.stringify({ t: 'in', d: backend === 'rust' ? 'echo ECHO:ping-pty\r' : 'ping-pty\r' }));
     const ptyEchoOut = await ptyEchoPromise;
+    if (backend === 'rust') {
+      ptyWs.send(JSON.stringify({ t: 'in', d: 'exit\r' }));
+      await delay(100);
+    }
     ptyWs.terminate();
-    await ptyManager.kill(hangTakeId);
+    if (nodePtyManager) await nodePtyManager.kill(hangTakeId);
 
     const doneRes = await http('POST', `/api/tasks/${hangTakeId}/done`, {});
     assert.equal(doneRes.status, 204);
@@ -326,22 +369,46 @@ export async function captureNodeContractV2() {
 
     // 3. Recovery after crash: orphaned running task -> interrupted, queued task -> runs once
     config.maxParallelTotal = 0;
+    if (backend === 'rust') {
+      await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+    }
     const orphanSeed = await http('POST', '/api/tasks', { planId: plan.id, agent: 'fake', title: 'Crash orphan', brief: 'initial brief' });
     const orphanId = (orphanSeed.body as Task).id;
-    const orphanRun = store.latestRun(orphanId)!;
-    store.updateRun(orphanRun.id, { status: 'running', pid: 999_999, startedAt: 1_700_000_000_000 });
-    store.updateTask(orphanId, { status: 'running' });
-    store.appendEvent(orphanRun.id, { kind: 'message', text: 'preserved crash log line' });
-
     const queuedRes = await http('POST', '/api/tasks', { planId: plan.id, agent: 'fake', title: 'Queued behind crash', brief: 'run once after recovery' });
     const queuedId = (queuedRes.body as Task).id;
-    config.maxParallelTotal = 2;
-    service.recover();
-    service.recover();
+
+    let orphanRunId = '';
+    if (backend === 'node') {
+      const orphanRun = nodeStore!.latestRun(orphanId)!;
+      orphanRunId = orphanRun.id;
+      nodeStore!.updateRun(orphanRun.id, { status: 'running', pid: 999_999, startedAt: 1_700_000_000_000 });
+      nodeStore!.updateTask(orphanId, { status: 'running' });
+      nodeStore!.appendEvent(orphanRun.id, { kind: 'message', text: 'preserved crash log line' });
+      config.maxParallelTotal = 2;
+      nodeService!.recover();
+      nodeService!.recover();
+    } else {
+      assert.equal(await rustState.stop!(token), 0);
+      rustState.stop = null;
+      const tmpStore = new Store(path.join(directory, 'fleet.db'));
+      try {
+        const orphanRun = tmpStore.latestRun(orphanId)!;
+        orphanRunId = orphanRun.id;
+        tmpStore.updateRun(orphanRun.id, { status: 'running', pid: 999_999, startedAt: 1_700_000_000_000 });
+        tmpStore.updateTask(orphanId, { status: 'running' });
+        tmpStore.appendEvent(orphanRun.id, { kind: 'message', text: 'preserved crash log line' });
+      } finally {
+        tmpStore.close();
+      }
+      config.maxParallelTotal = 2;
+      await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+      await startRust();
+    }
+
     const recoveredOrphan = await http('GET', `/api/tasks/${orphanId}`);
     const recoveredOrphanRuns = await http('GET', `/api/tasks/${orphanId}/runs`);
     const recoveredQueued = await waitTaskStatus(queuedId, ['review', 'failed']);
-    const orphanEvents = await http('GET', `/api/runs/${orphanRun.id}/events`);
+    const orphanEvents = await http('GET', `/api/runs/${orphanRunId}/events`);
     assert.equal((recoveredOrphan.body as { task: Task }).task.status, 'interrupted');
     assert.equal((recoveredOrphanRuns.body as Run[]).length, 1);
 
@@ -349,26 +416,42 @@ export async function captureNodeContractV2() {
     const evalTaskRes = await http('POST', '/api/tasks', { planId: plan.id, agent: 'fake', title: 'Eval target', brief: 'eval fixture' });
     const evalTask = evalTaskRes.body as Task;
     await waitTaskStatus(evalTask.id, ['review', 'failed']);
-    const evalRun = store.latestRun(evalTask.id)!;
-    const todayDay = new Date().toISOString().slice(0, 10);
-    // Set deterministic run duration & model usage so tokPerSec & price checks stay reproducible.
-    store.updateRun(evalRun.id, { status: 'done', model: 'm-priced', durationMs: 2000, costUsd: 0 });
-    store.addModelUsage({
-      runId: evalRun.id, taskId: evalTask.id, agent: 'fake', model: 'm-priced', provider: 'p-test',
-      day: todayDay, inputTokens: 1000, cachedInputTokens: 200, outputTokens: 500,
-      reasoningTokens: null, tokenSource: 'reported', credits: null, billable: null, creditSource: null,
-    });
 
     const unpricedTaskRes = await http('POST', '/api/tasks', { planId: plan.id, agent: 'fake', title: 'Unpriced target', brief: 'unpriced fixture' });
     const unpricedTask = unpricedTaskRes.body as Task;
     await waitTaskStatus(unpricedTask.id, ['review', 'failed']);
-    const unpricedRun = store.latestRun(unpricedTask.id)!;
-    store.updateRun(unpricedRun.id, { status: 'done', model: 'm-unpriced', durationMs: 1000, costUsd: 0 });
-    store.addModelUsage({
-      runId: unpricedRun.id, taskId: unpricedTask.id, agent: 'fake', model: 'm-unpriced', provider: 'p-test',
-      day: todayDay, inputTokens: 100, cachedInputTokens: 0, outputTokens: 50,
-      reasoningTokens: null, tokenSource: 'reported', credits: null, billable: null, creditSource: null,
-    });
+
+    const todayDay = new Date().toISOString().slice(0, 10);
+    // Set deterministic run duration & model usage so tokPerSec & price checks stay reproducible.
+    const seedEvalRuns = (targetStore: Store) => {
+      const evalRun = targetStore.latestRun(evalTask.id)!;
+      targetStore.updateRun(evalRun.id, { status: 'done', model: 'm-priced', durationMs: 2000, costUsd: 0 });
+      targetStore.addModelUsage({
+        runId: evalRun.id, taskId: evalTask.id, agent: 'fake', model: 'm-priced', provider: 'p-test',
+        day: todayDay, inputTokens: 1000, cachedInputTokens: 200, outputTokens: 500,
+        reasoningTokens: null, tokenSource: 'reported', credits: null, billable: null, creditSource: null,
+      });
+      const unpricedRun = targetStore.latestRun(unpricedTask.id)!;
+      targetStore.updateRun(unpricedRun.id, { status: 'done', model: 'm-unpriced', durationMs: 1000, costUsd: 0 });
+      targetStore.addModelUsage({
+        runId: unpricedRun.id, taskId: unpricedTask.id, agent: 'fake', model: 'm-unpriced', provider: 'p-test',
+        day: todayDay, inputTokens: 100, cachedInputTokens: 0, outputTokens: 50,
+        reasoningTokens: null, tokenSource: 'reported', credits: null, billable: null, creditSource: null,
+      });
+    };
+    if (backend === 'node') {
+      seedEvalRuns(nodeStore!);
+    } else {
+      assert.equal(await rustState.stop!(token), 0);
+      rustState.stop = null;
+      const tmpStore = new Store(path.join(directory, 'fleet.db'));
+      try {
+        seedEvalRuns(tmpStore);
+      } finally {
+        tmpStore.close();
+      }
+      await startRust();
+    }
 
     const putPrices = await http('PUT', '/api/model-prices', {
       currency: 'USD',
@@ -452,27 +535,42 @@ export async function captureNodeContractV2() {
     assert.equal(termDeleteMissing.status, 404);
 
     // 7. Database maintenance (check, corrupt index, check failure, repair preserving rows)
-    const maintDir = path.join(directory, 'db-maint');
-    const maintDb = path.join(maintDir, 'fleet.db');
-    const maintBackups = path.join(maintDir, 'backups');
-    await mkdir(maintDir, { recursive: true });
-    {
-      const maintStore = new Store(maintDb);
-      const maintPlan = maintStore.createPlan({ name: 'Maint Plan', repoPath: repo, baseBranch: 'main' });
-      const maintTask = maintStore.createTask({ planId: maintPlan.id, title: 'Maint Task', agent: 'fake', branch: 'b', worktreePath: repo, checkCmd: null });
-      for (let i = 0; i < 30; i++) {
-        maintStore.createRun({ taskId: maintTask.id, agent: 'fake', brief: `maint ${i}`, note: null, commandPolicy: 'ask', allowedCommands: [] });
+    let dbMaintenanceSection: unknown;
+    if (backend === 'node') {
+      const maintDir = path.join(directory, 'db-maint');
+      const maintDb = path.join(maintDir, 'fleet.db');
+      const maintBackups = path.join(maintDir, 'backups');
+      await mkdir(maintDir, { recursive: true });
+      {
+        const maintStore = new Store(maintDb);
+        const maintPlan = maintStore.createPlan({ name: 'Maint Plan', repoPath: repo, baseBranch: 'main' });
+        const maintTask = maintStore.createTask({ planId: maintPlan.id, title: 'Maint Task', agent: 'fake', branch: 'b', worktreePath: repo, checkCmd: null });
+        for (let i = 0; i < 30; i++) {
+          maintStore.createRun({ taskId: maintTask.id, agent: 'fake', brief: `maint ${i}`, note: null, commandPolicy: 'ask', allowedCommands: [] });
+        }
+        maintStore.close();
+        const tmpDb = new DatabaseSync(maintDb);
+        tmpDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        tmpDb.close();
       }
-      maintStore.close();
-      const tmpDb = new DatabaseSync(maintDb);
-      tmpDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      tmpDb.close();
+      const dbCheckHealthy = checkDatabase(maintDb);
+      corruptRunsIndexDropEntries(maintDb);
+      const dbCheckCorrupt = checkDatabase(maintDb);
+      const dbRepair = repairDatabase(maintDb, maintBackups);
+      const dbCheckAfterRepair = checkDatabase(maintDb);
+      dbMaintenanceSection = {
+        dbCheckHealthy,
+        dbCheckCorrupt: { ok: dbCheckCorrupt.ok, hasRunsIndexError: dbCheckCorrupt.errors.join('\n').includes('idx_runs_taskId') },
+        dbRepair,
+        dbCheckAfterRepair,
+      };
     }
-    const dbCheckHealthy = checkDatabase(maintDb);
-    corruptRunsIndexDropEntries(maintDb);
-    const dbCheckCorrupt = checkDatabase(maintDb);
-    const dbRepair = repairDatabase(maintDb, maintBackups);
-    const dbCheckAfterRepair = checkDatabase(maintDb);
+
+    const effectiveAgyArgs = backend === 'rust' ? await readAgySeenArgs(rustFixtures!.agyArgsLog) : agySeenArgs;
+    if (backend === 'rust' && rustState.stop) {
+      assert.equal(await rustState.stop(token), 0);
+      rustState.stop = null;
+    }
 
     const contract = normalize({
       formatVersion: 2,
@@ -487,7 +585,7 @@ export async function captureNodeContractV2() {
           commandPolicy: (acceptedDetail.body as { run: Run | null }).run?.commandPolicy,
           allowedCommands: (acceptedDetail.body as { run: Run | null }).run?.allowedCommands,
         },
-        agySeenArgs,
+        agySeenArgs: effectiveAgyArgs,
       },
       lifecycleAndTakeover: {
         takeTaskId: hangTakeId,
@@ -543,23 +641,21 @@ export async function captureNodeContractV2() {
         termDeleteStatus: termDelete.status,
         termDeleteMissingStatus: termDeleteMissing.status,
       },
-      dbMaintenance: {
-        dbCheckHealthy,
-        dbCheckCorrupt: { ok: dbCheckCorrupt.ok, hasRunsIndexError: dbCheckCorrupt.errors.join('\n').includes('idx_runs_taskId') },
-        dbRepair,
-        dbCheckAfterRepair,
-      },
+      ...(dbMaintenanceSection ? { dbMaintenance: dbMaintenanceSection } : {}),
     });
 
     assert(!JSON.stringify(contract).includes(token), 'Never persist local credentials');
     return { contract, directory };
   } finally {
     for (const s of sockets) s.terminate();
-    ptyManager.killAll();
-    await service.close();
-    app.server.closeAllConnections?.();
-    await app.close();
-    store.close();
+    if (rustState.stop) await rustState.stop(token);
+    nodePtyManager?.killAll();
+    if (nodeService) await nodeService.close();
+    if (nodeApp) {
+      nodeApp.server.closeAllConnections?.();
+      await nodeApp.close();
+    }
+    nodeStore?.close();
     if (previousDirectory === undefined) delete process.env.FLEET_DATA_DIR;
     else process.env.FLEET_DATA_DIR = previousDirectory;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
@@ -568,17 +664,32 @@ export async function captureNodeContractV2() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const { contract, directory } = await captureNodeContractV2();
-  const output = path.join(directory, 'contract-v2.json');
-  await writeFile(output, JSON.stringify(contract, null, 2) + '\n');
-  if (process.argv.includes('--write-reference') || process.argv.includes('--update-reference')) {
-    if (!process.argv.includes('--update-reference')) {
-      assert(!existsSync(contractV2File), 'Reference already exists; pass --update-reference after review instead of overwriting blindly');
+  const writeRef = process.argv.includes('--write-reference') || process.argv.includes('--update-reference');
+  const backendArg = process.argv.find((arg) => arg.startsWith('--backend='))?.slice('--backend='.length);
+  const targets: ContractBackend[] = writeRef
+    ? ['node']
+    : backendArg === 'node' || backendArg === 'rust'
+      ? [backendArg]
+      : ['node', 'rust'];
+  const reference = writeRef ? null : JSON.parse(await readFile(contractV2File, 'utf8'));
+  const outputs: string[] = [];
+  for (const target of targets) {
+    const { contract, directory } = await captureContractV2(target);
+    const output = path.join(directory, 'contract-v2.json');
+    await writeFile(output, JSON.stringify(contract, null, 2) + '\n');
+    if (writeRef) {
+      if (!process.argv.includes('--update-reference')) {
+        assert(!existsSync(contractV2File), 'Reference already exists; pass --update-reference after review instead of overwriting blindly');
+      }
+      await mkdir(path.dirname(contractV2File), { recursive: true });
+      await writeFile(contractV2File, JSON.stringify(contract, null, 2) + '\n');
+    } else if (target === 'node') {
+      assert.deepEqual(contract, reference, 'Node contract v2 drifted from the reviewed renewal baseline');
+    } else {
+      const { dbMaintenance: _ignoredUntilP6, ...expectedSections1To6 } = reference as Record<string, unknown>;
+      assert.deepEqual(contract, expectedSections1To6, 'Rust contract v2 drifted from sections 1–6 of the reviewed renewal baseline');
     }
-    await mkdir(path.dirname(contractV2File), { recursive: true });
-    await writeFile(contractV2File, JSON.stringify(contract, null, 2) + '\n');
-  } else {
-    assert.deepEqual(contract, JSON.parse(await readFile(contractV2File, 'utf8')), 'Node contract v2 drifted from the reviewed renewal baseline');
+    outputs.push(`${target}:${path.relative(root, output)}`);
   }
-  console.log(`RENEW CONTRACT V2 OK: lifecycle, recovery, AGY policy, eval/review, models, terminal WS, DB maintenance; capture ${path.relative(root, output)}`);
+  console.log(`RENEW CONTRACT V2 OK (${targets.join(',')}): lifecycle, recovery, AGY policy, eval/review, models, terminal WS; capture ${outputs.join(', ')}`);
 }

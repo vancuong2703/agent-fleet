@@ -525,7 +525,7 @@ fn config_with_defaults(raw: &serde_json::Value) -> FleetConfig {
     FleetConfig {
         port: u16::try_from(as_usize(raw.get("port"), 4500)).unwrap_or(4500),
         agents,
-        max_parallel_total: as_usize(raw.get("maxParallelTotal"), 4).max(1),
+        max_parallel_total: as_usize(raw.get("maxParallelTotal"), 4),
         timeouts: TimeoutConfig {
             total_min: as_f64(timeouts_raw.and_then(|t| t.get("totalMin")), 60.0),
             idle_min: as_f64(timeouts_raw.and_then(|t| t.get("idleMin")), 10.0),
@@ -769,9 +769,11 @@ mod tests {
     #[test]
     fn config_with_defaults_preserves_explicit_null_and_zero_network() {
         let parsed = config_with_defaults(&serde_json::json!({
+            "maxParallelTotal": 0,
             "agents": { "codex": { "bin": null, "maxParallel": 3 } },
             "timeouts": { "networkMin": 0 }
         }));
+        assert_eq!(parsed.max_parallel_total, 0);
         assert_eq!(parsed.agents["codex"].bin, None);
         assert_eq!(parsed.agents["codex"].max_parallel, 3);
         assert_eq!(parsed.timeouts.network_min, Some(0.0));

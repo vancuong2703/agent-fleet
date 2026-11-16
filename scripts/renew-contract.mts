@@ -71,6 +71,7 @@ export async function startRustCoreProcess(options: {
   directory: string;
   port?: number;
   fakeAgentScript?: string;
+  env?: Record<string, string>;
 }): Promise<{ base: string; pid: number; stop: (token: string) => Promise<number> }> {
   const bin = await resolveRustCoreBin();
   const fakeScript = options.fakeAgentScript ?? path.join(root, 'test/fixtures/renew-agent.mjs');
@@ -87,7 +88,7 @@ export async function startRustCoreProcess(options: {
     ],
     {
       cwd: root,
-      env: { ...process.env, FLEET_DATA_DIR: options.directory, FLEET_NODE_BIN: process.execPath },
+      env: { ...process.env, ...options.env, FLEET_DATA_DIR: options.directory, FLEET_NODE_BIN: process.execPath },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     },

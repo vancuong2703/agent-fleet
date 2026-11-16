@@ -556,13 +556,14 @@ mod tests {
         retry: bool,
         meter: bool,
         opencode: bool,
+        parser_agent: Option<&'a str>,
         aborted: Arc<AtomicBool>,
     }
     impl Default for Options<'_> {
         fn default() -> Self { Self {
             timeouts: RunnerTimeouts { total_ms: 10_000, idle_ms: 5_000, network_ms: Some(250) },
             check: None, stdin: None, env: Vec::new(), retry: false, meter: false, opencode: false,
-            aborted: Arc::new(AtomicBool::new(false)),
+            parser_agent: None, aborted: Arc::new(AtomicBool::new(false)),
         } }
     }
 
@@ -570,6 +571,7 @@ mod tests {
         let node = crate::win_pty::find_node_binary().expect("node.exe").to_string_lossy().into_owned();
         let directory = cwd.0.to_string_lossy().into_owned();
         let brief = cwd.0.join("nested/brief.md").to_string_lossy().into_owned();
+        let parser_agent = opts.parser_agent.map(str::to_owned);
         let mut events = Vec::new();
         let mut pids = Vec::new();
         let mut retained = Vec::new();
@@ -581,7 +583,10 @@ mod tests {
                 brief_file: &brief, cwd: &directory, session_id: None, check_cmd: opts.check,
                 timeouts: opts.timeouts, aborted: opts.aborted, on_spawn: &mut on_spawn, on_event: &mut on_event },
             headless_spec: HeadlessSpec { cmd: node.clone(), args: vec!["-e".into(), script.into()], env: opts.env, stdin: opts.stdin },
-            parser_factory: Box::new(|| Box::new(JsonParser)),
+            parser_factory: Box::new(move || match parser_agent.as_deref() {
+                Some(id) => crate::core::adapters::get_adapter(id).create_parser(),
+                None => Box::new(JsonParser),
+            }),
             meter_factory: if opts.meter { Some(Box::new(|| {
                 let mut measured = false;
                 Box::new(move |_: &str| {
@@ -821,5 +826,29 @@ mod tests {
         assert_eq!(result.status, "interrupted"); assert_eq!(result.check_passed, Some(false));
         let result = attempt(&Workspace::new(), "", Options { check: Some("exit /b 7"), ..Options::default() }).0;
         assert_eq!(result.error_category.as_deref(), Some("check"));
+    }
+
+    #[test]
+    fn all_five_real_adapters_synthetic_errors_and_quotas_through_runner() {
+        let cases: &[(&str, Value, &str)] = &[
+            ("codex", json!({"type":"error", "message":"exceeded your current quota with sk-secretcodex999"}), "quota"),
+            ("qodercli", json!({"type":"assistant", "message":{"content":[{"type":"text","text":"failure sk-qodersecret999"}]}}), "agent"),
+            ("agy", json!({"event":"result", "result":{"status":"ERROR", "error":{"message":"user denied permission for sk-agysecret999"}}}), "permission"),
+            ("opencode", json!({"type":"error", "error":{"type":"provider.auth", "message":"invalid api key sk-ocsecret999"}}), "auth"),
+            ("dsh", json!({"type":"final", "finishReason":"error", "error":"402 insufficient balance sk-dshsecret999"}), "quota"),
+        ];
+        for (agent, payload, expected_category) in cases {
+            let script = format!("console.log({});process.exit(4);", serde_json::to_string(&payload.to_string()).unwrap());
+            let (result, events, _) = attempt(
+                &Workspace::new(),
+                &script,
+                Options { parser_agent: Some(agent), ..Options::default() },
+            );
+            assert_eq!(result.status, "failed", "{agent}");
+            assert_eq!(result.exit_code, Some(4), "{agent}");
+            assert_eq!(result.error_category.as_deref(), Some(*expected_category), "{agent}: {events:?}");
+            let serialized = serde_json::to_string(&events).unwrap() + &result.final_message.unwrap_or_default();
+            assert!(!serialized.contains("sk-"), "{agent} leaked token: {serialized}");
+        }
     }
 }
