@@ -25,12 +25,30 @@ pub struct Backend {
 
 impl Backend {
     pub fn from_directory(directory: &Path) -> Result<Self> {
+        let token = std::fs::read_to_string(directory.join("token"))
+            .context("Không đọc được token của server Fleet")?;
+        if let Ok(bytes) = std::fs::read(directory.join("server.json")) {
+            if let Ok(info) = serde_json::from_slice::<Value>(&bytes) {
+                let alive = info["pid"]
+                    .as_u64()
+                    .and_then(|p| u32::try_from(p).ok())
+                    .is_none_or(agent_fleet_core::win_pty::is_pid_alive);
+                if alive {
+                    if let Some(port) = info["port"].as_u64().filter(|p| *p > 0 && *p <= 65535) {
+                        return Self::new(&format!("http://127.0.0.1:{port}"), token.trim());
+                    }
+                    if let Some(url) = info["url"].as_str() {
+                        if let Ok(backend) = Self::new(url, token.trim()) {
+                            return Ok(backend);
+                        }
+                    }
+                }
+            }
+        }
         let config: Value = serde_json::from_slice(&std::fs::read(directory.join("fleet.config.json"))
             .context("Không đọc được fleet.config.json; hãy mở server Fleet trước.")?)?;
         let port = config["port"].as_u64().filter(|p| *p > 0 && *p <= 65535)
             .context("Cổng Fleet không hợp lệ")?;
-        let token = std::fs::read_to_string(directory.join("token"))
-            .context("Không đọc được token của server Fleet")?;
         Self::new(&format!("http://127.0.0.1:{port}"), token.trim())
     }
 
@@ -655,5 +673,52 @@ mod tests {
         assert_eq!(captured[5].request_line, "GET /api/tasks/file-counts HTTP/1.1");
         assert_eq!(captured[6].request_line, "GET /api/tasks/t-1 HTTP/1.1");
         assert_eq!(captured[7].request_line, "GET /api/tasks/t-1/runs HTTP/1.1");
+    }
+
+    #[test]
+    fn from_directory_prefers_live_server_json_and_falls_back_to_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-backend-dir-test-{}",
+            agent_fleet_core::core::random_hex(6).unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("token"), "fixture-token\n").unwrap();
+        std::fs::write(dir.join("fleet.config.json"), r#"{"port":4520}"#).unwrap();
+
+        // Fallback to fleet.config.json when server.json is absent.
+        let from_cfg = Backend::from_directory(&dir).unwrap();
+        assert_eq!(from_cfg.base, "http://127.0.0.1:4520");
+
+        // Live PID in server.json overrides fleet.config.json.
+        let live_info = serde_json::json!({
+            "url": "http://127.0.0.1:4512",
+            "port": 4512,
+            "instanceId": "inst-live",
+            "pid": std::process::id(),
+            "startedAt": 1
+        });
+        std::fs::write(dir.join("server.json"), live_info.to_string()).unwrap();
+        let from_live = Backend::from_directory(&dir).unwrap();
+        assert_eq!(from_live.base, "http://127.0.0.1:4512");
+
+        // Exited PID in server.json falls back to fleet.config.json.
+        let mut dead_child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let dead_pid = dead_child.id();
+        let _ = dead_child.wait();
+        let dead_info = serde_json::json!({
+            "url": "http://127.0.0.1:4599",
+            "port": 4599,
+            "instanceId": "inst-dead",
+            "pid": dead_pid,
+            "startedAt": 1
+        });
+        std::fs::write(dir.join("server.json"), dead_info.to_string()).unwrap();
+        let from_fallback = Backend::from_directory(&dir).unwrap();
+        assert_eq!(from_fallback.base, "http://127.0.0.1:4520");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

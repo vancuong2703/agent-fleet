@@ -70,12 +70,19 @@ try {
   const capture = await run(['--open-agent', 'codex', '--terminal', '--capture', '-']);
   assert.equal(capture.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   await writeFile(path.join(directory, 'live-terminal.png'), capture);
+  const jobsCapture = await run(['--page', 'jobs', '--width', '1440', '--height', '900', '--capture', '-']);
+  assert.equal(jobsCapture.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const warmSettingsCapture = await run(['--demo', '--page', 'settings', '--style', 'warm', '--width', '1440', '--height', '900', '--capture', '-']);
+  assert.equal(warmSettingsCapture.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const compactTermCapture = await run(['--demo', '--page', 'terminal', '--dark', '--width', '375', '--height', '812', '--capture', '-']);
+  assert.equal(compactTermCapture.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   const snapshot = await app.inject({ url: '/api/dashboard', headers: { 'x-fleet-token': token } });
   assert.equal(snapshot.statusCode, 200);
   assert.equal(snapshot.json().terminalSessions.length, 0, 'preview must release its owned terminal');
   assert(!http.includes(token) && !terminal.includes(token), 'never print credentials');
   console.log(http.trim());
   console.log(terminal.trim());
+  console.log('GUI CAPTURE OK: live jobs + warm settings + compact 375px terminal rendered PNGs');
   console.log('GUI SHUTDOWN OK: native terminal rendered; app exited and released its session');
   console.log('SESSION CLEANUP OK: no owned terminals remain');
 } finally {

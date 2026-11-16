@@ -423,6 +423,18 @@ async function mainWindowHandle(pid: number): Promise<number> {
   } catch { return 0; }
 }
 
+/** Same graceful path as Process.CloseMainWindow(): asks the GUI to run its own shutdown. */
+async function closeMainWindow(pid: number): Promise<boolean> {
+  try {
+    const output = await execFileText(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { [bool]$p.CloseMainWindow() } else { $false }`],
+      10_000,
+    );
+    return output.trim().toLowerCase() === 'true';
+  } catch { return false; }
+}
+
 async function gitHead(): Promise<string | null> {
   try { return (await execFileText('git', ['rev-parse', 'HEAD'], 10_000)).trim() || null; }
   catch { return null; }
@@ -556,7 +568,10 @@ async function shutdownLegacy(
   known: Set<number>,
 ): Promise<Record<string, unknown>> {
   let shutdownRequested = false;
-  if (baseUrl !== null && token !== null) {
+  // Preferred: let the GUI run its own shutdown (which also stops the owned server).
+  const closeRequested = await closeMainWindow(pid);
+  let graceful = closeRequested ? await waitExit(child, 10_000) : false;
+  if (!graceful && baseUrl !== null && token !== null) {
     try {
       const response = await fetch(`${baseUrl}/api/shutdown`, {
         method: 'POST',
@@ -566,10 +581,9 @@ async function shutdownLegacy(
       });
       shutdownRequested = response.ok;
       await response.arrayBuffer();
-    } catch { /* the window close below is the fallback */ }
+      graceful = await waitExit(child, 2000);
+    } catch { /* the force kill below is the last resort */ }
   }
-  await taskkill(['/PID', String(pid)]); // WM_CLOSE, no /F
-  let graceful = await waitExit(child, 10_000);
   let forced = false;
   if (!graceful) {
     forced = true;
@@ -591,7 +605,7 @@ async function shutdownLegacy(
     }
     gone = await waitGone(candidates, 5000);
   }
-  return { shutdownRequested, graceful, forced, processGone: gone };
+  return { closeMainWindowRequested: closeRequested, shutdownRequested, graceful, forced, processGone: gone };
 }
 
 async function runLegacyLaunch(o: {
@@ -862,8 +876,8 @@ async function measureSlint(exe: string, version: string, launches: number, idle
     if (child !== null) {
       const pid = child.pid;
       if (pid !== undefined) {
-        await taskkill(['/PID', String(pid)]);
-        const graceful = await waitExit(child, 10_000);
+        const closed = await closeMainWindow(pid);
+        const graceful = closed ? await waitExit(child, 10_000) : false;
         if (!graceful) await taskkill(['/PID', String(pid), '/T', '/F']);
         await waitGone([pid], 5000);
       }

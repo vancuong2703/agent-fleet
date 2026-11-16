@@ -92,9 +92,11 @@ export component ChipOption inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     in property <bool> enabled: true;
+    in property <bool> scrollable: false;
     callback clicked();
 
     min-height: 30px;
+    min-width: root.scrollable ? chip-label.preferred-width + 24px : 0px;
     border-radius: 999px;
     border-width: focus.has-focus ? 2px : 1px;
     border-color: focus.has-focus
@@ -112,14 +114,14 @@ export component ChipOption inherits Rectangle {
         padding-top: 4px;
         padding-bottom: 4px;
         alignment: center;
-        Text {
+        chip-label := Text {
             text: root.label;
             font-family: "Segoe UI";
             font-size: ThemeTokens.font-xs;
             font-weight: root.active ? 600 : 500;
             color: root.active ? ThemeTokens.accent : ThemeTokens.ink;
             vertical-alignment: center;
-            overflow: elide;
+            overflow: root.scrollable ? clip : elide;
         }
     }
 

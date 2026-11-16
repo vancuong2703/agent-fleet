@@ -1,84 +1,65 @@
-# Agent Fleet Rust + Slint preview (`0.1.2`)
+# Agent Fleet Rust + Slint UI & Core (`0.3.0`)
 
-Bản thử độc lập bắt đầu trong đợt 2.7.37. UI được biên dịch bằng Rust + Slint 1.18.1,
-dùng software renderer, không nhúng WebView. Server Node.js hiện tại vẫn chạy
-SQLite, adapter agent, Git worktree và ConPTY phục vụ UI Jobs/Terminal. Đây chưa phải bản thay thế đầy đủ.
+Đợt renew **P3 — Lát cắt Rust core đầu tiên** (`0.3.0`), tiếp nối P0 (`0.1.1`), P1 / Gate G1 (`0.1.2`) và P2 (`0.2.0`). Gói phát hành gồm giao diện `AgentFleetSlint.exe` (Slint 1.18.1 `renderer-software`) và lõi backend `agent-fleet-core.exe` (~`1,91 MiB`) chạy độc lập không cần Node server cho luồng core (`ProfileLock`, `winsqlite3.dll`, JSONL journal, Git/worktree, `TaskService` với `fake` adapter, HTTP/1.1 + WebSocket `/ws`).
 
-- Đợt renew **P0-A** (Fleet 2.7.40) nâng preview lên **0.1.1**: tách kiểu đọc protocol (`protocol.rs`) và kiểm tra cùng [fixture Node v1](../test/fixtures/renew/contract-v1.json).
-- Đợt renew **P1 / Gate G1** nâng lên **0.1.2**: kiểm chứng `contract-v2.json` trong `protocol.rs`, bổ sung `win_pty.rs` (ConPTY Windows + `JobGuard` `KILL_ON_JOB_CLOSE`), `term_session.rs` (scrollback 4.000 dòng, tìm kiếm, `encode_key` 5 tham số, `mouse_wheel_bytes`, tự nối lại WebSocket theo `instanceId`), và `dsh_bridge.rs` (khởi chạy & parse JSONL `DeepSeek Harness` qua `plugins/dsh-chat`). Xem [sổ renew](../docs/renew/README.md) và [kết quả P1](../docs/renew/p1-dsh-spike.md).
+> **Phạm vi chuyển tiếp:** Từ **P3 (`0.3.0`)**, CLI `fleet` và `AgentFleetSlint.exe` đã chạy luồng Plan/Job/Retry/Continue/Diff/Merge qua `agent-fleet-core.exe` với `fake` adapter. Port các agent thật (`codex`, `qodercli`, `agy`, `opencode`, `dsh`), `/ws/terminal` trên Rust core, các trang Dashboard/Usage/Resources/Eval và CLI `fleet` bằng Rust thuộc **P4–P6**.
 
 ## Chạy
 
-Mở desktop Fleet trước để có server. Chạy EXE preview với thư mục dữ liệu của
-server đó; mặc định `%LOCALAPPDATA%\AgentFleetDesktop`. Preview đọc cổng và token
-từ `fleet.config.json` và `token`, không sửa chúng. Server CLI dùng thư mục
-`%LOCALAPPDATA%\agent-fleet` cần truyền `--data-dir` rõ ràng.
+Mở `agent-fleet-core.exe` (hoặc desktop Node Fleet) trước để có server, hoặc chạy `--demo` ngoại tuyến. Mặc định `AgentFleetSlint.exe` ưu tiên đọc `server.json` (khi PID còn sống) rồi fallback `fleet.config.json` kèm `token` trong `%LOCALAPPDATA%\AgentFleetDesktop`. Server `agent-fleet-core.exe` hỗ trợ `--data-dir`, `--port` (cho phép `0`), `--fake-agent-script`, `--print-ready`.
 
 ```powershell
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --data-dir "C:\Fleet data"
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --demo
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --local-pty-smoke | Out-String
+.\dist\AgentFleetSlint-0.3.0\agent-fleet-core.exe --data-dir "C:\Fleet data" --port 0 --print-ready
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --data-dir "C:\Fleet data"
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --demo
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --demo --page terminal --dark --width 375 --height 812
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
 ```
 
-`--demo` chỉ hiển thị dữ liệu minh họa, không chạy agent hoặc đọc dữ liệu người dùng.
-`--local-pty-smoke` tự kiểm tra `win_pty::OwnedPty` + `JobGuard` trên ConPTY cục bộ với một script Node giả lập (0 cuộc gọi LLM), xác minh UTF-8 (`Tiếng Việt`), ANSI, `resize` và kill sạch cây tiến trình cha+con.
+Các cờ CLI hỗ trợ: `--demo`, `--data-dir <dir>`, `--smoke`, `--fixture-terminal-smoke`, `--local-pty-smoke`, `--page jobs|terminal|settings`, `--detail-tab logs|diff|review`, `--dark` / `--light`, `--style plain|warm`, `--lang vi|en`, `--width <px>`, `--height <px>`, `--open-agent <id>`, `--terminal`, `--capture <path|->`.
+
+`--demo` hiển thị dữ liệu minh họa ngoại tuyến (`demo://localhost`), không gọi agent thật hay đọc cấu hình server người dùng. `--local-pty-smoke` tự kiểm tra `win_pty::OwnedPty` + `JobGuard` trên ConPTY cục bộ với tiến trình Node giả lập (0 cuộc gọi LLM), xác minh UTF-8 (`Tiếng Việt`), ANSI, `resize` và diệt sạch cây tiến trình cha+con.
 
 ## Build và test từ source
 
-Cần Rust stable và MSVC x64 + Windows SDK. Toolchain portable của phiên làm việc
-này nằm trong `.tmp/rust-portable/toolchain`; dependency cache cũng ở `.tmp`.
-Script hỗ trợ cả toolchain portable đó và Cargo trên PATH, chỉ đặt biến môi trường
-trong thời gian chạy. `Cargo.lock` được giữ trong repo.
+Cần Rust stable và MSVC x64 + Windows SDK. Toolchain portable nằm trong `.tmp/rust-portable/toolchain`; `Cargo.lock` được giữ trong repo.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action build
-# Chạy toàn bộ 56 unit/integration test (dùng target Medium IL nếu thư mục repo mang Low Mandatory Level):
+# Chạy toàn bộ 109 unit/integration test (trỏ target sang Medium IL nếu repo mang Low Mandatory Level):
 $env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
 powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
 powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Demo
 powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
 ```
 
-Lưu ý Windows Low-IL: nếu thư mục repo kế thừa ACL `Mandatory Label\Low Mandatory Level`, chạy trực tiếp `cargo test` vào `native-slint/target` sẽ fail 4 test ConPTY spawn `node.exe` trong `win_pty::tests` với lỗi `0xC0000142` (`52/56`). Khi trỏ `CARGO_TARGET_DIR` sang `.tmp\rust-target` hoặc chạy bản đóng gói `dist\AgentFleetSlint-0.1.2` (Medium IL), toàn bộ **56/56 test** đều pass (`backend` 3/3, `protocol` 3/3, `terminal` 5/5, `term_session` 5/5, `dsh_bridge` 31/31, `win_pty` 9/9).
+Lưu ý Windows Low-IL: nếu thư mục repo kế thừa ACL `Mandatory Label\Low Mandatory Level`, chạy trực tiếp `cargo test` vào `native-slint/target` sẽ fail các test ConPTY/process spawn `node.exe` với lỗi `0xC0000142`. Khi trỏ `CARGO_TARGET_DIR` sang `.tmp\rust-target` hoặc chạy bản đóng gói `dist\AgentFleetSlint-0.3.0` (Medium IL), toàn bộ **109/109 test** đều pass (`agent_fleet_core` 35/35 gồm `core::*`, `protocol`, `win_pty`; `agent_fleet_slint` 74/74).
 
-## Phạm vi (0.1.2)
+## Phạm vi P2–P3 (`0.3.0`)
 
-- Danh sách Jobs thật; chọn công việc để đọc 250 sự kiện gần nhất của lần chạy mới nhất.
-- Jobs/log cập nhật mỗi giây trên worker, không chặn UI. Lỗi kết nối hiện rõ, có Tải lại.
-- Terminal: chọn Codex/Qoder/AGY/OpenCode/DSH rồi Mở. Server tạo workspace CLI riêng;
-  không tự tiếp quản công việc đang chạy, không tự gửi prompt hoặc đồng ý trust/login.
-- Terminal dùng `term_session::TerminalBuffer` (lịch sử 4.000 dòng, 200 KiB replay): màu 16/256/RGB, con trỏ, alternate screen, `encode_key` 5 tham số (phím mũi tên, F1–F12, Shift+Tab, AltGr), `mouse_wheel_bytes` (SGR 1006 / alt-screen), resize chống lặp, và thanh tìm kiếm trên scrollback (EN/VI). Đổi tab Jobs/Terminal giữ phiên.
-- Reconnect WebSocket qua `Backend::instance_id()` (`GET /api/health`): tự thử nối lại tối đa 3 lần khi cùng `instanceId` của server mà không lặp output; báo rõ nếu server Fleet đã đổi instance.
-- Dán nội dung qua ô nhập, hỗ trợ bracketed paste nếu CLI bật. Nút Nội dung mở
-  văn bản của màn hình để chọn/copy bằng Ctrl+C. Chưa có chọn vùng ngay trên grid.
-- Dừng/thoát gửi DELETE đúng phiên do preview tạo; không đóng server Fleet hoặc
-  phiên của app khác.
-- Hạ tầng Rust đã sẵn sàng qua Gate G1 (chưa nối thành runner chính):
-  - `win_pty`: `OwnedPty` + `JobGuard` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), tìm Node và đọc private bytes tiến trình.
-  - `dsh_bridge`: dựng argv/env chuẩn (`ELECTRON_RUN_AS_NODE=1`, `DSH_CHAT_FLEET=1`, `commandPolicy`, `externalTempDir`), đọc catalog `models --json`, parse JSONL (tránh cộng trùng streaming `usage` với `step_end`) và phân loại lỗi `quota`.
-- Sáng/tối, một số nhãn EN/VI; theme/ngôn ngữ chưa lưu bền và thông báo backend còn tiếng Việt.
-- Mục ⓘ có AboutSlint để ghi công Slint.
+- **Shell Calm Workspace responsive (`ui/app.slint`, `ui/tokens.slint`, `ui/widgets.slint`):**
+  - Ba trang điều hướng (`Jobs`, `Terminal`, `Settings`), bố cục tách 2 cột danh sách/chi tiết ở `>= 1100px` và xếp chồng có nút quay lại dưới `1100px` (`375px` / `768px` / `1440px`), hỗ trợ `theme` (`Sáng` / `Tối` / `Theo hệ thống`), `style` (`Trắng thoáng` / `Giấy ấm`), `EN/VI`, cỡ chữ lớn và `motion` (`system` / `reduced` / `off`).
+- **Luồng Jobs đầy đủ với server Node (`ui/jobs_panel.slint`, `ui/job_detail.slint`, `src/view_model.rs`):**
+  - Danh sách nhóm theo Plan/Đợt, tạo Plan mới, lọc theo trạng thái + tìm kiếm, tạo Job mới (agent, model catalog, mức thinking có `MetadataRequestTracker` chống race condition khi đổi model, `command_policy`, `check_cmd`).
+  - Chi tiết Job: lịch sử các lượt chạy (`Run`), nhật ký trực tiếp streaming qua WebSocket + đọc bù `afterSeq`, tab **Diff** (text/binary + git patch), tab **Đánh giá (Review)** (tạo/sửa/xóa verdict, điểm /10, lỗi, category, ghi chú), cùng các thao tác **Retry**, **Continue**, **Stop**, **Takeover PTY**, **Mark Done**, **Merge** (tự nhắc Force Merge hoặc hiển thị file xung đột theo hợp đồng server) và **Discard**.
+- **Terminal ConPTY đa tab (`ui/terminal_panel.slint`, `src/terminal.rs`, `src/term_session.rs`):**
+  - Mở nhiều tab độc lập theo agent hoặc Workspace/Takeover Job, chuyển tab giữa Jobs/Terminal không mất phiên PTY.
+  - Scrollback 4.000 dòng, 200 KiB replay, màu ANSI 16/256/RGB, con trỏ, alternate screen, kéo chuột chọn vùng + **Copy chọn** qua Win32 clipboard (`CF_UNICODETEXT`), dán văn bản/bracketed paste, tìm kiếm trên scrollback (EN/VI, nhảy tới/lui `‹` / `›`), cuộn chuột `SGR 1006`, reconnect WebSocket theo `Backend::instance_id()`.
+  - Khi dừng hoặc thoát app, `TerminalManager::shutdown_all(5s)` đóng sạch các tab phiên terminal do Slint tạo mà không đóng server Fleet hoặc tab của phiên khác.
+- **Event bus & lưu tùy chọn (`src/bus.rs`, `src/preferences.rs`):**
+  - Luồng WebSocket nền cập nhật `/ws` và đồng bộ thay polling thô; hiển thị rõ trạng thái `connected` / `reconnecting` / `offline` và nút Tải lại/Kết nối lại.
+  - Đọc/ghi bền `desktop-settings.json` không làm mất các khóa desktop hiện có, giữ nguyên cờ `--dark`/`--light`/`--style`/`--lang` trên CLI qua `to_prefs_ui_with_overrides`.
+- **Hạ tầng Rust Core P3 (`src/core/*`, `src/bin/agent_fleet_core.rs`):** `ProfileLock` (`core.lock`), dynamic `winsqlite3.dll` + JSONL store (`user_version = 2`), Git/worktree engine (`depsMode`, diff, merge, cleanup), `TaskService` FIFO scheduler + crash `recover()` + `JobGuard` runner (`fake`), HTTP/1.1 + WebSocket `/ws` tương thích `contract-v1.json`.
 
-## Kiểm chứng và giới hạn
+## Kiểm chứng
 
 ```powershell
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --data-dir "C:\Fleet data" --smoke
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --demo --terminal --dark --width 768 --capture ".tmp\slint-terminal.png"
-.\dist\AgentFleetSlint-0.1.2\AgentFleetSlint.exe --local-pty-smoke | Out-String
-npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.1.2/AgentFleetSlint.exe
-npx tsx scripts/renew-p1-spike.mts --idle-sec 60
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --data-dir "C:\Fleet data" --smoke
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --demo --terminal --dark --width 375 --height 812 --capture ".tmp\terminal-375.png"
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.3.0/AgentFleetSlint.exe
 ```
 
-`--smoke` kiểm tra HTTP thật (jobs và log), chỉ in số lượng, không in token/nội dung.
-`--capture` chụp bằng renderer Slint rồi thoát. `--open-agent codex` mở tương tác
-theo yêu cầu rõ ràng; không tự gửi tác vụ model. `--local-pty-smoke` kiểm tra
-ConPTY + Job Object cục bộ hoàn toàn trong Rust.
+## Chưa có trong `0.3.0` (thuộc P4–P6)
 
-`--capture -` xuất PNG nhị phân qua stdout khi môi trường không cho EXE ghi file.
-Smoke tích hợp dùng server Fleet và ConPTY thật trong thư mục tạm có dấu cách/
-tiếng Việt, thay lệnh agent bằng tiến trình Node giả lập. Không gọi model hoặc
-đọc tài khoản agent. Gói `AgentFleetSlint-0.1.2` gồm EXE `16.528.896` bytes (~`15,76 MiB`), tổng thư mục unpacked `19.431.353` bytes (~`18,53 MiB`) và thông báo giấy phép dependency; ZIP `8.383.281` bytes (~`7,99 MiB`). Kết quả đo chi tiết P1 xem [p1-spike-metrics.json](../docs/renew/p1-spike-metrics.json) và [p1-dsh-spike.md](../docs/renew/p1-dsh-spike.md).
-
-Chưa có tạo/chạy/retry/merge Jobs, diff, Dashboard quota, bảng giá, đo GPU,
-khởi động server tự động hoặc CLI `fleet` bằng Rust. Terminal UI vẫn kết nối server Node trong khi `win_pty` + `dsh_bridge` đã hoàn tất kiểm chứng cục bộ cho bước chuyển đổi P2+.
+- Chưa hoàn tất port agent thật (`codex`, `qodercli`, `agy`, `opencode`, `dsh`) và PTY server (`/ws/pty`, `/ws/terminal`) trong `agent-fleet-core`, Dashboard quota tổng quan, trang Agent CLI, Usage/Resources, Đánh giá model & Bảng giá, CLI `fleet` bằng Rust và gói thay thế độc lập hoàn toàn bản C#/WebView2.

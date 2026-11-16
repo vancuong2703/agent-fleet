@@ -1,8 +1,21 @@
 [package]
 name = "agent-fleet-slint"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
+default-run = "agent-fleet-slint"
+
+[lib]
+name = "agent_fleet_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-fleet-slint"
+path = "src/main.rs"
+
+[[bin]]
+name = "agent-fleet-core"
+path = "src/bin/agent_fleet_core.rs"
 
 [dependencies]
 anyhow = "1.0.104"

@@ -5,8 +5,15 @@ if (!$SkipBuild) {
     & (Join-Path $PSScriptRoot 'slint-preview.ps1') -Action build -Release
 }
 $manifest = Join-Path $repo 'native-slint\Cargo.toml'
-$binary = Join-Path $repo 'native-slint\target\release\agent-fleet-slint.exe'
-if (!(Test-Path -LiteralPath $binary)) { throw 'Build the Slint release first' }
+$targetRoot = if ($env:CARGO_TARGET_DIR) {
+    if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { Join-Path $repo $env:CARGO_TARGET_DIR }
+} else {
+    Join-Path $repo 'native-slint\target'
+}
+$binary = Join-Path $targetRoot 'release\agent-fleet-slint.exe'
+$coreBinary = Join-Path $targetRoot 'release\agent-fleet-core.exe'
+if (!(Test-Path -LiteralPath $binary)) { throw "Build the Slint release first ($binary missing)" }
+if (!(Test-Path -LiteralPath $coreBinary)) { throw "Build agent-fleet-core release first ($coreBinary missing)" }
 $oldPath = $env:PATH
 $oldCargo = $env:CARGO_HOME
 try {
@@ -20,6 +27,7 @@ try {
     $output = Join-Path $repo "dist\AgentFleetSlint-$($package.version)"
     New-Item -ItemType Directory -Force -Path $output | Out-Null
     Copy-Item -LiteralPath $binary -Destination (Join-Path $output 'AgentFleetSlint.exe') -Force
+    Copy-Item -LiteralPath $coreBinary -Destination (Join-Path $output 'agent-fleet-core.exe') -Force
     Copy-Item -LiteralPath (Join-Path $repo 'native-slint\README.md') -Destination $output -Force
     Set-Content -LiteralPath (Join-Path $output 'Demo.cmd') -Encoding Ascii -Value '@echo off', '"%~dp0AgentFleetSlint.exe" --demo'
     $tree = & cargo tree --manifest-path $manifest --locked --offline --target x86_64-pc-windows-msvc --edges normal --prefix none --format '{p}'
@@ -44,7 +52,7 @@ try {
         ForEach-Object { $_.LastWriteTime = [datetime]'1980-01-01' }
     $zip = "$output-win-x64.zip"
     Compress-Archive -LiteralPath $output -DestinationPath $zip -Force
-    Get-Item -LiteralPath (Join-Path $output 'AgentFleetSlint.exe'), $zip | Select-Object FullName, Length
+    Get-Item -LiteralPath (Join-Path $output 'AgentFleetSlint.exe'), (Join-Path $output 'agent-fleet-core.exe'), $zip | Select-Object FullName, Length
 } finally {
     $env:PATH = $oldPath
     $env:CARGO_HOME = $oldCargo

@@ -102,3 +102,57 @@ npx tsx scripts/renew-p1-spike.mts --idle-sec 60
 npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=30000
 npx tsc --noEmit
 ```
+
+## P2 — UI native dùng được (`AgentFleetSlint-0.2.0`)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.2.0](../releases/slint-0.2.0.md), đóng gói tại `dist/AgentFleetSlint-0.2.0`).
+
+- **`native-slint` 0.2.0 (`ui/*.slint`, `src/view_model.rs`, `src/main.rs`, `src/preferences.rs`, `src/bus.rs`, `src/terminal.rs`):**
+  - Hoàn thiện shell Calm Workspace responsive (`375` / `768` / `1440`, `Sáng`/`Tối`/`Theo hệ thống`, `Trắng thoáng`/`Giấy ấm`, `VI`/`EN`, cỡ chữ, motion) và đồng bộ CLI flags (`to_prefs_ui_with_overrides`).
+  - Nối đầy đủ luồng Jobs với backend Node qua HTTP/WS (`/ws` + đọc bù `afterSeq`): Plan + Composer (model catalog, thinking, `MetadataRequestTracker`), chi tiết **Nhật ký / Diff / Đánh giá**, hành động `Retry` / `Continue` / `Stop` / `Takeover PTY` / `Mark Done` / `Merge` (có nhắc Force Merge & file xung đột) / `Discard`.
+  - Terminal ConPTY đa tab, chọn vùng + copy Win32 clipboard (`CF_UNICODETEXT`), tìm kiếm scrollback, reconnect theo `instanceId`, và dọn phiên khi thoát (`TerminalManager::shutdown_all(5s)`).
+  - Đọc/ghi bền `desktop-settings.json` không mất key của app cũ và hiện trạng thái WS trong Settings.
+- **Kích thước & Kiểm chứng đóng gói (`scripts/package-slint.ps1`):**
+  - EXE `24.640.512` B (`23,50 MiB`), unpacked `27.545.157` B (`26,27 MiB`), ZIP `10.522.633` B (`10,04 MiB`).
+  - Rust Medium-IL (`CARGO_TARGET_DIR=.tmp\rust-target`): **86 passed, 0 failed** (`2,71 s`).
+  - Bản đóng gói `dist/AgentFleetSlint-0.2.0/AgentFleetSlint.exe`: `--local-pty-smoke` PASS (`LOCAL CONPTY SMOKE OK`), `npx tsx scripts/slint-smoke.mts` mở rộng PASS (`SMOKE OK`, `TERMINAL SMOKE OK`, `GUI CAPTURE OK`, `GUI SHUTDOWN OK`, `SESSION CLEANUP OK`), cùng kiểm tra trực quan PNG `375`/`768`/`1440`.
+- **Chưa làm (mở đường P3–P6):** chưa thay backend Node (Dashboard, Agent CLI, Usage/Resources, Eval, Rust core `SQLite`/runner/`fleet` CLI và gói thay thế hoàn toàn app C#/WebView2).
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.2.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.2.0/AgentFleetSlint.exe
+npx tsc --noEmit
+npx vitest run
+```
+
+## P3 — Lát cắt Rust Core đầu tiên (`agent-fleet-core` · `AgentFleetSlint-0.3.0`)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.3.0](../releases/slint-0.3.0.md), [plan chi tiết P3](../superpowers/plans/2026-11-15-renew-p3-rust-core-slice.md), đóng gói tại `dist/AgentFleetSlint-0.3.0`).
+
+- **`native-slint/src/core/` & `src/bin/agent_fleet_core.rs` (`0.3.0`, zero crate mới ngoài `Cargo.lock`):**
+  - `mod.rs` + `lock.rs` (W1–W7): `ProfileLock` dùng Win32 `CreateFileW` (`dwShareMode = 0`) trên `core.lock` + guard `server.pid`, `server.json` atomic, chỉ dọn file khớp `pid` + `instanceId`.
+  - `sqlite.rs` + `store.rs`: load động `winsqlite3.dll` (`WAL`, `user_version = 2`), đủ 7 bảng + 7 index, event journal JSONL (`afterSeq`/`tail` đọc ngược 64 KiB chunk), `add_model_usage` và tổng hợp usage.
+  - `worktree.rs`: khóa theo `git-common-dir`, `createWorktree` (`depsMode`), `diffWorktree` (text + binary + UTF-8), `commitAll`, `reconcileWorktreeOnFinish`, `mergeBranch`, `removeWorktree` giữ nguyên `node_modules` gốc.
+  - `service.rs`: `recover()` chạy trước khi mở HTTP, scheduler FIFO, `fake` adapter trong Win32 `JobGuard` (`KILL_ON_JOB_CLOSE`), phát đủ `BusMsg` (gồm `modelUsage`), Qoder `/effort`, và state machine `run`/`retry`/`continue`/`stop`/`takeOver`/`markDone`/`merge`/`discard`/`wait`.
+  - `http_server.rs` + `bin/agent_fleet_core.rs`: `TcpListener` + `tungstenite` `/ws` (`PrefixedStream`), `Host`/`Origin`/constant-time token/`415`/validation `400`, CLI `--data-dir`/`--port`/`--fake-agent-script`/`--print-ready`, `SetConsoleCtrlHandler` + `POST /api/shutdown`.
+  - `backend.rs`: `Backend::from_directory` ưu tiên đọc `server.json` (PID sống) trước khi fallback `fleet.config.json`.
+- **Kiểm chứng chéo & Đóng gói (`dist/AgentFleetSlint-0.3.0`):**
+  - `AgentFleetSlint.exe` (`24.704.000` B / `23,56 MiB`) + `agent-fleet-core.exe` (`2.000.896` B / `1,91 MiB`).
+  - Rust Medium-IL: **109 passed, 0 failed** (`35` `agent_fleet_core` + `74` `agent_fleet_slint`).
+  - Dual-backend contract (`scripts/renew-contract.mts`, `test/renew/contract.test.ts`, `contract-v2.test.ts` trỏ thẳng EXE đóng gói): **6/6 tests PASS** (cả Node lẫn `agent-fleet-core.exe` khớp 100% [`contract-v1.json`](../../test/fixtures/renew/contract-v1.json), chặn writer thứ hai `core.lock`, live `AgentFleetSlint --smoke`), `npx tsc --noEmit` PASS, `--local-pty-smoke` PASS, `scripts/slint-smoke.mts` PASS.
+- **Chưa làm (mở đường P4–P6):** chạy các agent thật (`codex`, `qodercli`, `agy`, `opencode`, `dsh`) từ Rust core, `/ws/pty` & `/ws/terminal` server-side trong `agent-fleet-core`, các trang Dashboard/Usage/Resources/Eval, và CLI `fleet` thuần Rust.
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.3.0/AgentFleetSlint.exe
+$env:FLEET_RUST_CORE_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.3.0\agent-fleet-core.exe"
+$env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.3.0\AgentFleetSlint.exe"
+npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=60000
+npx tsc --noEmit
+```

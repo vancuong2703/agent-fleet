@@ -1,9 +1,9 @@
-/** P0 reference capture: real HTTP/WS, Node CLI, SQLite, Git and a local fake agent. */
+/** P0/P3 reference capture: real HTTP/WS, Node CLI, SQLite, Git and a local fake agent. */
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -21,8 +21,143 @@ import type { BusMsg, Plan, StoredEvent, Task, TaskResult } from '../shared/type
 
 const root = path.resolve(import.meta.dirname, '..');
 export const contractFile = path.join(root, 'test/fixtures/renew/contract-v1.json');
+export type ContractBackend = 'node' | 'rust';
 type Socket = EventEmitter & { close(): void; terminate(): void };
 const WebSocket = createRequire(import.meta.url)('ws') as new (url: string, options: { headers: Record<string, string> }) => Socket;
+
+async function pickNewestBinary(envVar: string, candidates: string[], buildHint: string): Promise<string> {
+  const override = process.env[envVar]?.trim();
+  if (override) {
+    assert(existsSync(override), `${envVar} points to missing binary: ${override}`);
+    return override;
+  }
+  let best: { file: string; mtimeMs: number } | null = null;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const info = await stat(candidate);
+    if (!best || info.mtimeMs > best.mtimeMs) best = { file: candidate, mtimeMs: info.mtimeMs };
+  }
+  assert(best, `Binary not found (${candidates.join(', ')}). Build it with: ${buildHint}`);
+  return best.file;
+}
+
+export function resolveRustCoreBin(): Promise<string> {
+  return pickNewestBinary(
+    'FLEET_RUST_CORE_BIN',
+    [
+      path.join(root, '.tmp/rust-target/debug/agent-fleet-core.exe'),
+      path.join(root, '.tmp/rust-target/release/agent-fleet-core.exe'),
+      path.join(root, 'native-slint/target/debug/agent-fleet-core.exe'),
+      path.join(root, 'native-slint/target/release/agent-fleet-core.exe'),
+    ],
+    '$env:CARGO_TARGET_DIR=".tmp\\rust-target"; cargo build --manifest-path native-slint/Cargo.toml --locked --offline --bin agent-fleet-core',
+  );
+}
+
+export function resolveSlintUiBin(): Promise<string> {
+  return pickNewestBinary(
+    'FLEET_SLINT_BIN',
+    [
+      path.join(root, '.tmp/rust-target/debug/agent-fleet-slint.exe'),
+      path.join(root, '.tmp/rust-target/release/agent-fleet-slint.exe'),
+      path.join(root, 'native-slint/target/debug/agent-fleet-slint.exe'),
+      path.join(root, 'native-slint/target/release/agent-fleet-slint.exe'),
+    ],
+    '$env:CARGO_TARGET_DIR=".tmp\\rust-target"; cargo build --manifest-path native-slint/Cargo.toml --locked --offline --bin agent-fleet-slint',
+  );
+}
+
+export async function startRustCoreProcess(options: {
+  directory: string;
+  port?: number;
+  fakeAgentScript?: string;
+}): Promise<{ base: string; pid: number; stop: (token: string) => Promise<number> }> {
+  const bin = await resolveRustCoreBin();
+  const fakeScript = options.fakeAgentScript ?? path.join(root, 'test/fixtures/renew-agent.mjs');
+  const child = spawn(
+    bin,
+    [
+      '--data-dir',
+      options.directory,
+      '--port',
+      String(options.port ?? 0),
+      '--fake-agent-script',
+      fakeScript,
+      '--print-ready',
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, FLEET_DATA_DIR: options.directory, FLEET_NODE_BIN: process.execPath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
+  assert(child.pid, 'Failed to allocate PID for agent-fleet-core.exe');
+
+  let stdout = '';
+  let stderr = '';
+  let exitCode: number | null = null;
+  const exited = new Promise<number>(resolve => {
+    child.once('exit', (code, signal) => {
+      exitCode = code ?? (signal ? 1 : 0);
+      resolve(exitCode);
+    });
+  });
+
+  const base = await new Promise<string>((resolve, reject) => {
+    let url: string | null = null;
+    let readySeen = false;
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`Timed out waiting for agent-fleet-core.exe ready line.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+    }, 15_000);
+
+    const check = () => {
+      const match = /Agent fleet server on (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout);
+      if (match) url = match[1]!;
+      if (/\bREADY\r?\n/.test(stdout)) readySeen = true;
+      if (url && readySeen) {
+        clearTimeout(timer);
+        resolve(url);
+      }
+    };
+
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; check(); });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.once('error', err => { clearTimeout(timer); reject(err); });
+    exited.then(code => {
+      if (!url || !readySeen) {
+        clearTimeout(timer);
+        reject(new Error(`agent-fleet-core.exe exited (${code}) before ready.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+      }
+    });
+  });
+
+  const stop = async (token: string): Promise<number> => {
+    if (exitCode !== null) return exitCode;
+    try {
+      await fetch(`${base}/api/shutdown`, {
+        method: 'POST',
+        headers: { 'x-fleet-token': token },
+        signal: AbortSignal.timeout(3_000),
+      });
+    } catch {
+      // Fall back to waiting / forced kill below if socket closes mid-response.
+    }
+    const code = await Promise.race([
+      exited,
+      delay(5_000).then(() => {
+        child.kill();
+        return -1;
+      }),
+    ]);
+    return code;
+  };
+
+  return { base, pid: child.pid, stop };
+}
 
 /** Only volatile fields are normalized. Null, zero, enums, errors and content stay exact. */
 export function normalizer(paths: Record<string, string>) {
@@ -51,9 +186,9 @@ export function normalizer(paths: Record<string, string>) {
   };
 }
 
-export async function captureNodeContract() {
+export async function captureContract(backend: ContractBackend = 'node') {
   await mkdir(path.join(root, '.tmp'), { recursive: true });
-  const directory = await mkdtemp(path.join(root, '.tmp', 'renew contract tiếng Việt '));
+  const directory = await mkdtemp(path.join(root, '.tmp', `renew contract ${backend} tiếng Việt `));
   const repo = path.join(directory, 'repo có dấu cách');
   await mkdir(repo);
   const previousDirectory = process.env.FLEET_DATA_DIR;
@@ -63,13 +198,9 @@ export async function captureNodeContract() {
   const config: FleetConfig = { port: 4500, agents: { codex: { ...agent }, qodercli: { ...agent }, agy: { ...agent }, opencode: { ...agent }, dsh: { ...agent } }, maxParallelTotal: 1, timeouts: { totalMin: 1, idleMin: 1, networkMin: 0 } };
   await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
   await writeFile(path.join(directory, 'token'), token);
-  const store = new Store(path.join(directory, 'fleet.db'));
-  const bus = new Bus();
-  const service = new TaskService({ store, bus, config, adapters: id => id !== 'fake' ? getAdapter(id) : {
-    ...getAdapter('fake'), headless: input => ({ cmd: process.execPath, args: [path.join(root, 'test/fixtures/renew-agent.mjs')], stdin: input.brief }),
-  } });
-  const app = buildServer({ service, store, bus, token });
+
   let socket: Socket | undefined;
+  let stopBackend: () => Promise<void> = async () => {};
   const normalize = normalizer({ [repo]: '<repo>', [directory]: '<profile>' });
   try {
     for (const args of [['init', '-b', 'main'], ['config', '--local', 'user.name', 'Renew Fixture'], ['config', '--local', 'user.email', 'renew@example.invalid'], ['config', '--local', 'core.autocrlf', 'false']]) {
@@ -78,9 +209,32 @@ export async function captureNodeContract() {
     await writeFile(path.join(repo, 'README.md'), 'Renew baseline\n');
     assert.equal((await git(repo, ['add', 'README.md'])).code, 0);
     assert.equal((await git(repo, ['commit', '-m', 'Initialize renewal fixture'])).code, 0);
-    const base = await app.listen({ host: '127.0.0.1', port: 0 });
-    config.port = Number(new URL(base).port);
-    await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+
+    let base: string;
+    if (backend === 'node') {
+      const store = new Store(path.join(directory, 'fleet.db'));
+      const bus = new Bus();
+      const service = new TaskService({ store, bus, config, adapters: id => id !== 'fake' ? getAdapter(id) : {
+        ...getAdapter('fake'), headless: input => ({ cmd: process.execPath, args: [path.join(root, 'test/fixtures/renew-agent.mjs')], stdin: input.brief }),
+      } });
+      const app = buildServer({ service, store, bus, token });
+      stopBackend = async () => {
+        await service.close();
+        await app.close();
+        store.close();
+      };
+      base = await app.listen({ host: '127.0.0.1', port: 0 });
+      config.port = Number(new URL(base).port);
+      await writeFile(path.join(directory, 'fleet.config.json'), JSON.stringify(config));
+    } else {
+      const rust = await startRustCoreProcess({ directory, port: 0 });
+      base = rust.base;
+      stopBackend = async () => {
+        const code = await rust.stop(token);
+        assert.equal(code, 0, `agent-fleet-core.exe exited unexpectedly with code ${code}`);
+      };
+    }
+
     const http = async (route: string, body?: unknown, headers: Record<string, string> = { 'x-fleet-token': token }) => {
       const response = await fetch(`${base}${route}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15_000) });
       return { status: response.status, body: response.status === 204 ? null : await response.json() };
@@ -155,21 +309,37 @@ export async function captureNodeContract() {
     return { contract, directory };
   } finally {
     socket?.terminate();
-    await service.close();
-    await app.close();
-    store.close();
+    await stopBackend();
     if (previousDirectory === undefined) delete process.env.FLEET_DATA_DIR; else process.env.FLEET_DATA_DIR = previousDirectory;
   }
 }
 
+export async function captureNodeContract() {
+  return captureContract('node');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const { contract, directory } = await captureNodeContract();
-  const output = path.join(directory, 'contract-v1.json');
-  await writeFile(output, JSON.stringify(contract, null, 2) + '\n');
-  if (process.argv.includes('--write-reference')) {
-    assert(!existsSync(contractFile), 'Reference already exists; review changes explicitly instead of overwriting it');
-    await mkdir(path.dirname(contractFile), { recursive: true });
-    await writeFile(contractFile, JSON.stringify(contract, null, 2) + '\n');
-  } else assert.deepEqual(contract, JSON.parse(await readFile(contractFile, 'utf8')), 'Node contract drifted from the reviewed renewal baseline');
-  console.log(`RENEW CONTRACT OK: HTTP/WS, CLI exit codes, SQLite, retry/continue, merge snapshot; capture ${path.relative(root, output)}`);
+  const writeRef = process.argv.includes('--write-reference');
+  const backendArg = process.argv.find(arg => arg.startsWith('--backend='))?.slice('--backend='.length);
+  const targets: ContractBackend[] = writeRef
+    ? ['node']
+    : backendArg === 'node' || backendArg === 'rust'
+      ? [backendArg]
+      : ['node', 'rust'];
+  const reference = writeRef ? null : JSON.parse(await readFile(contractFile, 'utf8'));
+  const outputs: string[] = [];
+  for (const target of targets) {
+    const { contract, directory } = await captureContract(target);
+    const output = path.join(directory, 'contract-v1.json');
+    await writeFile(output, JSON.stringify(contract, null, 2) + '\n');
+    if (writeRef) {
+      assert(!existsSync(contractFile), 'Reference already exists; review changes explicitly instead of overwriting it');
+      await mkdir(path.dirname(contractFile), { recursive: true });
+      await writeFile(contractFile, JSON.stringify(contract, null, 2) + '\n');
+    } else {
+      assert.deepEqual(contract, reference, `${target} contract drifted from the reviewed renewal baseline`);
+    }
+    outputs.push(`${target}:${path.relative(root, output)}`);
+  }
+  console.log(`RENEW CONTRACT OK (${targets.join(',')}): HTTP/WS, CLI exit codes, SQLite, retry/continue, merge snapshot; capture ${outputs.join(', ')}`);
 }

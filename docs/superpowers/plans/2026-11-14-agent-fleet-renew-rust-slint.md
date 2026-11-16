@@ -1,14 +1,15 @@
 # Renew Agent Fleet bằng Rust + Slint
 
-Ngày: 14/11/2026 (cập nhật P0-B/P1: 15/11/2026). Trạng thái: **Đã hoàn tất và kiểm chứng P0-A (2.7.40), P0-B và P1 / Gate G1 (`AgentFleetSlint-0.1.2`); sẵn sàng bước sang P2**.
+Ngày: 14/11/2026 (cập nhật P3: 15/11/2026). Trạng thái: **Đã hoàn tất và kiểm chứng P0-A (2.7.40), P0-B, P1 / Gate G1 (`AgentFleetSlint-0.1.2`), P2 (`AgentFleetSlint-0.2.0`) và P3 — Lát cắt Rust core đầu tiên (`AgentFleetSlint-0.3.0` + `agent-fleet-core.exe`); còn P4–P6**.
 Baseline chức năng: **Agent Fleet Desktop 2.7.39**, gồm sửa lỗi cờ thinking Qoder.
 Điểm xuất phát: prototype Slint **0.1.0**, ship trong đợt 2.7.37.
 
 Theo dõi từng đợt tại [sổ triển khai](../../renew/README.md). P0-A có inventory do
 DeepSeek Harness chuẩn bị, fixture hợp đồng HTTP/WS/CLI/SQLite/Git chạy thật bằng fake agent,
 và Slint 0.1.1 đọc cùng fixture. Đợt P0-B và P1 (Slint **0.1.2**, Gate G1) đã hoàn thành đo baseline,
-khóa `contract-v2.json`, kiểm chứng `win_pty` (ConPTY + `JobGuard`), `term_session`, `dsh_bridge`
-(`56/56` test Medium IL) và số đo S1–S4 thực tế; chưa chuyển lõi SQLite/runner/API từ Node sang Rust (bắt đầu từ P2).
+khóa `contract-v2.json`, kiểm chứng `win_pty` (`JobGuard`), `term_session`, `dsh_bridge`
+và số đo S1–S4. Đợt P2 ([`AgentFleetSlint-0.2.0`](../../releases/slint-0.2.0.md)) đã hoàn thành UI
+native Jobs/Composer/Detail/Diff/Review/Terminal ConPTY đa tab/Settings kết nối backend Node qua HTTP/WS. Đợt P3 ([`2026-11-15-renew-p3-rust-core-slice.md`](2026-11-15-renew-p3-rust-core-slice.md), [`AgentFleetSlint-0.3.0`](../../releases/slint-0.3.0.md)) đã hoàn thành `agent-fleet-core.exe` (`core.lock`, `winsqlite3.dll`, JSONL store, Git/worktree, `TaskService` + `JobGuard` `fake` runner, HTTP/WS server), `109/109` test Rust + đối chứng `contract-v1.json` trên cả Node lẫn Rust và live `AgentFleetSlint --smoke`; còn port các agent thật và các trang/CLI còn lại ở P4–P6.
 
 ## 1. Mục tiêu và cách chuyển đổi
 
@@ -143,7 +144,7 @@ cam kết số agent. Cần cập nhật sau P1; không giả định làm song 
 | **P0 — Khóa baseline và hợp đồng** | Inventory UI/API/CLI; state machine từ `shared/types.ts`; SQLite/migration trong `server/store.ts`; event/usage từ `shared/`; đo baseline; mô tả DSH bridge; chuẩn bị fixture không chứa thông tin đăng nhập | Có ma trận chức năng bắt buộc, hợp đồng request/event/error/exit code, dữ liệu thử và cách đo lặp lại; chốt ranh giới Rust core/UI/DSH | 1–2 ngày |
 | **P1 — Terminal và process spike** | Nâng parser/grid trong preview; thử PTY Rust, ownership Windows Job Object; Unicode/IME, phím/mouse, clipboard, alternate screen, resize/reconnect, dòng dài; thử DSH bridge runtime | Gate G1 bên dưới đạt. Chưa đạt thì chưa mở rộng migration; giữ app cũ, ghi phương án xử lý trong phạm vi Slint | 3–5 ngày |
 | **P2 — UI native dùng được** | Shell/component/theme/preferences; Jobs và chi tiết, composer/model/thinking, terminal tabs; backend Node vẫn là nguồn dữ liệu; thay polling toàn bộ bằng event + đọc bù khi mất kết nối | Làm được tạo → theo dõi → retry/continue → check/diff → review → merge bằng UI Slint trên repo thử; dữ liệu rõ khi offline; có EXE alpha | 4–7 ngày |
-| **P3 — Lát cắt Rust core đầu tiên** | Profile/instance/auth, Store và event journal, Git/worktree, API tương thích; scheduler chạy fake adapter; chuyển contract test sang chạy với hai backend | CLI Node cũ và UI Slint chạy được luồng job đầy đủ trên core Rust với fake adapter; snapshot dữ liệu và trạng thái khớp; không chạy hai writer cùng profile | 5–8 ngày |
+| **P3 — Lát cắt Rust core đầu tiên** *(Xong `0.3.0`)* | Profile/instance/auth, Store và event journal, Git/worktree, API tương thích; scheduler chạy fake adapter; chuyển contract test sang chạy với hai backend | CLI Node cũ và UI Slint chạy được luồng job đầy đủ trên core Rust với fake adapter; snapshot dữ liệu và trạng thái khớp; không chạy hai writer cùng profile | 5–8 ngày |
 | **P4 — Runner và agent thật** | Port `runner.ts`, `process.ts`, adapters; model/thinking, permission/check/timeout/network watchdog, takeover/resume; Codex RPC, Qoder probes, AGY print, OpenCode lifecycle, DSH bridge; usage/giá/review | Parity Gate G2: fixtures và trường hợp lỗi pass; smoke agent thật được cho phép; stop/crash không để sót cây tiến trình hoặc gửi lại prompt ngoài ý muốn | 8–14 ngày |
 | **P5 — Hoàn thiện sản phẩm** | Dashboard/Agent CLI/Usage/Resources/Eval/Connections/Guide; model/prices; CLI Rust; giảm copy/alloc/queue; chọn renderer theo số đo | Ma trận bắt buộc hoàn tất; CLI tương thích JSON/exit code; đo cùng workload đạt mục tiêu đã chốt; accessibility/EN-VI/theme đầy đủ | 4–7 ngày |
 | **P6 — Dữ liệu và phát hành thay thế** | Import có backup, kiểm thử upgrade/downgrade, diagnostic/repair, portable package, dependency notices, máy sạch và chạy thử dài | Gate G3 đạt; phát hành native riêng trước, chuyển mặc định có chủ đích; rollback được theo mục 8 | 3–5 ngày |
