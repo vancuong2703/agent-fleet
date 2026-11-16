@@ -1,8 +1,7 @@
-//! Task service, FIFO scheduler, crash recovery, and fake-agent JobGuard runner (Worker C).
+//! Task service, FIFO scheduler, real runner lifecycle, and quota recovery.
 
 use serde_json::Value;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,9 +9,21 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::core::store::{
-    CreatePlanInput, CreateRunInput, CreateTaskInput, ModelUsageDelta, RunPatch, Store, TaskPatch,
+    CreatePlanInput, CreateRunInput, CreateTaskInput, RunPatch, Store, TaskPatch,
 };
-use crate::core::worktree;
+use crate::core::adapters::{self, AgentAdapter, HeadlessInput};
+use crate::core::adapters::fake::FakeAdapter;
+use crate::core::adapters::metadata::{
+    is_reasoning_level, is_valid_model_id, apply_model_arg, apply_reasoning_arg,
+    configured_model, reported_concrete_model, with_metadata,
+};
+use crate::core::adapters::permissions::{
+    validate_command_options, validate_allowed_read_dirs, validate_agent_command_policy,
+    agy_command_args, dsh_command_args, has_dsh_full_access, CommandArgs, CommandOptions,
+};
+use crate::core::process::{is_alive, process_image, kill_tree};
+use crate::core::runner::{RunAttemptContext, RunAttemptInput, RunnerTimeouts, run_attempt};
+use crate::core::{quota, token_meter, usage, worktree};
 use crate::core::{new_id, now_ms, CoreBus, CorePaths, FleetConfig, FleetError};
 use crate::protocol::{
     AgentInfo, BusMsg, MergeResult, Plan, ReasoningOptions, Run, Task, TaskDiffResponse, TaskResult,
@@ -72,83 +83,23 @@ pub struct TaskService {
     weak_self: Mutex<Option<std::sync::Weak<TaskService>>>,
     worktree_guards: Arc<Mutex<Vec<(u64, Arc<dyn Fn(&str) + Send + Sync>)>>>,
     next_guard_id: Arc<AtomicU64>,
+    quota_timers: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pending_samples: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    codex_snapshot: Arc<Mutex<Option<QuotaSnapshot>>>,
 }
 
-#[repr(C)]
-struct WinSystemTime {
-    w_year: u16,
-    w_month: u16,
-    w_day_of_week: u16,
-    w_day: u16,
-    w_hour: u16,
-    w_minute: u16,
-    w_second: u16,
-    w_milliseconds: u16,
+#[derive(Clone)]
+struct QuotaSnapshot {
+    at: u64,
+    windows: Vec<quota::QuotaWindow>,
 }
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut c_void;
-    fn TerminateProcess(hProcess: *mut c_void, uExitCode: u32) -> i32;
-    fn QueryFullProcessImageNameW(
-        hProcess: *mut c_void,
-        dwFlags: u32,
-        lpExeName: *mut u16,
-        lpdwSize: *mut u32,
-    ) -> i32;
-    fn CloseHandle(hObject: *mut c_void) -> i32;
-    fn GetLocalTime(lpSystemTime: *mut WinSystemTime);
-}
-
-fn local_usage_day() -> String {
-    let mut st = WinSystemTime {
-        w_year: 0,
-        w_month: 0,
-        w_day_of_week: 0,
-        w_day: 0,
-        w_hour: 0,
-        w_minute: 0,
-        w_second: 0,
-        w_milliseconds: 0,
-    };
-    unsafe {
-        GetLocalTime(&mut st);
-    }
-    format!("{:04}-{:02}-{:02}", st.w_year, st.w_month, st.w_day)
-}
-
-const PROCESS_TERMINATE: u32 = 0x0001;
-const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-
-fn get_process_image_name(pid: u32) -> Option<String> {
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if handle.is_null() {
-        return None;
-    }
-    let mut buffer = [0u16; 1024];
-    let mut size = buffer.len() as u32;
-    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
-    unsafe {
-        CloseHandle(handle);
-    }
-    if ok == 0 || size == 0 {
-        return None;
-    }
-    let full = String::from_utf16_lossy(&buffer[..size as usize]);
-    Path::new(&full)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-}
-
-fn kill_pid(pid: u32) {
-    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-    if !handle.is_null() {
-        unsafe {
-            TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
+fn budget_brief(agent: &str, args: &[String], minutes: f64, text: &str) -> String {
+    if agent == "fake" { return text.to_string(); }
+    let guidance = if agent == "dsh" && !has_dsh_full_access(args) {
+        " Windows workspace-write sandbox (escalation disabled): edit inside the worktree via file tools; linked worktree .git/ sits outside and Node/Vite named pipes (e.g. vitest) fail with spawn EPERM — do not run git add/commit or vitest here, write your commit message to .fleet/commit-message.txt (UTF-8), and Fleet will commit and run the check command outside the sandbox when done."
+    } else { "" };
+    format!("Time budget: at most {minutes} minutes for this attempt.{guidance}\n\n{text}")
 }
 
 fn normalize_repo_path(repo_path: &str) -> PathBuf {
@@ -179,22 +130,8 @@ fn normalize_repo_path(repo_path: &str) -> PathBuf {
 }
 
 fn assert_model_id(model: Option<&str>) -> Result<(), FleetError> {
-    if let Some(m) = model {
-        if m.is_empty() || m.len() > 200 {
-            return Err(FleetError::bad_request("Invalid model id"));
-        }
-        let mut chars = m.chars();
-        let first = chars.next().unwrap();
-        if !first.is_ascii_alphanumeric() {
-            return Err(FleetError::bad_request("Invalid model id"));
-        }
-        for c in chars {
-            if !c.is_ascii_alphanumeric()
-                && !matches!(c, '.' | '_' | ':' | '/' | '#' | '@' | '+' | '-')
-            {
-                return Err(FleetError::bad_request("Invalid model id"));
-            }
-        }
+    if model.is_some_and(|m| !is_valid_model_id(m)) {
+        return Err(FleetError::bad_request("Invalid model id"));
     }
     Ok(())
 }
@@ -208,144 +145,6 @@ fn assert_timeout_min(timeout: Option<Option<f64>>) -> Result<(), FleetError> {
         }
     }
     Ok(())
-}
-
-fn validate_command_options(
-    command_policy: Option<&str>,
-    allowed_commands: Option<&[String]>,
-    allowed_read_dirs: Option<&[String]>,
-) -> Result<(), FleetError> {
-    if let Some(policy) = command_policy {
-        if !matches!(policy, "ask" | "check-only" | "auto") {
-            return Err(FleetError::bad_request("Invalid command policy"));
-        }
-    }
-    if let Some(cmds) = allowed_commands {
-        if cmds.len() > 64 {
-            return Err(FleetError::bad_request(
-                "Allowed commands must be up to 64 nonempty single-line commands",
-            ));
-        }
-        for cmd in cmds {
-            let trimmed = cmd.trim();
-            if trimmed.is_empty()
-                || cmd.len() > 2000
-                || cmd.contains('\r')
-                || cmd.contains('\n')
-                || cmd.contains('\0')
-            {
-                return Err(FleetError::bad_request(
-                    "Allowed commands must be up to 64 nonempty single-line commands",
-                ));
-            }
-        }
-    }
-    if let Some(dirs) = allowed_read_dirs {
-        validate_allowed_read_dirs(dirs)?;
-    }
-    Ok(())
-}
-
-fn validate_allowed_read_dirs(dirs: &[String]) -> Result<Vec<String>, FleetError> {
-    if dirs.len() > 64 {
-        return Err(FleetError::bad_request(
-            "Allowed read directories must be up to 64 paths",
-        ));
-    }
-    let mut allowed = Vec::new();
-    for dir in dirs {
-        let trimmed = dir.trim();
-        if trimmed.is_empty()
-            || dir.len() > 2000
-            || dir
-                .chars()
-                .any(|c| matches!(c, '\r' | '\n' | '\0' | '(' | ')' | '[' | ']'))
-        {
-            return Err(FleetError::bad_request(
-                "Allowed read directories must be up to 64 nonempty single-line paths",
-            ));
-        }
-        if !allowed.contains(&trimmed.to_string()) {
-            allowed.push(trimmed.to_string());
-        }
-    }
-    Ok(allowed)
-}
-
-fn validate_agent_command_policy(
-    agent: &str,
-    command_policy: Option<&str>,
-    allowed_commands: Option<&[String]>,
-    allowed_read_dirs: &[String],
-) -> Result<(), FleetError> {
-    if agent == "agy" {
-        return Ok(());
-    }
-    if !allowed_read_dirs.is_empty() {
-        return Err(FleetError::bad_request(
-            "Extra read directories are currently supported by AGY only",
-        ));
-    }
-    if agent == "dsh" {
-        let has_allowed_commands = allowed_commands.is_some_and(|c| !c.is_empty());
-        if command_policy == Some("check-only") || has_allowed_commands {
-            return Err(FleetError::bad_request(
-                "DSH supports ask and auto command policies without explicit allowlists",
-            ));
-        }
-        return Ok(());
-    }
-    let policy_not_ask = command_policy.is_some_and(|p| p != "ask");
-    let has_allowed_commands = allowed_commands.is_some_and(|c| !c.is_empty());
-    if policy_not_ask || has_allowed_commands {
-        return Err(FleetError::bad_request(
-            "Command approval policies are supported by AGY and DSH only",
-        ));
-    }
-    Ok(())
-}
-
-fn is_reasoning_level(value: &str) -> bool {
-    matches!(
-        value,
-        "off" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
-    )
-}
-
-fn extract_scenario(brief: &str) -> String {
-    if let Some(start) = brief.find("[[") {
-        if let Some(end) = brief[start + 2..].find("]]") {
-            let sc = &brief[start + 2..start + 2 + end];
-            if !sc.contains('\r') && !sc.contains('\n') && !sc.is_empty() {
-                return sc.to_string();
-            }
-        }
-    }
-    "success".to_string()
-}
-
-fn run_check_command(check_cmd: &str, cwd: &str) -> (bool, String) {
-    use std::os::windows::process::CommandExt;
-    let mut cmd = std::process::Command::new("cmd.exe");
-    cmd.args(["/d", "/s", "/c", &format!("\"{check_cmd}\"")]);
-    cmd.current_dir(cwd);
-    cmd.stdin(std::process::Stdio::null());
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::piped());
-    cmd.creation_flags(0x0800_0000);
-
-    match cmd.output() {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let mut combined = format!("{stdout}{stderr}");
-            if combined.len() > 20_000 {
-                combined.truncate(20_000);
-            }
-            (out.status.success(), combined)
-        }
-        Err(e) => (false, format!("Execution failed: {e}")),
-    }
 }
 
 impl TaskService {
@@ -368,6 +167,9 @@ impl TaskService {
             weak_self: Mutex::new(None),
             worktree_guards: Arc::new(Mutex::new(Vec::new())),
             next_guard_id: Arc::new(AtomicU64::new(1)),
+            quota_timers: Arc::new(Mutex::new(HashMap::new())),
+            pending_samples: Arc::new(Mutex::new(Vec::new())),
+            codex_snapshot: Arc::new(Mutex::new(None)),
         });
         *svc.weak_self.lock().unwrap() = Some(Arc::downgrade(&svc));
         svc
@@ -589,28 +391,29 @@ impl TaskService {
     }
 
     fn available(&self, agent: &str) -> Result<(), FleetError> {
-        if agent == "fake" {
-            if self.resolve_fake_agent_script().is_none() {
-                return Err(FleetError::agent_unavailable("fake-agent script not found"));
-            }
-            return Ok(());
+        if agent == "fake" { return Ok(()); }
+        let config = self.effective_config();
+        let cfg = config.agents.get(agent).cloned().unwrap_or_default();
+        if cfg.bin.as_deref().is_none_or(|b| b.trim().is_empty()) {
+            return Err(FleetError::agent_unavailable(format!("Agent {agent} has no executable")));
         }
-        let cfg = self.config.agents.get(agent);
-        let bin = cfg.and_then(|c| c.bin.as_deref());
-        match bin {
-            Some(bin_path) => {
-                if Path::new(bin_path).is_file() {
-                    Ok(())
-                } else {
-                    Err(FleetError::agent_unavailable(format!(
-                        "Agent {agent} is unavailable"
-                    )))
-                }
-            }
-            None => Err(FleetError::agent_unavailable(format!(
-                "Agent {agent} has no executable"
-            ))),
+        let detect = adapters::get_adapter(agent).detect(&cfg);
+        if !detect.ok {
+            return Err(FleetError::agent_unavailable(detect.reason.unwrap_or_else(|| format!("Agent {agent} is unavailable"))));
         }
+        Ok(())
+    }
+
+    fn verify_model(&self, agent: &str, model: Option<&str>, inherited: bool) -> Result<bool, FleetError> {
+        let Some(m) = model.filter(|_| agent != "fake") else { return Ok(false); };
+        let config = self.effective_config();
+        let bin = config.agents.get(agent).and_then(|cfg| cfg.bin.as_deref()).unwrap_or("");
+        let list = usage::list_agent_models(&self.paths, agent, bin, false, now_ms());
+        let route = if matches!(agent, "dsh" | "opencode") { m.split('#').next().unwrap_or(m) } else { m };
+        if list.verified && !list.ids.iter().any(|id| id.id == route || id.id == m) && !inherited {
+            return Err(FleetError::bad_request("Model is not in the verified list"));
+        }
+        Ok(list.verified)
     }
 
     fn verify_reasoning(
@@ -630,7 +433,7 @@ impl TaskService {
         if inherited && opts.levels.is_empty() {
             return Ok(());
         }
-        if !opts.levels.is_empty() && !opts.levels.iter().any(|l| l == effort) {
+        if !opts.levels.iter().any(|l| l == effort) {
             return Err(FleetError::bad_request(
                 "Thinking level is not supported by the selected model",
             ));
@@ -656,8 +459,9 @@ impl TaskService {
             .ok_or_else(|| FleetError::invalid_state("Task has no run"))
     }
 
-    fn append_event(&self, run_id: &str, event: Value) -> Result<(), FleetError> {
+    fn append_event(&self, run_id: &str, event: Value) -> Result<u64, FleetError> {
         let stored = self.store.append_event(run_id, event)?;
+        let ts = stored.ts;
         let run = self
             .store
             .get_run(run_id)?
@@ -666,7 +470,7 @@ impl TaskService {
             task_id: run.task_id,
             stored,
         });
-        Ok(())
+        Ok(ts)
     }
 
     fn update_task(&self, id: &str, patch: TaskPatch) -> Result<Task, FleetError> {
@@ -699,30 +503,18 @@ impl TaskService {
     }
 
     fn owns_pid(&self, run: &Run) -> bool {
-        let Some(pid) = run.pid else {
-            return false;
-        };
-        let Some(image) = get_process_image_name(pid as u32) else {
-            return false;
-        };
-        if run.agent == "fake" || run.agent == "dsh" {
-            if image == "node.exe" {
-                return true;
-            }
+        let Some(image) = run.pid.and_then(|pid| process_image(pid as u32)) else { return false; };
+        if run.agent == "fake" && image == "node.exe" { return true; }
+        if run.agent == "dsh" {
+            let current = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+            if image == "node.exe" || current.as_deref() == Some(image.as_str()) { return true; }
         }
-        if let Some(cfg) = self.config.agents.get(&run.agent) {
-            if let Some(bin) = cfg.bin.as_deref() {
-                if let Some(name) = Path::new(bin).file_name().and_then(|s| s.to_str()) {
-                    if image == name.to_ascii_lowercase() {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        self.effective_config().agents.get(&run.agent).and_then(|cfg| cfg.bin.as_deref())
+            .and_then(|bin| Path::new(bin).file_name()).is_some_and(|name| image == name.to_string_lossy().to_lowercase())
     }
 
     fn stop_attempt(&self, task: &Task) -> Result<(), FleetError> {
+        self.clear_quota_timer(&task.id);
         let run = self.latest(&task.id)?;
         let attempt = {
             let guard = self.active_attempts.lock().unwrap();
@@ -741,8 +533,8 @@ impl TaskService {
         } else {
             if run.status == "running" && run.pid.is_some() {
                 let pid = run.pid.unwrap() as u32;
-                if crate::win_pty::is_pid_alive(pid) {
-                    kill_pid(pid);
+                if is_alive(pid) {
+                    let _ = kill_tree(pid);
                 }
             }
             self.finish(&run, RunPatch {
@@ -801,8 +593,132 @@ impl TaskService {
                 "status": updated_run.status,
             }),
         )?;
-
+        if latest.id == run.id && updated_run.retry_on_quota == Some(true) && self.task(&task.id)?.status == "quota" {
+            self.arm_quota_timer(&task, &updated_run);
+        }
         Ok(())
+    }
+
+    fn clear_quota_timer(&self, task_id: &str) {
+        if let Some(cancel) = self.quota_timers.lock().unwrap().remove(task_id) {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn arm_quota_timer(&self, task: &Task, run: &Run) {
+        const MAX_DELAY: u64 = 12 * 3_600_000;
+        let now = now_ms();
+        let Some(reset_at) = run.quota_reset_at.filter(|at| *at <= now.saturating_add(MAX_DELAY)) else { return; };
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut timers = self.quota_timers.lock().unwrap();
+            if self.closed.load(Ordering::SeqCst) { return; }
+            if let Some(old) = timers.insert(task.id.clone(), cancel.clone()) { old.store(true, Ordering::SeqCst); }
+        }
+        let delay = (reset_at.saturating_sub(now).saturating_add(1000)).clamp(50, MAX_DELAY);
+        let weak = self.weak_self.lock().unwrap().clone();
+        let closed = self.closed.clone();
+        let task_id = task.id.clone();
+        let run_id = run.id.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(delay);
+            loop {
+                if cancel.load(Ordering::SeqCst) || closed.load(Ordering::SeqCst) { return; }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() { break; }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            if let Some(service) = weak.and_then(|w| w.upgrade()) {
+                let _ = service.retry_inner(&task_id, RetryTaskOptions {
+                    note: "Tự động chạy lại sau khi reset hạn mức".into(), ..Default::default()
+                }, Some((&run_id, &cancel)));
+                let mut timers = service.quota_timers.lock().unwrap();
+                if timers.get(&task_id).is_some_and(|flag| Arc::ptr_eq(flag, &cancel)) { timers.remove(&task_id); }
+            }
+        });
+    }
+
+    fn quota_snapshot(paths: &CorePaths, agent: &str, bin: &str) -> Option<QuotaSnapshot> {
+        let at = now_ms();
+        let windows = if agent == "agy" {
+            let version = quota::agy_version(bin);
+            quota::agy_status_reports(bin, paths, &version, true).into_iter().filter(|report| report.ok)
+                .flat_map(|report| quota::parse_agy_status(&report.stdout)).collect::<Vec<_>>()
+        } else {
+            let report = quota::codex_status(bin);
+            if report.ok { quota::parse_codex_status(&report.stdout) } else { vec![] }
+        };
+        (!windows.is_empty()).then_some(QuotaSnapshot { at, windows })
+    }
+
+    fn sample_quota(&self, run: &Run, bin: &str, before: Option<QuotaSnapshot>, aborted: &AtomicBool) -> Result<(), FleetError> {
+        let Some(started_at) = run.started_at else { return Ok(()); };
+        let Some(ended_at) = run.ended_at else { return Ok(()); };
+        if aborted.load(Ordering::SeqCst) { return Ok(()); }
+        let rollout = if run.agent == "codex" {
+            run.session_id.as_deref().and_then(|id| crate::core::resolve_codex_home()
+                .and_then(|home| quota::read_codex_rollout(id, &home.join("sessions"))))
+        } else { None };
+        let windows = if let Some(rollout) = rollout {
+            rollout.into_iter().map(|w| quota::QuotaWindowInput {
+                group: "Codex".into(), window: w.window, before_used_pct: w.before_used_pct,
+                after_used_pct: w.after_used_pct, before_at: w.before_at, after_at: w.after_at, reset_at: w.reset_at,
+            }).collect::<Vec<_>>()
+        } else {
+            let after = Self::quota_snapshot(&self.paths, &run.agent, bin);
+            if run.agent == "codex" { *self.codex_snapshot.lock().unwrap() = after.clone(); }
+            // A first fallback is a baseline only; never fabricate a delta.
+            let (Some(before), Some(after)) = (before, after) else { return Ok(()); };
+            after.windows.iter().filter(|end| matches!(end.window.as_str(), "5h" | "week")).filter_map(|end| {
+                let start = before.windows.iter().find(|start| start.group == end.group && start.window == end.window)?;
+                Some(quota::QuotaWindowInput {
+                    group: end.group.clone(), window: end.window.clone(), before_used_pct: 100.0 - start.remaining_pct?,
+                    after_used_pct: 100.0 - end.remaining_pct?, before_at: before.at, after_at: after.at,
+                    reset_at: start.reset_at.as_deref().or(end.reset_at.as_deref()).and_then(quota::parse_timestamp),
+                })
+            }).collect()
+        };
+        if aborted.load(Ordering::SeqCst) { return Ok(()); }
+        let all_rows = self.store.list_model_usage(None, None)?;
+        let tokens = |id: &str| all_rows.iter().filter(|row| row.run_id == id)
+            .map(|row| row.input_tokens.unwrap_or(0).saturating_add(row.output_tokens.unwrap_or(0)))
+            .fold(0u64, u64::saturating_add);
+        let overlapping_tokens = self.store.list_runs(None, None)?.iter().filter(|other|
+            other.id != run.id && other.agent == run.agent && other.started_at.is_some_and(|at| at <= ended_at)
+                && other.ended_at.unwrap_or(ended_at) >= started_at)
+            .map(|other| tokens(&other.id)).fold(0u64, u64::saturating_add);
+        let rows = all_rows.iter().filter(|row| row.run_id == run.id).collect::<Vec<_>>();
+        let history = self.store.list_quota_samples(&run.agent, ended_at.saturating_sub(30 * 86_400_000))?;
+        let group = |model: &str| {
+            let name = model.to_ascii_lowercase();
+            if name.contains("argon") { "GEMINI 4 ARGON".to_string() }
+            else if name.contains("claude") || name.contains("gpt") { "CLAUDE AND GPT MODELS".to_string() }
+            else if name.contains("gemini") { "GEMINI MODELS".to_string() } else { model.to_string() }
+        };
+        for row in &rows {
+            let tokens = row.input_tokens.unwrap_or(0).saturating_add(row.output_tokens.unwrap_or(0));
+            if tokens == 0 { continue; }
+            let same_group_tokens = rows.iter().filter(|other| other.model != row.model
+                && (run.agent == "codex" || group(&other.model) == group(&row.model)))
+                .map(|other| other.input_tokens.unwrap_or(0).saturating_add(other.output_tokens.unwrap_or(0)))
+                .fold(0u64, u64::saturating_add);
+            let input = quota::QuotaSamplingInput {
+                run_id: run.id.clone(), agent: run.agent.clone(), model: row.model.clone(), tokens,
+                started_at, ended_at, overlapping_tokens: overlapping_tokens.saturating_add(same_group_tokens),
+                windows: windows.iter().filter(|w| run.agent == "codex" || w.group == group(&row.model) || w.group == row.model).cloned().collect(),
+                history: history.clone(),
+            };
+            for sample in quota::build_quota_samples(&input) { self.store.add_quota_sample(sample)?; }
+        }
+        Ok(())
+    }
+
+    pub fn settle_quota_samples(&self) {
+        loop {
+            let batch = std::mem::take(&mut *self.pending_samples.lock().unwrap());
+            if batch.is_empty() { break; }
+            for handle in batch { let _ = handle.join(); }
+        }
     }
 
     fn execute_run(
@@ -811,434 +727,161 @@ impl TaskService {
         task: &Task,
         attempt: &ActiveAttempt,
     ) -> Result<(), FleetError> {
-        let brief_file = self.paths.brief_file(&run.id);
-        let _ = fs::write(&brief_file, &run.brief);
-
-        let _ = self.append_event(
-            &run.id,
-            serde_json::json!({ "kind": "status", "status": "running" }),
-        );
-        if run.model.is_some() {
-            let _ = self.append_event(
-                &run.id,
-                serde_json::json!({
-                    "kind": "model",
-                    "model": run.model,
-                    "source": "configured"
-                }),
-            );
-        }
-
-        let scenario = extract_scenario(&run.brief);
-        let node_bin = self.resolve_node_bin();
-        let script = self
-            .resolve_fake_agent_script()
-            .unwrap_or_else(|| PathBuf::from("fake-agent.mjs"));
-
-        let job = crate::win_pty::JobGuard::new_kill_on_close()
-            .map_err(|e| FleetError::internal(format!("CreateJobObject failed: {e}")))?;
-
-        use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new(&node_bin);
-        cmd.arg(&script);
-        cmd.arg(&scenario);
-        cmd.current_dir(&task.worktree_path);
-        cmd.stdin(std::process::Stdio::piped());
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-        cmd.creation_flags(0x0800_0000);
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| FleetError::internal(format!("Failed to spawn child: {e}")))?;
-        let pid = child.id();
-        let _ = job.assign_pid(pid);
-        *attempt.job.lock().unwrap() = Some(job);
-
-        let started_at = now_ms();
-        self.update_run(
-            &run.id,
-            RunPatch {
-                pid: Some(Some(pid as u64)),
-                started_at: Some(Some(started_at)),
-                status: Some("running".to_string()),
-                ..Default::default()
-            },
-        )?;
-        self.update_task(
-            &task.id,
-            TaskPatch {
-                status: Some("running".to_string()),
-                finished_at: Some(None),
-                ..Default::default()
-            },
-        )?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(run.brief.as_bytes());
-            let _ = stdin.flush();
-            drop(stdin);
-        }
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-
-        if let Some(stdout) = stdout {
-            let tx_out = tx.clone();
-            std::thread::spawn(move || {
-                use std::io::{BufRead, BufReader};
-                let reader = BufReader::new(stdout);
-                for line in reader.lines().map_while(Result::ok) {
-                    let _ = tx_out.send((line, "stdout"));
-                }
-            });
-        }
-
-        if let Some(stderr) = stderr {
-            let tx_err = tx.clone();
-            std::thread::spawn(move || {
-                use std::io::{BufRead, BufReader};
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    let _ = tx_err.send((line, "stderr"));
-                }
-            });
-        }
-        drop(tx);
-
-        let total_timeout = Duration::from_secs_f64(
-            (run.timeout_min.unwrap_or(self.config.timeouts.total_min) * 60.0).max(0.1),
-        );
-        let idle_timeout =
-            Duration::from_secs_f64((self.config.timeouts.idle_min * 60.0).max(0.1));
-        let start_instant = Instant::now();
-        let mut last_activity = Instant::now();
-
-        let mut has_usage = false;
-        let mut total_input_tokens: Option<u64> = None;
-        let mut total_output_tokens: Option<u64> = None;
-        let mut total_cost_usd: Option<f64> = None;
-        let mut session_id: Option<String> = None;
-        let mut final_message: Option<String> = None;
-        let mut last_error_category: Option<String> = None;
-        let mut timed_out = false;
-        let mut interrupted = false;
-
-        loop {
-            if attempt.aborted.load(Ordering::SeqCst) {
-                interrupted = true;
-                if let Some(job) = attempt.job.lock().unwrap().as_ref() {
-                    let _ = job.terminate(1);
-                }
-                break;
-            }
-
-            if start_instant.elapsed() >= total_timeout || last_activity.elapsed() >= idle_timeout {
-                timed_out = true;
-                if let Some(job) = attempt.job.lock().unwrap().as_ref() {
-                    let _ = job.terminate(1);
-                }
-                break;
-            }
-
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok((line, stream)) => {
-                    last_activity = Instant::now();
-                    let parsed: Result<Value, _> = serde_json::from_str(&line);
-                    match parsed {
-                        Ok(val) if val.is_object() => {
-                            let type_str = val["type"].as_str().unwrap_or("");
-                            match type_str {
-                                "message" => {
-                                    let text = val["text"].as_str().unwrap_or("");
-                                    final_message = Some(text.to_string());
-                                    let _ = self.append_event(
-                                        &run.id,
-                                        serde_json::json!({
-                                            "kind": "message",
-                                            "text": text,
-                                        }),
-                                    );
-                                }
-                                "command" => {
-                                    let mut ev = serde_json::json!({
-                                        "kind": "command",
-                                        "cmd": val["cmd"].as_str().unwrap_or(""),
-                                    });
-                                    if let Some(code) = val["exitCode"].as_i64() {
-                                        ev.as_object_mut()
-                                            .unwrap()
-                                            .insert("exitCode".into(), Value::from(code));
-                                    }
-                                    if let Some(out) = val["output"].as_str() {
-                                        ev.as_object_mut()
-                                            .unwrap()
-                                            .insert("output".into(), Value::from(out));
-                                    }
-                                    let _ = self.append_event(&run.id, ev);
-                                }
-                                "edit" => {
-                                    let mut ev = serde_json::json!({
-                                        "kind": "file_edit",
-                                        "path": val["path"].as_str().unwrap_or(""),
-                                    });
-                                    if let Some(a) = val["added"].as_u64() {
-                                        ev.as_object_mut()
-                                            .unwrap()
-                                            .insert("added".into(), Value::from(a));
-                                    }
-                                    if let Some(r) = val["removed"].as_u64() {
-                                        ev.as_object_mut()
-                                            .unwrap()
-                                            .insert("removed".into(), Value::from(r));
-                                    }
-                                    let _ = self.append_event(&run.id, ev);
-                                }
-                                "usage" => {
-                                    has_usage = true;
-                                    let mut ev = serde_json::json!({ "kind": "usage" });
-                                    let obj = ev.as_object_mut().unwrap();
-                                    let inp = val["inputTokens"].as_u64();
-                                    if let Some(v) = inp {
-                                        obj.insert("inputTokens".into(), Value::from(v));
-                                        total_input_tokens =
-                                            Some(total_input_tokens.unwrap_or(0) + v);
-                                    }
-                                    let cached = val["cachedInputTokens"].as_u64();
-                                    if let Some(v) = cached {
-                                        obj.insert("cachedInputTokens".into(), Value::from(v));
-                                    }
-                                    let out = val["outputTokens"].as_u64();
-                                    if let Some(v) = out {
-                                        obj.insert("outputTokens".into(), Value::from(v));
-                                        total_output_tokens =
-                                            Some(total_output_tokens.unwrap_or(0) + v);
-                                    }
-                                    let reasoning = val["reasoningTokens"].as_u64();
-                                    if let Some(v) = reasoning {
-                                        obj.insert("reasoningTokens".into(), Value::from(v));
-                                    }
-                                    if let Some(cost) = val["costUsd"].as_f64() {
-                                        obj.insert("costUsd".into(), Value::from(cost));
-                                        total_cost_usd =
-                                            Some(total_cost_usd.unwrap_or(0.0) + cost);
-                                    }
-                                    let credits = val["credits"]
-                                        .as_f64()
-                                        .filter(|c| c.is_finite() && *c >= 0.0);
-                                    let _ = self.append_event(&run.id, ev);
-                                    if inp.is_some()
-                                        || cached.is_some()
-                                        || out.is_some()
-                                        || reasoning.is_some()
-                                        || credits.is_some()
-                                    {
-                                        let model_name = val["model"]
-                                            .as_str()
-                                            .filter(|s| !s.trim().is_empty())
-                                            .unwrap_or("unknown")
-                                            .to_string();
-                                        let token_source = val["tokenSource"]
-                                            .as_str()
-                                            .filter(|s| matches!(*s, "reported" | "measured"))
-                                            .unwrap_or("reported")
-                                            .to_string();
-                                        let delta = ModelUsageDelta {
-                                            run_id: run.id.clone(),
-                                            task_id: task.id.clone(),
-                                            agent: run.agent.clone(),
-                                            model: model_name,
-                                            provider: val["provider"].as_str().map(str::to_string),
-                                            day: local_usage_day(),
-                                            input_tokens: inp,
-                                            cached_input_tokens: cached,
-                                            output_tokens: out,
-                                            reasoning_tokens: reasoning,
-                                            token_source,
-                                            credits,
-                                            billable: val["billable"].as_bool(),
-                                            credit_source: credits.map(|_| "reported".to_string()),
-                                        };
-                                        if let Ok(row) = self.store.add_model_usage(delta) {
-                                            self.bus.emit(BusMsg::ModelUsage {
-                                                task_id: task.id.clone(),
-                                                row,
-                                            });
-                                        }
-                                    }
-                                }
-                                "session" => {
-                                    if let Some(id) = val["id"].as_str() {
-                                        session_id = Some(id.to_string());
-                                        let _ = self.append_event(
-                                            &run.id,
-                                            serde_json::json!({
-                                                "kind": "session",
-                                                "id": id,
-                                            }),
-                                        );
-                                    }
-                                }
-                                "error" => {
-                                    let text = val["text"].as_str().unwrap_or("");
-                                    let cat = if let Some(c) = val["category"].as_str() {
-                                        if matches!(c, "quota" | "auth" | "agent" | "system") {
-                                            c.to_string()
-                                        } else if text.to_lowercase().contains("rate limit") {
-                                            "quota".to_string()
-                                        } else {
-                                            "agent".to_string()
-                                        }
-                                    } else if text.to_lowercase().contains("rate limit") {
-                                        "quota".to_string()
-                                    } else {
-                                        "agent".to_string()
-                                    };
-                                    last_error_category = Some(cat.clone());
-                                    let _ = self.append_event(
-                                        &run.id,
-                                        serde_json::json!({
-                                            "kind": "error",
-                                            "category": cat,
-                                            "text": text,
-                                        }),
-                                    );
-                                }
-                                _ => {
-                                    let _ = self.append_event(
-                                        &run.id,
-                                        serde_json::json!({
-                                            "kind": "raw",
-                                            "stream": stream,
-                                            "text": line,
-                                        }),
-                                    );
-                                }
-                            }
-                        }
-                        _ => {
-                            let _ = self.append_event(
-                                &run.id,
-                                serde_json::json!({
-                                    "kind": "raw",
-                                    "stream": stream,
-                                    "text": line,
-                                }),
-                            );
-                        }
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Ok(Some(_)) = child.try_wait() {
-                        while let Ok((line, stream)) = rx.try_recv() {
-                            let _ = self.append_event(
-                                &run.id,
-                                serde_json::json!({
-                                    "kind": "raw",
-                                    "stream": stream,
-                                    "text": line,
-                                }),
-                            );
-                        }
-                        break;
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    break;
-                }
-            }
-        }
-
-        let exit_status = child.wait().ok();
-        let exit_code = exit_status.and_then(|s| s.code().map(|c| c as i64));
-
-        let outcome_status = if interrupted || attempt.aborted.load(Ordering::SeqCst) {
-            "interrupted"
-        } else if timed_out {
-            "timeout"
-        } else if exit_code != Some(0) || last_error_category.is_some() {
-            "failed"
-        } else {
-            "done"
+        let effective_cfg = self.effective_config();
+        let cfg = effective_cfg.agents.get(&run.agent).cloned().unwrap_or_default();
+        let node_bin = self.resolve_node_bin().to_string_lossy().into_owned();
+        let bin = if run.agent == "fake" { node_bin.as_str() } else { cfg.bin.as_deref().unwrap_or("") };
+        let args = apply_model_arg(&cfg.extra_args, run.model.as_deref())?;
+        let args = apply_reasoning_arg(&run.agent, &args, run.reasoning_effort.as_deref(), run.model.as_deref())?;
+        let options = CommandOptions {
+            command_policy: run.command_policy.clone(),
+            allowed_commands: run.allowed_commands.clone(),
+            allowed_read_dirs: run.allowed_read_dirs.clone(),
         };
-
-        let mut check_passed = None;
-        let mut final_status = outcome_status.to_string();
-        if final_status == "done" && exit_code == Some(0) && task.check_cmd.is_some() {
-            let check_cmd = task.check_cmd.as_ref().unwrap();
-            let (passed, output) = run_check_command(check_cmd, &task.worktree_path);
-            check_passed = Some(passed);
-            let _ = self.append_event(
-                &run.id,
-                serde_json::json!({
-                    "kind": "check",
-                    "cmd": check_cmd,
-                    "passed": passed,
-                    "output": output,
-                }),
-            );
-            if !passed {
-                final_status = "failed".to_string();
-                last_error_category = Some("check".to_string());
-                let _ = self.append_event(
-                    &run.id,
-                    serde_json::json!({
-                        "kind": "error",
-                        "category": "check",
-                        "text": format!("Check failed: {check_cmd}"),
-                    }),
-                );
+        let plan = self.plan(&task.plan_id)?;
+        let approval = match run.agent.as_str() {
+            "agy" => agy_command_args(&args, &options, task.check_cmd.as_deref(), &task.worktree_path,
+                Some(&plan.repo_path), run.allowed_read_dirs.as_deref())?,
+            "dsh" => dsh_command_args(&args, &options),
+            _ => CommandArgs { args, rules: vec![] },
+        };
+        if let Some(model) = &run.model {
+            self.append_event(&run.id, serde_json::json!({"kind":"model", "model":model, "source":"selected"}))?;
+        }
+        if !approval.rules.is_empty() {
+            self.append_event(&run.id, serde_json::json!({"kind":"tool", "name":"command_permissions",
+                "detail":format!("{} {}: {} (session only)", if run.agent == "dsh" { "DSH" } else { "AGY" },
+                    run.command_policy.as_deref().unwrap_or("ask"), approval.rules.join(", "))}))?;
+        }
+        let minutes = run.timeout_min.unwrap_or(effective_cfg.timeouts.total_min);
+        let brief = budget_brief(&run.agent, &approval.args, minutes, &run.brief);
+        let note = run.note.as_deref().unwrap_or("");
+        let prompt = budget_brief(&run.agent, &approval.args, minutes,
+            if run.session_id.is_some() && !note.is_empty() && run.agent != "fake" { note } else { &run.brief });
+        let brief_file = self.paths.brief_file(&run.id).to_string_lossy().into_owned();
+        let input = HeadlessInput { bin, extra_args: &approval.args, brief: &prompt,
+            brief_file: &brief_file, cwd: &task.worktree_path, session_id: run.session_id.as_deref() };
+        let mut spec = adapters::get_adapter(&run.agent).headless(&input)?;
+        if run.agent == "fake" {
+            if let Some(script) = self.resolve_fake_agent_script() {
+                spec.args[0] = script.to_string_lossy().into_owned();
+                spec.cmd = node_bin.clone();
             }
         }
-
-        let worktree_dir = PathBuf::from(&task.worktree_path);
-        if worktree_dir.exists()
-            && final_status != "interrupted"
-            && final_status != "taken_over"
-            && !interrupted
-        {
-            if let Ok(plan) = self.plan(&task.plan_id) {
-                let _ = worktree::reconcile_worktree_on_finish(
-                    Path::new(&plan.repo_path),
-                    &worktree_dir,
-                    &plan.base_branch,
-                    &task.branch,
-                    final_status == "timeout",
-                    &format!("fleet: {}", task.title),
-                );
+        let codex_before = self.codex_snapshot.lock().unwrap().clone()
+            .filter(|snapshot| now_ms().saturating_sub(snapshot.at) < 60_000);
+        let mut before = None;
+        let mut spawn_error = None;
+        let mut event_error = None;
+        let mut observed_events = Vec::new();
+        let mut recorder = usage::UsageRecorder::new(&self.store, usage::UsageContext {
+            run_id: run.id.clone(), task_id: task.id.clone(), agent: run.agent.clone(), selected_model: run.model.clone(),
+        });
+        let mut on_row = |row| self.bus.emit(BusMsg::ModelUsage { task_id: task.id.clone(), row });
+        let mut on_spawn = |pid, job| {
+            *attempt.job.lock().unwrap() = Some(job);
+            let result = self.update_run(&run.id, RunPatch {
+                pid: Some(Some(pid as u64)), started_at: Some(Some(now_ms())), status: Some("running".into()), ..Default::default()
+            }).and_then(|_| self.update_task(&task.id, TaskPatch {
+                status: Some("running".into()), finished_at: Some(None), ..Default::default()
+            }));
+            if let Err(error) = result { spawn_error = Some(error); }
+            if run.agent == "agy" {
+                let paths = self.paths.clone();
+                let bin = bin.to_string();
+                before = Some(std::thread::spawn(move || Self::quota_snapshot(&paths, "agy", &bin)));
+            }
+        };
+        let mut on_event = |event: Value| {
+            if run.model.is_some() && event["kind"] == "model" && event["source"] == "configured" { return; }
+            observed_events.push(event.clone());
+            let result = self.append_event(&run.id, event.clone()).and_then(|ts|
+                recorder.record(&event, ts, &mut on_row).map_err(|error| FleetError::internal(error.to_string())));
+            if let Err(error) = result { event_error = Some(error); }
+        };
+        let agent = run.agent.clone();
+        let selected_model = run.model.clone();
+        let prompt_for_meter = prompt.clone();
+        let outcome = run_attempt(RunAttemptInput {
+            context: RunAttemptContext {
+                agent: &run.agent, bin, extra_args: &approval.args, brief: &brief, prompt: Some(&prompt),
+                brief_file: &brief_file, cwd: &task.worktree_path, session_id: run.session_id.as_deref(),
+                check_cmd: task.check_cmd.as_deref(), aborted: attempt.aborted.clone(),
+                timeouts: RunnerTimeouts {
+                    total_ms: (minutes * 60_000.0) as u64,
+                    idle_ms: (effective_cfg.timeouts.idle_min * 60_000.0) as u64,
+                    network_ms: match effective_cfg.timeouts.network_min {
+                        Some(0.0) => None,
+                        value => Some((value.unwrap_or(5.0) * 60_000.0) as u64),
+                    },
+                },
+                on_spawn: &mut on_spawn, on_event: &mut on_event,
+            },
+            headless_spec: spec,
+            parser_factory: Box::new(move || {
+                if agent == "fake" { FakeAdapter.create_parser() }
+                else { with_metadata(adapters::get_adapter(&agent).create_parser(), &agent, selected_model.as_deref()) }
+            }),
+            meter_factory: if run.agent == "qodercli" {
+                Some(Box::new(move || token_meter::create_qoder_meter(&prompt_for_meter)))
+            } else { None },
+            selected_model: run.model.as_deref(), retry_on_qoder_auto_fallback: run.agent == "qodercli",
+            is_opencode: run.agent == "opencode",
+        });
+        let ended_at = now_ms();
+        recorder.finalize(&mut on_row).map_err(|error| FleetError::internal(error.to_string()))?;
+        let reported_model = reported_concrete_model(&observed_events, run.model.as_deref())
+            .or_else(|| recorder.observed_reported_models().first().cloned());
+        let summary = crate::protocol::model_display_summary(run.model.as_deref(), reported_model.as_deref(), &[]);
+        if summary.mismatch {
+            self.append_event(&run.id, serde_json::json!({"kind":"warning", "code":"model_mismatch",
+                "text":format!("Model yêu cầu là {}, nhưng CLI chạy thực tế bằng {}",
+                    summary.requested.unwrap_or_default(), summary.actual.unwrap_or_default())}))?;
+        }
+        let mut branch_warning = None;
+        let mut wip_committed = false;
+        let aborted = attempt.aborted.load(Ordering::SeqCst);
+        if !aborted && outcome.status != "taken_over" && outcome.status != "interrupted" && Path::new(&task.worktree_path).exists() {
+            if let Ok(rec) = worktree::reconcile_worktree_on_finish(Path::new(&plan.repo_path), Path::new(&task.worktree_path),
+                &plan.base_branch, &task.branch, outcome.status == "timeout", &format!("fleet: {}", task.title)) {
+                let actual_branch = if !rec.reconciled && rec.actual_branch.as_deref().is_some_and(|b| b != task.branch) {
+                    rec.actual_branch
+                } else { None };
+                self.update_task(&task.id, TaskPatch { actual_branch: Some(actual_branch), ..Default::default() })?;
+                if let Some(warning) = rec.warning {
+                    self.append_event(&run.id, serde_json::json!({"kind":"warning", "code":"branch_mismatch", "text":warning}))?;
+                    branch_warning = Some(warning);
+                }
+                wip_committed = outcome.status == "timeout" && rec.commit_created;
             }
         }
-
-        let patch = RunPatch {
-            status: Some(final_status.clone()),
-            exit_code: Some(exit_code),
-            ended_at: Some(Some(now_ms())),
-            duration_ms: Some(Some(now_ms().saturating_sub(started_at))),
-            check_passed: Some(check_passed),
-            input_tokens: if has_usage {
-                Some(total_input_tokens)
-            } else {
-                None
-            },
-            output_tokens: if has_usage {
-                Some(total_output_tokens)
-            } else {
-                None
-            },
-            cost_usd: if has_usage { Some(total_cost_usd) } else { None },
-            final_message: Some(final_message),
-            error_category: if final_status == "failed" {
-                Some(last_error_category.or_else(|| Some("agent".to_string())))
-            } else {
-                None
-            },
-            session_id: Some(session_id),
+        let sample = !aborted && matches!(outcome.status.as_str(), "done" | "failed");
+        let status = if aborted { "interrupted".to_string() } else { outcome.status.clone() };
+        let current_run = self.store.get_run(&run.id)?.unwrap_or_else(|| run.clone());
+        self.finish(&current_run, RunPatch {
+            status: Some(status), exit_code: Some(outcome.exit_code), ended_at: Some(Some(ended_at)),
+            input_tokens: Some(outcome.input_tokens), output_tokens: Some(outcome.output_tokens), cost_usd: Some(outcome.cost_usd),
+            check_passed: Some(outcome.check_passed), final_message: Some(outcome.final_message),
+            error_category: Some(outcome.error_category), session_id: Some(outcome.session_id),
+            quota_reset_at: Some(outcome.quota_reset_at), quota_reset_text: Some(outcome.quota_reset_text),
+            reported_model: Some(reported_model), branch_warning: Some(branch_warning), wip_committed: Some(Some(wip_committed)),
             ..Default::default()
-        };
-        self.finish(run, patch)?;
-
+        })?;
+        // Register before releasing the scheduler slot so close can join every probe.
+        if matches!(run.agent.as_str(), "codex" | "agy") {
+            let finished = self.latest(&task.id)?;
+            let bin = bin.to_string();
+            let aborted = attempt.aborted.clone();
+            let service = self.weak_self.lock().unwrap().as_ref().and_then(|w| w.upgrade());
+            let handle = std::thread::spawn(move || {
+                let before = before.and_then(|thread| thread.join().ok().flatten()).or(codex_before);
+                if sample {
+                    if let Some(service) = service { let _ = service.sample_quota(&finished, &bin, before, &aborted); }
+                }
+            });
+            self.pending_samples.lock().unwrap().push(handle);
+        }
+        if let Some(error) = spawn_error.or(event_error) { return Err(error); }
         Ok(())
     }
 
@@ -1255,15 +898,15 @@ impl TaskService {
         }
 
         let mut attempts = self.active_attempts.lock().unwrap();
-        let max_total = self.config.max_parallel_total;
+        let effective_config = self.effective_config();
+        let max_total = effective_config.max_parallel_total;
 
         for run in queued_runs {
             if attempts.len() >= max_total {
                 break;
             }
             let agent_active = attempts.values().filter(|a| a.agent == run.agent).count();
-            let agent_limit = self
-                .config
+            let agent_limit = effective_config
                 .agents
                 .get(&run.agent)
                 .map(|c| c.max_parallel)
@@ -1294,7 +937,14 @@ impl TaskService {
             let attempt_clone = attempt.clone();
 
             std::thread::spawn(move || {
-                let _ = service.execute_run(&run_clone, &task_clone, &attempt_clone);
+                if let Err(error) = service.execute_run(&run_clone, &task_clone, &attempt_clone) {
+                    let _ = service.append_event(&run_clone.id, serde_json::json!({"kind":"error", "category":"system", "text":error.message}));
+                    let current = service.store.get_run(&run_clone.id).ok().flatten().unwrap_or_else(|| run_clone.clone());
+                    let _ = service.finish(&current, RunPatch {
+                        status: Some(if attempt_clone.aborted.load(Ordering::SeqCst) { "interrupted" } else { "failed" }.into()),
+                        error_category: Some(Some("system".into())), ..Default::default()
+                    });
+                }
 
                 {
                     let (lock, cvar) = &*attempt_clone.finished;
@@ -1325,8 +975,8 @@ impl TaskService {
             }
             if let Some(pid) = run.pid {
                 let pid_u32 = pid as u32;
-                if crate::win_pty::is_pid_alive(pid_u32) && self.owns_pid(&run) {
-                    kill_pid(pid_u32);
+                if is_alive(pid_u32) && self.owns_pid(&run) {
+                    let _ = kill_tree(pid_u32);
                 }
             }
             self.finish(
@@ -1343,16 +993,23 @@ impl TaskService {
 
     pub fn close(self: &Arc<Self>) {
         self.closed.store(true, Ordering::SeqCst);
+        for (_, cancel) in self.quota_timers.lock().unwrap().drain() { cancel.store(true, Ordering::SeqCst); }
         let attempts = {
             let guard = self.active_attempts.lock().unwrap();
             guard.values().cloned().collect::<Vec<_>>()
         };
-        for attempt in attempts {
+        for attempt in &attempts {
             attempt.aborted.store(true, Ordering::SeqCst);
             if let Some(job) = attempt.job.lock().unwrap().as_ref() {
                 let _ = job.terminate(1);
             }
         }
+        for attempt in attempts {
+            let (lock, cvar) = &*attempt.finished;
+            let mut done = lock.lock().unwrap();
+            while !*done { done = cvar.wait(done).unwrap(); }
+        }
+        self.settle_quota_samples();
     }
 
     pub fn create_plan(
@@ -1384,13 +1041,13 @@ impl TaskService {
         self.assert_open()?;
         assert_model_id(input.model.as_deref())?;
         assert_timeout_min(input.timeout_min)?;
-        validate_command_options(
-            input.command_policy.as_deref(),
-            input.allowed_commands.as_deref(),
-            input.allowed_read_dirs.as_deref(),
-        )?;
+        validate_command_options(&CommandOptions {
+            command_policy: input.command_policy.clone(),
+            allowed_commands: input.allowed_commands.clone(),
+            allowed_read_dirs: input.allowed_read_dirs.clone(),
+        })?;
         let allowed_read_dirs =
-            validate_allowed_read_dirs(input.allowed_read_dirs.as_deref().unwrap_or(&[]))?;
+            validate_allowed_read_dirs(&serde_json::json!(input.allowed_read_dirs.as_deref().unwrap_or(&[])))?;
         validate_agent_command_policy(
             &input.agent,
             input.command_policy.as_deref(),
@@ -1398,6 +1055,7 @@ impl TaskService {
             &allowed_read_dirs,
         )?;
 
+        let verified = self.verify_model(&input.agent, input.model.as_deref(), false)?;
         let plan = self.plan(&input.plan_id)?;
         self.verify_reasoning(
             &input.agent,
@@ -1475,7 +1133,7 @@ impl TaskService {
             .map_err(|e| FleetError::internal(format!("Serialization error: {e}")))?;
         if input.model.is_some() {
             if let Some(obj) = val.as_object_mut() {
-                obj.insert("verified".to_string(), Value::Bool(false));
+                obj.insert("verified".to_string(), Value::Bool(verified));
             }
         }
         Ok(val)
@@ -1486,17 +1144,32 @@ impl TaskService {
         task_id: &str,
         input: RetryTaskOptions,
     ) -> Result<Value, FleetError> {
+        self.retry_inner(task_id, input, None)
+    }
+
+    fn retry_inner(
+        self: &Arc<Self>,
+        task_id: &str,
+        input: RetryTaskOptions,
+        timer: Option<(&str, &Arc<AtomicBool>)>,
+    ) -> Result<Value, FleetError> {
         self.assert_open()?;
         assert_model_id(input.model.as_deref())?;
         assert_timeout_min(input.timeout_min)?;
-        validate_command_options(
-            input.command_policy.as_deref(),
-            input.allowed_commands.as_deref(),
-            input.allowed_read_dirs.as_deref(),
-        )?;
+        validate_command_options(&CommandOptions {
+            command_policy: input.command_policy.clone(),
+            allowed_commands: input.allowed_commands.clone(),
+            allowed_read_dirs: input.allowed_read_dirs.clone(),
+        })?;
 
         self.with_task(task_id, || {
+            self.assert_open()?;
             let task = self.task(task_id)?;
+            if let Some((run_id, cancel)) = timer {
+                if cancel.load(Ordering::SeqCst) || task.status != "quota" || self.latest(task_id)?.id != run_id {
+                    return Err(FleetError::invalid_state("Quota retry was cancelled"));
+                }
+            }
             if !task.is_retryable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
@@ -1522,8 +1195,33 @@ impl TaskService {
             } else {
                 None
             };
-            self.verify_reasoning(&agent, model.as_deref(), reasoning_effort.as_deref(), true)?;
+            let verified = self.verify_model(&agent, model.as_deref(), input.model.is_none())?;
+            self.verify_reasoning(&agent, model.as_deref(), reasoning_effort.as_deref(),
+                input.reasoning_effort.is_none() && previous.agent == agent && model == previous.model)?;
 
+            let raw_dirs = input
+                .allowed_read_dirs
+                .as_deref()
+                .or_else(|| {
+                    if previous.agent == agent {
+                        previous.allowed_read_dirs.as_deref()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(&[]);
+            let allowed_read_dirs = validate_allowed_read_dirs(&serde_json::json!(raw_dirs))?;
+            let command_policy = input.command_policy.clone().or_else(|| if previous.agent == agent { previous.command_policy.clone() } else { Some("ask".into()) });
+            let allowed_commands = input.allowed_commands.clone().or_else(|| if previous.agent == agent { previous.allowed_commands.clone() } else { Some(vec![]) });
+            validate_agent_command_policy(
+                &agent,
+                command_policy.as_deref(),
+                allowed_commands.as_deref(),
+                &allowed_read_dirs,
+            )?;
+            self.available(&agent)?;
+            self.clear_quota_timer(task_id);
+            self.run_worktree_guards(task_id);
             let plan = self.plan(&task.plan_id)?;
             let worktree_dir = PathBuf::from(&task.worktree_path);
             if !worktree_dir.exists() {
@@ -1541,25 +1239,7 @@ impl TaskService {
                 )?;
             }
 
-            let raw_dirs = input
-                .allowed_read_dirs
-                .as_deref()
-                .or_else(|| {
-                    if previous.agent == agent {
-                        previous.allowed_read_dirs.as_deref()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(&[]);
-            let allowed_read_dirs = validate_allowed_read_dirs(raw_dirs)?;
-            validate_agent_command_policy(
-                &agent,
-                input.command_policy.as_deref(),
-                input.allowed_commands.as_deref(),
-                &allowed_read_dirs,
-            )?;
-            self.available(&agent)?;
+
 
             let runs = self.store.list_runs(Some(task_id), None)?;
             let original = runs
@@ -1589,16 +1269,8 @@ impl TaskService {
                 agent: agent.clone(),
                 brief,
                 note: Some(input.note),
-                command_policy: input.command_policy.or(if previous.agent == agent {
-                    previous.command_policy.clone()
-                } else {
-                    Some("ask".to_string())
-                }),
-                allowed_commands: input.allowed_commands.or(if previous.agent == agent {
-                    previous.allowed_commands.clone()
-                } else {
-                    Some(Vec::new())
-                }),
+                command_policy,
+                allowed_commands,
                 session_id,
                 model: model.clone(),
                 reasoning_effort,
@@ -1633,7 +1305,7 @@ impl TaskService {
                 .map_err(|e| FleetError::internal(format!("Serialization error: {e}")))?;
             if model.is_some() {
                 if let Some(obj) = val.as_object_mut() {
-                    obj.insert("verified".to_string(), Value::Bool(false));
+                    obj.insert("verified".to_string(), Value::Bool(verified));
                 }
             }
             Ok(val)
@@ -1643,7 +1315,7 @@ impl TaskService {
     pub fn stop(&self, task_id: &str) -> Result<(), FleetError> {
         self.with_task(task_id, || {
             let task = self.task(task_id)?;
-            if !task.is_pending() {
+            if !task.is_pending() && task.status != "quota" {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
                     task.id, task.status
@@ -1706,6 +1378,7 @@ impl TaskService {
     ) -> Result<MergeResult, FleetError> {
         self.with_task(task_id, || {
             let task = self.task(task_id)?;
+            self.clear_quota_timer(task_id);
             if !task.is_mergeable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task {} is {}",
@@ -1725,6 +1398,7 @@ impl TaskService {
                 ));
             }
             let plan = self.plan(&task.plan_id)?;
+            self.run_worktree_guards(task_id);
             let _ = self.capture_files(&task);
 
             let mut commit_message = format!("fleet: {}", task.title);
@@ -1772,6 +1446,7 @@ impl TaskService {
     pub fn discard(&self, task_id: &str) -> Result<(), FleetError> {
         self.with_task(task_id, || {
             let task = self.task(task_id)?;
+            self.clear_quota_timer(task_id);
             if !task.is_discardable() {
                 return Err(FleetError::invalid_state(format!(
                     "Task is {}",
@@ -1781,6 +1456,7 @@ impl TaskService {
             if task.is_pending() {
                 self.stop_attempt(&task)?;
             }
+            self.run_worktree_guards(task_id);
             let _ = self.capture_files(&task);
             let plan = self.plan(&task.plan_id)?;
             let _ = worktree::remove_worktree(
@@ -1884,227 +1560,28 @@ impl TaskService {
     }
 
     pub fn reasoning_options(&self, agent: &str, model: Option<&str>) -> ReasoningOptions {
-        let unknown = ReasoningOptions {
-            levels: Vec::new(),
-            current: None,
-            source: "Chưa có metadata thinking cho model này; dùng mặc định CLI.".to_string(),
-        };
-        let Some(model) = model.map(str::trim).filter(|s| !s.is_empty()) else {
-            return unknown;
-        };
-        if agent == "fake" {
-            return unknown;
-        }
-        if agent == "qodercli" {
-            let name = model
-                .to_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .collect::<String>();
-            match name.as_str() {
-                "ultimate" | "sonus" | "cantus" => ReasoningOptions {
-                    levels: vec![
-                        "off".into(),
-                        "low".into(),
-                        "medium".into(),
-                        "high".into(),
-                        "xhigh".into(),
-                        "max".into(),
-                    ],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "qwen4maxpreview" => ReasoningOptions {
-                    levels: vec!["off".into(), "low".into(), "high".into(), "xhigh".into()],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "qwen38max" | "qwen38flash" => ReasoningOptions {
-                    levels: vec![
-                        "off".into(),
-                        "low".into(),
-                        "medium".into(),
-                        "xhigh".into(),
-                    ],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "kimik31pro" | "kimik28preview" | "glm53" => ReasoningOptions {
-                    levels: vec!["off".into(), "low".into(), "high".into(), "max".into()],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "glm53flash" | "deepseekv4pro" => ReasoningOptions {
-                    levels: vec!["off".into(), "high".into(), "max".into()],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "deepseekflash" => ReasoningOptions {
-                    levels: vec!["off".into(), "low".into(), "high".into(), "max".into()],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "minimaxm31flash" => ReasoningOptions {
-                    levels: vec![
-                        "off".into(),
-                        "low".into(),
-                        "medium".into(),
-                        "high".into(),
-                        "xhigh".into(),
-                        "max".into(),
-                    ],
-                    current: None,
-                    source: "Qoder 1.1.86 /effort · 2026-11-14".into(),
-                },
-                "kimik3" | "deepseekv4flash" => ReasoningOptions {
-                    levels: vec!["low".into(), "high".into(), "max".into()],
-                    current: None,
-                    source: "docs.qoder.com/cli/model · 2026-11-14".into(),
-                },
-                "glm52" => ReasoningOptions {
-                    levels: vec!["high".into(), "max".into()],
-                    current: None,
-                    source: "docs.qoder.com/cli/model · 2026-11-14".into(),
-                },
-                _ => unknown,
-            }
-        } else if agent == "codex" {
-            let home = std::env::var("CODEX_HOME")
-                .map(PathBuf::from)
-                .or_else(|_| {
-                    std::env::var("USERPROFILE").map(|u| PathBuf::from(u).join(".codex"))
-                })
-                .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".codex")));
-            if let Ok(home) = home {
-                let file = home.join("models_cache.json");
-                if file.is_file() {
-                    if let Ok(raw) = fs::read_to_string(&file) {
-                        if let Ok(json) = serde_json::from_str::<Value>(&raw) {
-                            if let Some(models) = json["models"].as_array() {
-                                if let Some(row) =
-                                    models.iter().find(|m| m["slug"].as_str() == Some(model))
-                                {
-                                    let levels: Vec<String> = row["supported_reasoning_levels"]
-                                        .as_array()
-                                        .map(|arr| {
-                                            arr.iter()
-                                                .filter_map(|x| x["effort"].as_str())
-                                                .filter(|e| is_reasoning_level(e))
-                                                .map(|e| e.to_string())
-                                                .collect()
-                                        })
-                                        .unwrap_or_default();
-                                    let current = row["default_reasoning_level"]
-                                        .as_str()
-                                        .filter(|e| is_reasoning_level(e))
-                                        .map(|e| e.to_string());
-                                    return ReasoningOptions {
-                                        levels,
-                                        current,
-                                        source: "Codex models_cache.json".into(),
-                                    };
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            unknown
-        } else if agent == "opencode" {
-            let file = std::env::var("OPENCODE_CONFIG")
-                .map(PathBuf::from)
-                .or_else(|_| {
-                    std::env::var("USERPROFILE")
-                        .map(|u| PathBuf::from(u).join(".config").join("opencode").join("opencode.json"))
-                })
-                .or_else(|_| {
-                    std::env::var("HOME")
-                        .map(|h| PathBuf::from(h).join(".config").join("opencode").join("opencode.json"))
-                });
-            if let Ok(file) = file {
-                if file.is_file() {
-                    if let Ok(raw) = fs::read_to_string(&file) {
-                        if let Ok(config) = serde_json::from_str::<Value>(&raw) {
-                            if let Some(slash) = model.find('/') {
-                                let provider = &model[..slash];
-                                let name = model[slash + 1..].split('#').next().unwrap_or("");
-                                let variants = config
-                                    .get("providers")
-                                    .or_else(|| config.get("provider"))
-                                    .and_then(|p| p.get(provider))
-                                    .and_then(|p| p.get("models"))
-                                    .and_then(|m| m.get(name))
-                                    .and_then(|m| m.get("variants"));
-                                if let Some(vars) = variants {
-                                    let mut levels = Vec::new();
-                                    if let Some(arr) = vars.as_array() {
-                                        for item in arr {
-                                            if item["disabled"].as_bool() != Some(true) {
-                                                if let Some(id) = item["id"].as_str() {
-                                                    if is_reasoning_level(id) {
-                                                        levels.push(id.to_string());
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else if let Some(obj) = vars.as_object() {
-                                        for (id, val) in obj {
-                                            if val["disabled"].as_bool() != Some(true)
-                                                && is_reasoning_level(id)
-                                            {
-                                                levels.push(id.to_string());
-                                            }
-                                        }
-                                    }
-                                    if !levels.is_empty() {
-                                        return ReasoningOptions {
-                                            levels,
-                                            current: None,
-                                            source: "OpenCode configured model variants".into(),
-                                        };
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            unknown
-        } else {
-            unknown
-        }
+        let config = self.effective_config();
+        let cfg = config.agents.get(agent).cloned().unwrap_or_default();
+        let bin = cfg.bin.as_deref().unwrap_or("");
+        let selected = model.map(str::to_owned).or_else(|| configured_model(&cfg.extra_args)).or_else(|| match agent {
+            "codex" => usage::codex_default_model(),
+            "dsh" => usage::dsh_default_model_at(&self.paths, bin),
+            _ => None,
+        });
+        usage::reasoning_options_full(&self.paths, agent, bin, selected.as_deref())
     }
 
     pub fn list_agents(&self) -> Vec<AgentInfo> {
-        let mut list = Vec::new();
-        for id in ["codex", "qodercli", "agy", "opencode", "dsh", "fake"] {
+        let config = self.effective_config();
+        ["codex", "qodercli", "agy", "opencode", "dsh", "fake"].into_iter().map(|id| {
             if id == "fake" {
-                list.push(AgentInfo {
-                    id: "fake".to_string(),
-                    ok: true,
-                    version: Some("1.0.0".to_string()),
-                    reason: None,
-                    max_parallel: 2,
-                });
+                AgentInfo { id: id.into(), ok: true, version: Some("1.0.0".into()), reason: None, max_parallel: 2 }
             } else {
-                let cfg = self.config.agents.get(id);
-                let bin = cfg.and_then(|c| c.bin.as_deref());
-                let ok = bin.is_some_and(|b| Path::new(b).is_file());
-                let max_parallel = cfg.map(|c| c.max_parallel as u64).unwrap_or(2);
-                list.push(AgentInfo {
-                    id: id.to_string(),
-                    ok,
-                    version: None,
-                    reason: if !ok {
-                        Some("Agent has no executable".to_string())
-                    } else {
-                        None
-                    },
-                    max_parallel,
-                });
+                let cfg = config.agents.get(id).cloned().unwrap_or_default();
+                let detect = adapters::get_adapter(id).detect(&cfg);
+                AgentInfo { id: id.into(), ok: detect.ok, version: detect.version, reason: detect.reason, max_parallel: cfg.max_parallel as u64 }
             }
-        }
-        list
+        }).collect()
     }
 }
 
@@ -2346,8 +1823,8 @@ mod tests {
         let run = service.latest(&task_id).unwrap();
         let parent_pid = run.pid.expect("parent PID must exist") as u32;
 
-        assert!(crate::win_pty::is_pid_alive(parent_pid), "parent must be alive");
-        assert!(crate::win_pty::is_pid_alive(child_pid), "child must be alive");
+        assert!(is_alive(parent_pid), "parent must be alive");
+        assert!(is_alive(child_pid), "child must be alive");
 
         // Stop attempt
         service.stop(&task_id).unwrap();
@@ -2357,11 +1834,11 @@ mod tests {
 
         // BOTH parent and child PID must be dead!
         assert!(
-            !crate::win_pty::is_pid_alive(parent_pid),
+            !is_alive(parent_pid),
             "parent process must be killed by JobGuard"
         );
         assert!(
-            !crate::win_pty::is_pid_alive(child_pid),
+            !is_alive(child_pid),
             "grandchild process must be killed by JobGuard"
         );
 
@@ -2380,7 +1857,7 @@ mod tests {
             .spawn()
             .unwrap();
         let orphan_pid = child.id();
-        assert!(crate::win_pty::is_pid_alive(orphan_pid));
+        assert!(is_alive(orphan_pid));
 
         let task = service
             .store
@@ -2444,7 +1921,7 @@ mod tests {
         // Orphan PID should be killed
         std::thread::sleep(Duration::from_millis(200));
         assert!(
-            !crate::win_pty::is_pid_alive(orphan_pid),
+            !is_alive(orphan_pid),
             "orphan process should be killed"
         );
 
