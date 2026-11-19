@@ -3,7 +3,7 @@ members = [".", "crates/agent-fleet-core", "crates/fleet-cli", "crates/fleet-sli
 
 [package]
 name = "agent-fleet-slint"
-version = "0.6.7"
+version = "0.6.8"
 edition = "2024"
 license = "ISC"
 publish = false

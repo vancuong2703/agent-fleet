@@ -1,5 +1,21 @@
 // P6 · AgentFleetSlint 0.6.0 — Calm Desktop Shell (2.7.45 layout parity & Gate G3).
 // Sidebar cố định (216px desktop) + Top utility strip + 10 panel components + modal Settings / Mobile drawer.
+// Embedded fonts (same TTFs as web/public/fonts, OFL licences next to them). The software
+// renderer draws system Segoe UI unhinted and grainy; Inter/JetBrains Mono render cleanly.
+import "assets/fonts/Inter-400.ttf";
+import "assets/fonts/Inter-500.ttf";
+import "assets/fonts/Inter-600.ttf";
+import "assets/fonts/Inter-700.ttf";
+import "assets/fonts/Inter-800.ttf";
+import "assets/fonts/JetBrainsMono-400.ttf";
+import "assets/fonts/JetBrainsMono-500.ttf";
+import "assets/fonts/JetBrainsMono-600.ttf";
+import "assets/fonts/JetBrainsMono-700.ttf";
+import "assets/fonts/BricolageGrotesque-400.ttf";
+import "assets/fonts/BricolageGrotesque-500.ttf";
+import "assets/fonts/BricolageGrotesque-600.ttf";
+import "assets/fonts/BricolageGrotesque-700.ttf";
+import "assets/fonts/BricolageGrotesque-800.ttf";
 import { Palette } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
 import {
@@ -114,7 +130,7 @@ component TopIconButton inherits Rectangle {
 }
 
 export component App inherits Window {
-    title: ThemeTokens.tr("Agent Fleet · 0.6.7", "Agent Fleet · 0.6.7");
+    title: ThemeTokens.tr("Agent Fleet · 0.6.8", "Agent Fleet · 0.6.8");
     preferred-width: 1440px;
     preferred-height: 900px;
     min-width: 340px;
@@ -222,11 +238,16 @@ export component App inherits Window {
 
                 VerticalLayout {
                     spacing: 0px;
+                    // The software renderer clips children to a plain rectangle, not to the
+                    // frame's rounded corners, so inset by the 1px border and round the strip itself.
+                    padding: root.is-desktop ? 1px : 0px;
 
                     // ................................. Top Utility Strip
                     Rectangle {
                         height: root.is-desktop ? ThemeTokens.topbar-height : 44px;
                         background: ThemeTokens.surface;
+                        border-top-left-radius: root.is-desktop ? 15px : 0px;
+                        border-top-right-radius: root.is-desktop ? 15px : 0px;
 
                         if root.is-desktop: HorizontalLayout {
                             padding-left: 18px;
@@ -501,7 +522,7 @@ export component App inherits Window {
                 HorizontalLayout {
                     spacing: ThemeTokens.sp-sm;
                     Text {
-                        text: "AgentFleetSlint · v0.6.7";
+                        text: "AgentFleetSlint · v0.6.8";
                         font-family: ThemeTokens.font-display;
                         font-size: ThemeTokens.font-h2;
                         font-weight: 700;

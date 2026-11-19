@@ -835,12 +835,21 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
 
     min-width: 0px;
     vertical-stretch: 0;
+    // Fixed-size chart: never absorb spare height (keeps the 0.6.7 page proportions).
+    max-height: self.preferred-height;
     spacing: 8px;
 
     // --------------------------------------------------- Legend + Day Summary Pill (Desktop)
-    if !root.compact: HorizontalLayout {
+    // Legend on its own row; the hover summary gets a fixed-height row of the full chart width,
+    // so hovering never changes the chart's size (no layout jumps) and the text is not cut off.
+    if !root.compact: VerticalLayout {
+        spacing: 6px;
+        vertical-stretch: 0;
+
+        HorizontalLayout {
         spacing: 12px;
-        min-height: 26px;
+        min-height: 20px;
+        vertical-stretch: 0;
 
         HorizontalLayout {
             spacing: 14px;
@@ -910,13 +919,21 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
             }
         }
 
-        Rectangle {
-            horizontal-stretch: 1;
-            min-width: 0px;
         }
 
+        HorizontalLayout {
+        height: 26px;
+        min-width: 0px;
+        alignment: start;
+        vertical-stretch: 0;
+        // Zero preferred width: the hover text can never change the chart card's width.
+        preferred-width: 0px;
+
+        // Hover summary: never let its text width resize the chart/card (avoids layout jumps).
         if root.bars.length > 0 && root.active-idx >= 0 && root.active-idx < root.bars.length: Rectangle {
             height: 26px;
+            min-width: 0px;
+            horizontal-stretch: 0;
             border-radius: 999px;
             border-width: 1px;
             border-color: ThemeTokens.border;
@@ -944,6 +961,8 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
                     font-size: ThemeTokens.font-xs;
                     color: ThemeTokens.muted;
                     vertical-alignment: center;
+                    min-width: 0px;
+                    overflow: elide;
                 }
                 Text {
                     text: "Cache " + root.bars[root.active-idx].cached-label;
@@ -951,6 +970,8 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
                     font-size: ThemeTokens.font-xs;
                     color: ThemeTokens.muted;
                     vertical-alignment: center;
+                    min-width: 0px;
+                    overflow: elide;
                 }
                 Text {
                     text: "OUT " + root.bars[root.active-idx].output-label;
@@ -958,6 +979,8 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
                     font-size: ThemeTokens.font-xs;
                     color: ThemeTokens.muted;
                     vertical-alignment: center;
+                    min-width: 0px;
+                    overflow: elide;
                 }
                 if root.bars[root.active-idx].cost-label != "—" && root.bars[root.active-idx].cost-label != "": Text {
                     text: root.bars[root.active-idx].cost-label;
@@ -968,6 +991,7 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
                     vertical-alignment: center;
                 }
             }
+        }
         }
     }
 
@@ -1044,14 +1068,14 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
         height: root.plot-height + 28px;
 
         if root.show-y-axis: Rectangle {
-            width: 48px;
+            width: 60px;
             height: root.plot-height + 28px;
             background: transparent;
 
             Text {
                 x: 0px;
                 y: 2px;
-                width: 48px;
+                width: 60px;
                 text: root.y-max-label;
                 font-family: ThemeTokens.font-mono;
                 font-size: ThemeTokens.font-xs;
@@ -1062,7 +1086,7 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
             Text {
                 x: 0px;
                 y: 2px + (root.plot-height - 10px) / 2;
-                width: 48px;
+                width: 60px;
                 text: root.y-mid-label;
                 font-family: ThemeTokens.font-mono;
                 font-size: ThemeTokens.font-xs;
@@ -1073,7 +1097,7 @@ export component GroupedTokenBarsChart inherits VerticalLayout {
             Text {
                 x: 0px;
                 y: root.plot-height - 14px;
-                width: 48px;
+                width: 60px;
                 text: "0";
                 font-family: ThemeTokens.font-mono;
                 font-size: ThemeTokens.font-xs;

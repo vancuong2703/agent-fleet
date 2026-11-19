@@ -437,15 +437,11 @@ component SettingsBody inherits VerticalLayout {
 
         HorizontalLayout {
             spacing: 6px;
-            SettingOptionButton {
-                label: "Segoe UI";
-                active: SettingsState.prefs.font == "system" || SettingsState.prefs.font == "";
-                clicked => { SettingsState.set-font("system"); }
-            }
+            // Native app renders "system" with embedded Inter (Segoe UI is grainy in the software renderer).
             SettingOptionButton {
                 label: "Inter";
-                active: SettingsState.prefs.font == "inter";
-                clicked => { SettingsState.set-font("inter"); }
+                active: SettingsState.prefs.font == "system" || SettingsState.prefs.font == "" || SettingsState.prefs.font == "inter";
+                clicked => { SettingsState.set-font("system"); }
             }
             SettingOptionButton {
                 label: "Bricolage";

@@ -944,7 +944,9 @@ component DashTokensCard inherits SurfaceCard {
             default-active-index: root.default-active-index;
             show-y-axis: false;
             compact: ThemeTokens.is-compact;
-            plot-height: ThemeTokens.is-desktop-fit ? 148px : 132px;
+            // Chart now has a separate 26px hover-summary row; shrink the plot so the
+            // card (fixed height in desktop-fit) does not cut the date labels.
+            plot-height: ThemeTokens.is-desktop-fit ? 108px : 120px;
         }
 
         if root.tokens7d-coverage-label != "": DashMetaText {

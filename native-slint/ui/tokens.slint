@@ -14,9 +14,9 @@ export global ThemeTokens {
     out property <bool> is-desktop-fit: root.viewport-width >= 960px && root.viewport-height >= 820px;
 
     // Font family tokens (system defaults; updated from Settings/Preferences)
-    in-out property <string> font-sans: "Segoe UI";
-    in-out property <string> font-display: "Segoe UI";
-    out property <string> font-mono: "Cascadia Mono";
+    in-out property <string> font-sans: "Inter";
+    in-out property <string> font-display: "Inter";
+    out property <string> font-mono: "JetBrains Mono";
 
     // Typography & spacing scale (4 / 8 / 12 / 16 / 24)
     out property <length> font-hero: root.large-text ? 28px : 26px;
@@ -122,12 +122,12 @@ export global ThemeTokens {
     }
 
     public pure function resolve-font-sans(font: string) -> string {
-        return font == "inter" ? "Inter" : "Segoe UI";
+        return "Inter";
     }
 
     public pure function resolve-font-display(font: string) -> string {
         if (font == "inter") { return "Inter"; }
         if (font == "bricolage") { return "Bricolage Grotesque"; }
-        return "Segoe UI";
+        return "Inter";
     }
 }

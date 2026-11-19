@@ -1,6 +1,6 @@
-# Agent Fleet Rust + Slint UI, Core & CLI (`0.6.7`)
+# Agent Fleet Rust + Slint UI, Core & CLI (`0.6.8`)
 
-Bản đạt độ tương đồng 90%–100% bố cục Desktop 2.7.45 **`0.6.6`** (hộp thoại Cài đặt không cuộn, Agent CLI 5 thẻ đồng đều với DonutGauge 5h/tuần và biểu đồ phân đoạn SVG thật, ToolDetail 2 cột 65/35, Terminal thẻ phóng 5 agent SVG, Jobs nhóm theo đợt kèm dải màu và nhật ký 3 cột, Evaluate bảng 9 cột và biểu đồ tốc độ tok/s, Dashboard 5 ô chỉ số) nối tiếp bản `0.6.5`, tái cấu trúc mô-đun hoá `0.6.4` và đợt renew **P6 (`0.6.0`)**. Gói phát hành hiện tại gồm 3 binary thuần Rust trong một thư mục phân phối duy nhất (`dist/AgentFleetSlint-0.6.7`), được tổ chức thành Cargo Workspace 4 crate (`agent-fleet-core`, `fleet-cli`, `fleet-slint-ui`, `agent-fleet-slint`), Slint `export global` state (`ui/state/*.slint`) và Rust vertical slices (`src/pages/*.rs`):
+Bản đạt độ tương đồng 90%–100% bố cục Desktop 2.7.45 **`0.6.6`** (hộp thoại Cài đặt không cuộn, Agent CLI 5 thẻ đồng đều với DonutGauge 5h/tuần và biểu đồ phân đoạn SVG thật, ToolDetail 2 cột 65/35, Terminal thẻ phóng 5 agent SVG, Jobs nhóm theo đợt kèm dải màu và nhật ký 3 cột, Evaluate bảng 9 cột và biểu đồ tốc độ tok/s, Dashboard 5 ô chỉ số) nối tiếp bản `0.6.5`, tái cấu trúc mô-đun hoá `0.6.4` và đợt renew **P6 (`0.6.0`)**. Gói phát hành hiện tại gồm 3 binary thuần Rust trong một thư mục phân phối duy nhất (`dist/AgentFleetSlint-0.6.8`), được tổ chức thành Cargo Workspace 4 crate (`agent-fleet-core`, `fleet-cli`, `fleet-slint-ui`, `agent-fleet-slint`), Slint `export global` state (`ui/state/*.slint`) và Rust vertical slices (`src/pages/*.rs`):
 - `AgentFleetSlint.exe`: Giao diện desktop Slint 1.18.1 (`renderer-software`, `accessibility`) với sidebar 8 trang (`dashboard`, `agents`, `terminal`, `jobs`, `eval`, `usage`, `connections`, `guide`) + hộp thoại `settings` modal (mặc định mở tại `dashboard`), tự khởi chạy nền `agent-fleet-core.exe` (`Mode A — ATTACHED` kèm Win32 `JobGuard` `KILL_ON_JOB_CLOSE`) hoặc kết nối core độc lập (`Mode B — DETACHED` qua `--detached`, `--server-url`, `--token-file` hoặc server đang sống) kèm hộp thoại xác nhận đóng (`close-confirm-open`) đúng bảng §1.4.
 - `agent-fleet-core.exe`: Lõi backend độc lập (`ProfileLock`, `winsqlite3.dll`, JSONL journal, `db_maintenance` check/backup/repair, `migration` `--import-profile`/`--backup-profile`/`--verify-profile`/`--rollback-profile`, Git/worktree + `/api/repositories/validate`, `TaskService` chạy 5 agent thật + `fake`, `UsageRecorder` + `token_meter`, `QuotaSampler`, `ModelPrices` + `Eval` + `UsageReport`, `dashboard_status` parser đầy đủ + Qoder ConPTY picker, `Observability` RAM/CPU/GPU + `ConnectionRegistry` lưu bền `connection-history.json` qua `/api/connections/history`, HTTP/1.1 + WebSocket `/ws`, `/ws/pty` và `/ws/terminal`).
 - `fleet.exe`: CLI thuần Rust thay thế đầy đủ `cli/fleet.ts` (`plan`, `run`, `wait`, `result`, `log`, `diff`, `retry`, `continue`, `stop`, `discard`, `merge`, `list`, `doctor`, `connection`, `connect`, `review`, `reviews`, `bench`, `db check|backup|repair`, `profile import|backup|verify|rollback`, `ui`, `server`, `server stop`, `--json`, client headers, instance pinning).
@@ -12,18 +12,18 @@ Bản đạt độ tương đồng 90%–100% bố cục Desktop 2.7.45 **`0.6.6
 Mở trực tiếp `AgentFleetSlint.exe` (tự khởi chạy `agent-fleet-core.exe` ở Mode A nếu cùng thư mục), kết nối core đang chạy ở Mode B (`--detached`), chạy `agent-fleet-core.exe` độc lập, dùng CLI `fleet.exe`, hoặc chạy `--demo` ngoại tuyến. Server `agent-fleet-core.exe` hỗ trợ `--data-dir`, `--port` (cho phép `0`), `--fake-agent-script`, `--print-ready`, `--repair-db`, `--import-profile`, `--backup-profile`, `--verify-profile`, `--rollback-profile`, `--dry-run`, `--json`.
 
 ```powershell
-.\dist\AgentFleetSlint-0.6.7\agent-fleet-core.exe --data-dir "C:\Fleet data" --port 0 --print-ready
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --data-dir "C:\Fleet data"
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --detached --server-url "http://127.0.0.1:4500" --token-file "C:\Fleet data\token"
-.\dist\AgentFleetSlint-0.6.7\fleet.exe connection --json
-.\dist\AgentFleetSlint-0.6.7\fleet.exe profile backup --data-dir "%LOCALAPPDATA%\AgentFleetDesktop" --json
-.\dist\AgentFleetSlint-0.6.7\fleet.exe profile import "%LOCALAPPDATA%\AgentFleetDesktop" --to "%LOCALAPPDATA%\AgentFleetNative" --dry-run --json
-.\dist\AgentFleetSlint-0.6.7\fleet.exe profile verify "%LOCALAPPDATA%\AgentFleetNative" --json
-.\dist\AgentFleetSlint-0.6.7\fleet.exe profile rollback --manifest "%LOCALAPPDATA%\AgentFleetNative\migration-manifest.json" --json
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --demo
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --demo --page dashboard --width 1440 --height 900
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --demo --page terminal --dark --width 375 --height 812
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --local-pty-smoke | Out-String
+.\dist\AgentFleetSlint-0.6.8\agent-fleet-core.exe --data-dir "C:\Fleet data" --port 0 --print-ready
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --data-dir "C:\Fleet data"
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --detached --server-url "http://127.0.0.1:4500" --token-file "C:\Fleet data\token"
+.\dist\AgentFleetSlint-0.6.8\fleet.exe connection --json
+.\dist\AgentFleetSlint-0.6.8\fleet.exe profile backup --data-dir "%LOCALAPPDATA%\AgentFleetDesktop" --json
+.\dist\AgentFleetSlint-0.6.8\fleet.exe profile import "%LOCALAPPDATA%\AgentFleetDesktop" --to "%LOCALAPPDATA%\AgentFleetNative" --dry-run --json
+.\dist\AgentFleetSlint-0.6.8\fleet.exe profile verify "%LOCALAPPDATA%\AgentFleetNative" --json
+.\dist\AgentFleetSlint-0.6.8\fleet.exe profile rollback --manifest "%LOCALAPPDATA%\AgentFleetNative\migration-manifest.json" --json
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --demo
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --demo --page dashboard --width 1440 --height 900
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --demo --page terminal --dark --width 375 --height 812
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --local-pty-smoke | Out-String
 ```
 
 Các cờ CLI của `AgentFleetSlint.exe`: `--demo`, `--data-dir <dir>`, `--detached`, `--server-url <url>`, `--token-file <path>`, `--smoke`, `--fixture-terminal-smoke`, `--local-pty-smoke`, `--page dashboard|agents|terminal|jobs|eval|usage|connections|guide|settings`, `--detail-tab logs|diff|review`, `--dark` / `--light`, `--style plain|warm`, `--lang vi|en`, `--width <px>`, `--height <px>`, `--open-agent <id>`, `--terminal`, `--capture <path|->`.
@@ -61,13 +61,13 @@ Lưu ý Windows Low-IL: nếu thư mục repo kế thừa ACL `Mandatory Label\L
 ## Kiểm chứng & Gate G3
 
 ```powershell
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --data-dir "C:\Fleet data" --smoke
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --demo --page dashboard --width 1440 --height 900 --capture ".tmp\dashboard.png"
-.\dist\AgentFleetSlint-0.6.7\AgentFleetSlint.exe --local-pty-smoke | Out-String
-npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.6.7/AgentFleetSlint.exe
-npx tsx scripts/renew-g3-check.mts --dist-dir dist/AgentFleetSlint-0.6.7 --write-doc docs/renew/p6-g3-check.json
-npx tsx scripts/renew-soak.mts --duration-min 10 --core-exe dist/AgentFleetSlint-0.6.7/agent-fleet-core.exe --cli-exe dist/AgentFleetSlint-0.6.7/fleet.exe --write-doc docs/renew/p6-soak-report.json
-npx tsx scripts/renew-benchmark.mts --launches 5 --idle-sec 30 --slint-exe dist/AgentFleetSlint-0.6.7/AgentFleetSlint.exe --core-exe dist/AgentFleetSlint-0.6.7/agent-fleet-core.exe --write-doc docs/renew/p6-benchmark.json
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --data-dir "C:\Fleet data" --smoke
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --demo --page dashboard --width 1440 --height 900 --capture ".tmp\dashboard.png"
+.\dist\AgentFleetSlint-0.6.8\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.6.8/AgentFleetSlint.exe
+npx tsx scripts/renew-g3-check.mts --dist-dir dist/AgentFleetSlint-0.6.8 --write-doc docs/renew/p6-g3-check.json
+npx tsx scripts/renew-soak.mts --duration-min 10 --core-exe dist/AgentFleetSlint-0.6.8/agent-fleet-core.exe --cli-exe dist/AgentFleetSlint-0.6.8/fleet.exe --write-doc docs/renew/p6-soak-report.json
+npx tsx scripts/renew-benchmark.mts --launches 5 --idle-sec 30 --slint-exe dist/AgentFleetSlint-0.6.8/AgentFleetSlint.exe --core-exe dist/AgentFleetSlint-0.6.8/agent-fleet-core.exe --write-doc docs/renew/p6-benchmark.json
 ```
 
 ## Cutover có kiểm soát

@@ -444,7 +444,7 @@ export component SidebarRail inherits Rectangle {
                 spacing: 6px;
 
                 Text {
-                    text: "SLINT · v0.6.7";
+                    text: "SLINT · v0.6.8";
                     font-family: ThemeTokens.font-sans;
                     font-size: ThemeTokens.font-xs;
                     font-weight: 600;
@@ -505,8 +505,8 @@ export component SidebarRail inherits Rectangle {
                 mouse-cursor: pointer;
                 accessible-role: button;
                 accessible-label: ShellState.connection-label != ""
-                    ? "SLINT v0.6.7 · " + ShellState.core-mode-label + " · " + ShellState.connection-label
-                    : "SLINT v0.6.7 · " + ShellState.core-mode-label;
+                    ? "SLINT v0.6.8 · " + ShellState.core-mode-label + " · " + ShellState.connection-label
+                    : "SLINT v0.6.8 · " + ShellState.core-mode-label;
                 clicked => { root.toggle-about(); }
             }
         }

@@ -1,5 +1,6 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet Slint 0.6.8 — nhúng font Inter/JetBrains Mono (hết chữ rỗ), khung nội dung bo góc, biểu đồ token không nhảy khi rê chuột, Agent CLI hết cuộn](releases/slint-0.6.8.md)
 - [Agent Fleet Slint 0.6.7 — gọn bố cục: thẻ Agent CLI không giãn hết chiều cao, tiêu đề trang đồng đều (`page-pad`), thẻ Kết nối giới hạn bề rộng, Dashboard clip góc thẻ](releases/slint-0.6.7.md)
 - [Agent Fleet Slint 0.6.6 — đạt độ tương đồng 90%–100% bố cục Desktop 2.7.45 (Cài đặt không cuộn, Agent CLI 5 thẻ đồng đều với DonutGauge 5h/tuần và SVG thật, ToolDetail 2 cột 65/35, Terminal thẻ phóng 5 agent SVG, Jobs nhóm theo đợt kèm dải màu và nhật ký 3 cột, Evaluate bảng 9 cột và biểu đồ tốc độ tok/s, Dashboard 5 ô chỉ số)](releases/slint-0.6.6.md)
 - [Agent Fleet Slint 0.6.5 — thiết kế lại UI Cài đặt & thanh tiện ích topbar (viền viên thuốc / tròn / bo vuông hợp lý, nút đóng vector tròn, icon bánh răng sắc nét, bỏ focus ring dính khi click)](releases/slint-0.6.5.md)

@@ -21,9 +21,10 @@ pub const APPEARANCE_FONTS: [&str; 3] = ["system", "inter", "bricolage"];
 /// matching `web/src/styles/reference.css` `[data-font]` rules.
 pub fn resolve_font_families(font: &str) -> (&'static str, &'static str) {
     match font {
-        "inter" => ("Inter", "Inter"),
-        "bricolage" => ("Segoe UI", "Bricolage Grotesque"),
-        _ => ("Segoe UI", "Segoe UI"),
+        // The Slint software renderer draws system Segoe UI unhinted (grainy), so the native
+        // app uses its embedded Inter for "system" too; web keeps its own CSS mapping.
+        "bricolage" => ("Inter", "Bricolage Grotesque"),
+        _ => ("Inter", "Inter"),
     }
 }
 /// Whitelisted `appearance.size` values.
@@ -640,14 +641,14 @@ mod tests {
 
     #[test]
     fn resolve_font_families_maps_whitelisted_and_unknown_values() {
-        assert_eq!(resolve_font_families("system"), ("Segoe UI", "Segoe UI"));
+        assert_eq!(resolve_font_families("system"), ("Inter", "Inter"));
         assert_eq!(resolve_font_families("inter"), ("Inter", "Inter"));
         assert_eq!(
             resolve_font_families("bricolage"),
-            ("Segoe UI", "Bricolage Grotesque")
+            ("Inter", "Bricolage Grotesque")
         );
-        assert_eq!(resolve_font_families("unknown"), ("Segoe UI", "Segoe UI"));
-        assert_eq!(resolve_font_families(""), ("Segoe UI", "Segoe UI"));
+        assert_eq!(resolve_font_families("unknown"), ("Inter", "Inter"));
+        assert_eq!(resolve_font_families(""), ("Inter", "Inter"));
     }
 
     #[test]

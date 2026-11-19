@@ -2610,13 +2610,17 @@ export component AgentsPanel inherits Rectangle {
     background: transparent;
 
     // ============================================================== AGENT CLI OVERVIEW
-    if AgentsState.detail-agent == "" && ThemeTokens.is-tablet && ThemeTokens.is-desktop-fit: AgentsOverviewLayout {
+    // Tall enough window: no page scroll. Cards hug their content and sit at the top.
+    // (Tablet keeps its own bounded inner scroll via desktop-fit.)
+    if AgentsState.detail-agent == "" && ThemeTokens.is-desktop-fit: AgentsOverviewLayout {
         width: parent.width;
         height: parent.height;
-        desktop-fit: true;
+        alignment: start;
+        desktop-fit: ThemeTokens.is-tablet;
     }
 
-    if AgentsState.detail-agent == "" && !(ThemeTokens.is-tablet && ThemeTokens.is-desktop-fit): scroll := ScrollView {
+    // Short window or compact: page scroll.
+    if AgentsState.detail-agent == "" && !ThemeTokens.is-desktop-fit: scroll := ScrollView {
         width: 100%;
         height: 100%;
 
