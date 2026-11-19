@@ -1,0 +1,641 @@
+// P2/P5 · Calm Workspace Leader Guide Panel (parity with `web/src/ui/Guide.tsx`).
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { ConnectionRow } from "types.slint";
+import { DiagnosticsState } from "state/diagnostics_state.slint";
+import { ShellState } from "state/shell_state.slint";
+import { NavVectorIcon } from "sidebar.slint";
+import {
+    SurfaceCard,
+    FleetButton,
+    StatusPill,
+    BannerAlert,
+    AgentLogoBadge,
+    CalmPageHeader,
+    ExpandToggleButton,
+} from "widgets.slint";
+
+component IconActionButton inherits Rectangle {
+    in property <string> icon-id: "copy";
+    in property <string> label;
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "ghost"
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover;
+    property <bool> pressed: touch.pressed;
+    property <bool> has-focus: focus.has-focus;
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-height: root.compact ? 28px : 34px;
+    max-height: root.compact ? 34px : 40px;
+    min-width: Math.max(root.compact ? 32px : 36px, btn-item.preferred-width);
+    border-radius: ThemeTokens.r-control;
+    border-width: root.has-focus ? 2px : (root.variant == "ghost" ? 0px : 1px);
+    border-color: root.has-focus
+        ? ThemeTokens.accent
+        : (root.variant == "primary" ? ThemeTokens.accent-fill : ThemeTokens.border);
+    background: !root.enabled
+        ? ThemeTokens.surface-2
+        : (root.variant == "primary"
+            ? (root.pressed || root.hovered ? ThemeTokens.accent-hover : ThemeTokens.accent-fill)
+            : (root.hovered ? ThemeTokens.surface-3 : (root.variant == "ghost" ? transparent : ThemeTokens.surface)));
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    btn-item := HorizontalLayout {
+        padding-left: root.compact ? 10px : 12px;
+        padding-right: root.compact ? 10px : 12px;
+        padding-top: root.compact ? 4px : 6px;
+        padding-bottom: root.compact ? 4px : 6px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: root.compact ? 13px : 14px;
+                icon-color: !root.enabled
+                    ? ThemeTokens.muted
+                    : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.variant == "primary" ? 600 : 500;
+            color: !root.enabled
+                ? ThemeTokens.muted
+                : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            vertical-alignment: center;
+            overflow: clip;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component GuideStepItem inherits HorizontalLayout {
+    in property <string> step-num;
+    in property <string> step-text;
+
+    spacing: 10px;
+    vertical-stretch: 0;
+
+    Text {
+        text: root.step-num;
+        font-family: ThemeTokens.font-mono;
+        font-size: ThemeTokens.font-h2;
+        font-weight: 700;
+        color: ThemeTokens.accent;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.step-text;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: 600;
+        color: ThemeTokens.ink;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        wrap: word-wrap;
+    }
+}
+
+component GuideCurrentConnCard inherits SurfaceCard {
+    in property <string> server-url;
+    in property <string> data-dir;
+    callback copy-connect();
+
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+        alignment: start;
+
+        Text {
+            text: ThemeTokens.tr("CURRENT CONNECTION", "KẾT NỐI HIỆN TẠI");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.45px;
+            color: ThemeTokens.muted;
+        }
+
+        Text {
+            text: root.server-url != "" ? root.server-url : "http://localhost:3000";
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-body;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.data-dir != "" ? root.data-dir : "~/.agent-fleet";
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            padding-top: 2px;
+            FleetButton {
+                label: ThemeTokens.tr("Copy connection commands", "Sao chép lệnh kết nối");
+                variant: "secondary";
+                vertical-stretch: 0;
+                clicked => { root.copy-connect(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+component GuideToolItem inherits Rectangle {
+    in property <ConnectionRow> conn;
+
+    border-radius: ThemeTokens.r-control;
+    background: ThemeTokens.surface-2;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                AgentLogoBadge {
+                    agent: root.conn.tool-id;
+                    small: true;
+                }
+            }
+
+            Text {
+                text: root.conn.tool-name != "" ? root.conn.tool-name : root.conn.tool-id;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                StatusPill {
+                    glyph: root.conn.active ? "●" : "○";
+                    label: root.conn.active
+                        ? ThemeTokens.tr("Active", "Đang kết nối")
+                        : ThemeTokens.tr("Idle", "Đã kết nối");
+                    tone: root.conn.active ? "ok" : "plain";
+                }
+            }
+        }
+
+        Text {
+            text: "PID " + root.conn.pid-label + " · " + (root.conn.project-name != "" ? root.conn.project-name : "Fleet");
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+
+        if root.conn.last-command != "": Text {
+            text: root.conn.last-command;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+    }
+}
+
+component GuideToolsList inherits VerticalLayout {
+    in property <[ConnectionRow]> items;
+    in property <bool> cap-three: false;
+
+    spacing: 6px;
+    vertical-stretch: 0;
+    alignment: start;
+
+    for conn[idx] in root.items: VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 0px;
+        if !root.cap-three || idx < 3: GuideToolItem {
+            conn: conn;
+        }
+    }
+}
+
+component GuideConnectedToolsCard inherits SurfaceCard {
+    in property <[ConnectionRow]> connections;
+    in property <bool> desktop-fit: false;
+    in-out property <bool> tools-expanded: ShellState.demo-expanded;
+
+    vertical-stretch: root.desktop-fit ? 1 : 0;
+    min-height: 0px;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: root.desktop-fit ? 1 : 0;
+        min-height: 0px;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 0;
+
+            Text {
+                text: ThemeTokens.tr("Connected tools", "Công cụ đang kết nối") + " (\{root.connections.length})";
+                font-family: ThemeTokens.font-display;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if root.connections.length > 3: VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                ExpandToggleButton {
+                    expanded: root.tools-expanded;
+                    collapsed-text: ThemeTokens.tr(
+                        "Show more (\{root.connections.length})",
+                        "Xem thêm (\{root.connections.length})");
+                    expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                    clicked => { root.tools-expanded = !root.tools-expanded; }
+                }
+            }
+        }
+
+        if root.connections.length == 0: VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 6px;
+            vertical-stretch: 0;
+            Text {
+                text: ThemeTokens.tr(
+                    "No tools connected yet. Run connection commands in your terminal or agent.",
+                    "Chưa có công cụ nào kết nối. Chạy lệnh kết nối trong terminal hoặc agent của bạn.");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.connections.length > 0 && root.desktop-fit && root.tools-expanded: tools-scroll := ScrollView {
+            vertical-stretch: 1;
+            min-height: 100px;
+
+            GuideToolsList {
+                width: tools-scroll.visible-width > 0px ? tools-scroll.visible-width : parent.width;
+                items: root.connections;
+                cap-three: false;
+            }
+        }
+
+        if root.connections.length > 0 && !(root.desktop-fit && root.tools-expanded): GuideToolsList {
+            items: root.connections;
+            cap-three: !root.tools-expanded;
+        }
+
+        if root.desktop-fit && !(root.tools-expanded && root.connections.length > 0): Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+        }
+    }
+}
+
+component GuideLeaderContentCard inherits SurfaceCard {
+    in property <string> leader-content;
+    in property <bool> desktop-fit: false;
+    in property <length> fallback-editor-height: 360px;
+    callback copy-for-conversation();
+
+    vertical-stretch: root.desktop-fit ? 1 : 0;
+    min-height: 0px;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 1;
+        min-height: 0px;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 0;
+
+            Text {
+                text: ThemeTokens.tr("CONTENT FOR YOUR LEADER", "NỘI DUNG GỬI CHO LEADER");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.45px;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                IconActionButton {
+                    icon-id: "copy";
+                    label: ThemeTokens.tr("Copy", "Sao chép");
+                    variant: "secondary";
+                    compact: true;
+                    vertical-stretch: 0;
+                    clicked => { root.copy-for-conversation(); }
+                }
+            }
+        }
+
+        TextEdit {
+            text: root.leader-content;
+            read-only: true;
+            wrap: word-wrap;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-sm;
+            vertical-stretch: 1;
+            min-height: root.desktop-fit ? 120px : root.fallback-editor-height;
+        }
+    }
+}
+
+component GuideBody inherits VerticalLayout {
+    in property <bool> desktop-fit: false;
+
+    padding: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+    spacing: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+
+    // ============================================================== HEADER
+    CalmPageHeader {
+        eyebrow: ThemeTokens.tr("CONNECT & DISPATCH", "KẾT NỐI & GIAO VIỆC");
+        title: ThemeTokens.tr("LEADER GUIDE", "HƯỚNG DẪN LEADER");
+        subtitle: ThemeTokens.tr(
+            "Setup prompt & connection instructions for AI Leader agents (Claude, GPT, Antigravity)",
+            "Lời nhắc thiết lập & hướng dẫn kết nối cho các AI Leader (Claude, GPT, Antigravity)");
+
+        if !ThemeTokens.is-compact: VerticalLayout {
+            alignment: center;
+            IconActionButton {
+                icon-id: "copy";
+                label: ThemeTokens.tr("Copy for conversation", "Sao chép gửi hội thoại");
+                variant: "primary";
+                clicked => { DiagnosticsState.copy-for-conversation(); }
+            }
+        }
+    }
+
+    if ThemeTokens.is-compact: HorizontalLayout {
+        vertical-stretch: 0;
+        IconActionButton {
+            icon-id: "copy";
+            horizontal-stretch: 1;
+            label: ThemeTokens.tr("Copy for conversation", "Sao chép gửi hội thoại");
+            variant: "primary";
+            compact: true;
+            clicked => { DiagnosticsState.copy-for-conversation(); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+        vertical-stretch: 0;
+    }
+
+    // Notices
+    if DiagnosticsState.copied-notice != "": BannerAlert {
+        tone: "ok";
+        title: DiagnosticsState.copied-notice;
+    }
+
+    if DiagnosticsState.guide-error != "": BannerAlert {
+        tone: "error";
+        title: ThemeTokens.tr("Guide error", "Lỗi hướng dẫn");
+        detail: DiagnosticsState.guide-error;
+        action-label: ThemeTokens.tr("Retry", "Thử lại");
+        action-clicked => { DiagnosticsState.refresh(); }
+    }
+
+    // ================================================== 3-STEP INSTRUCTION BANNER
+    SurfaceCard {
+        vertical-stretch: 0;
+        background: ThemeTokens.surface-2;
+
+        VerticalLayout {
+            vertical-stretch: 0;
+
+            if ThemeTokens.viewport-width >= 720px && !ThemeTokens.is-compact: HorizontalLayout {
+                padding-left: ThemeTokens.sp-lg;
+                padding-right: ThemeTokens.sp-lg;
+                padding-top: root.desktop-fit ? 10px : ThemeTokens.sp-md;
+                padding-bottom: root.desktop-fit ? 10px : ThemeTokens.sp-md;
+                spacing: ThemeTokens.sp-md;
+
+                GuideStepItem {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    step-num: "01";
+                    step-text: ThemeTokens.tr("Copy the guide", "Sao chép hướng dẫn");
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                GuideStepItem {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    step-num: "02";
+                    step-text: ThemeTokens.tr("Paste into your leader conversation", "Dán vào hội thoại với leader");
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                GuideStepItem {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    step-num: "03";
+                    step-text: ThemeTokens.tr("Dispatch and review in the app", "Giao việc và duyệt trong app");
+                }
+            }
+
+            if ThemeTokens.viewport-width < 720px || ThemeTokens.is-compact: VerticalLayout {
+                padding: ThemeTokens.sp-md;
+                spacing: ThemeTokens.sp-sm;
+
+                GuideStepItem {
+                    step-num: "01";
+                    step-text: ThemeTokens.tr("Copy the guide", "Sao chép hướng dẫn");
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                GuideStepItem {
+                    step-num: "02";
+                    step-text: ThemeTokens.tr("Paste into your leader conversation", "Dán vào hội thoại với leader");
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                GuideStepItem {
+                    step-num: "03";
+                    step-text: ThemeTokens.tr("Dispatch and review in the app", "Giao việc và duyệt trong app");
+                }
+            }
+        }
+    }
+
+    // ====================================== 2-COLUMN GRID (>= 900px) OR STACKED (< 900px)
+    if ThemeTokens.viewport-width >= 900px: HorizontalLayout {
+        spacing: ThemeTokens.sp-lg;
+        vertical-stretch: root.desktop-fit ? 1 : 0;
+        min-height: 0px;
+
+        // Left Column: 340px stack
+        VerticalLayout {
+            width: 340px;
+            horizontal-stretch: 0;
+            vertical-stretch: root.desktop-fit ? 1 : 0;
+            min-height: 0px;
+            spacing: ThemeTokens.sp-md;
+            alignment: root.desktop-fit ? stretch : start;
+
+            GuideCurrentConnCard {
+                server-url: DiagnosticsState.server-url;
+                data-dir: DiagnosticsState.data-dir;
+                copy-connect => { DiagnosticsState.copy-connect(); }
+            }
+
+            GuideConnectedToolsCard {
+                desktop-fit: root.desktop-fit;
+                connections: DiagnosticsState.connections;
+            }
+        }
+
+        // Right Column: full-height leader content card
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            vertical-stretch: root.desktop-fit ? 1 : 0;
+            min-height: 0px;
+
+            GuideLeaderContentCard {
+                desktop-fit: root.desktop-fit;
+                fallback-editor-height: 420px;
+                leader-content: DiagnosticsState.leader-content;
+                copy-for-conversation => { DiagnosticsState.copy-for-conversation(); }
+            }
+        }
+    }
+
+    if ThemeTokens.viewport-width < 900px: VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        GuideCurrentConnCard {
+            server-url: DiagnosticsState.server-url;
+            data-dir: DiagnosticsState.data-dir;
+            copy-connect => { DiagnosticsState.copy-connect(); }
+        }
+
+        GuideConnectedToolsCard {
+            desktop-fit: false;
+            connections: DiagnosticsState.connections;
+        }
+
+        GuideLeaderContentCard {
+            desktop-fit: false;
+            fallback-editor-height: 340px;
+            leader-content: DiagnosticsState.leader-content;
+            copy-for-conversation => { DiagnosticsState.copy-for-conversation(); }
+        }
+    }
+}
+
+export component GuidePanel inherits Rectangle {
+    background: transparent;
+
+    if ThemeTokens.is-desktop-fit: GuideBody {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        desktop-fit: true;
+    }
+
+    if !ThemeTokens.is-desktop-fit: scroll := ScrollView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        GuideBody {
+            width: scroll.visible-width > 0px ? scroll.visible-width : root.width;
+            alignment: start;
+            desktop-fit: false;
+        }
+    }
+}

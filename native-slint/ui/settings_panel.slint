@@ -1,346 +1,655 @@
-// P2 · Settings panel — appearance preferences, save feedback and connection diagnostics.
-// Preferences are shared with the desktop build through `desktop-settings.json`.
+// Compact Zero-Scroll Settings Modal (parity with `web/src/ui/AppearanceMenu.tsx`).
 import { ScrollView } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
-import { PrefsUi } from "types.slint";
-import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert } from "widgets.slint";
+import { SettingsState } from "state/settings_state.slint";
+import { ShellState } from "state/shell_state.slint";
+import { StatusPill, BannerAlert } from "widgets.slint";
+import { NavVectorIcon } from "sidebar.slint";
 
-component FieldLabel inherits Text {
-    font-family: "Segoe UI";
-    font-size: ThemeTokens.font-xs;
-    font-weight: 600;
-    color: ThemeTokens.muted;
-    vertical-alignment: center;
-}
-
-component MetaText inherits Text {
-    font-family: "Segoe UI";
-    font-size: ThemeTokens.font-xs;
-    color: ThemeTokens.muted;
-    vertical-alignment: center;
-}
-
-component SectionTitle inherits Text {
-    font-family: "Segoe UI";
-    font-size: ThemeTokens.font-body;
-    font-weight: 600;
-    color: ThemeTokens.ink;
-    vertical-alignment: center;
-}
-
-component ValueText inherits Text {
-    font-family: "Cascadia Mono";
-    font-size: ThemeTokens.font-xs;
-    color: ThemeTokens.ink;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-// Labelled diagnostic value: one line on wide viewports, stacked when compact.
-component InfoRow inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-
-    spacing: 2px;
-
-    if ThemeTokens.is-compact: VerticalLayout {
-        spacing: 2px;
-        FieldLabel { text: root.label; }
-        ValueText { text: root.value == "" ? "—" : root.value; }
-    }
-
-    if !ThemeTokens.is-compact: HorizontalLayout {
-        spacing: ThemeTokens.sp-sm;
-        FieldLabel {
-            text: root.label;
-            min-width: 116px;
-        }
-        ValueText {
-            text: root.value == "" ? "—" : root.value;
-            horizontal-stretch: 1;
-        }
-    }
-}
-
-// One labelled chip group. `values` carries the backend/preference value written back to
-// `desktop-settings.json`, `labels` carries the localized label shown on the chip.
-component ChipGroup inherits VerticalLayout {
+component SettingCard inherits Rectangle {
     in property <string> title;
-    in property <[string]> values;
-    in property <[string]> labels;
-    in property <string> current;
-    callback picked(string);
 
-    spacing: ThemeTokens.sp-xs;
+    vertical-stretch: 0;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    background: ThemeTokens.surface-2;
 
-    FieldLabel { text: root.title; }
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 9px;
+        spacing: 5px;
 
-    if !ThemeTokens.is-compact: HorizontalLayout {
-        spacing: ThemeTokens.sp-xs;
-        for value[i] in root.values : ChipOption {
-            label: root.labels[i];
-            active: root.current == value;
-            clicked => { root.picked(value); }
+        if root.title != "": Text {
+            text: root.title;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+
+        @children
+    }
+}
+
+component SettingOptionButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-id: "";
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <bool> show-swatch: false;
+    in property <color> swatch-frame: #E8EEF7;
+    in property <color> swatch-paper: #FFFFFF;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 28px;
+    min-width: max(32px, opt-item.preferred-width);
+    border-radius: 7px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus || (root.active && root.enabled)
+        ? ThemeTokens.accent
+        : (touch.has-hover && root.enabled ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: root.active && root.enabled
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover && root.enabled ? ThemeTokens.surface-3 : ThemeTokens.surface);
+    opacity: root.enabled ? 1.0 : 0.5;
+    animate background { duration: ThemeTokens.anim-duration; }
+    animate border-color { duration: ThemeTokens.anim-duration; }
+
+    opt-item := HorizontalLayout {
+        padding-left: root.compact ? 6px : 10px;
+        padding-right: root.compact ? 6px : 10px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.icon-id != "": VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: 13px;
+                icon-color: root.active && root.enabled ? ThemeTokens.accent : ThemeTokens.ink;
+            }
+        }
+
+        if root.show-swatch: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 13px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                background: root.swatch-frame;
+
+                Rectangle {
+                    x: 5px;
+                    y: 2px;
+                    width: 11px;
+                    height: 8px;
+                    border-radius: 2px;
+                    border-width: 1px;
+                    border-color: #CBD5E1;
+                    background: root.swatch-paper;
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: root.active ? 600 : 500;
+            color: root.active && root.enabled ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-checked: root.active;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component SquareCloseButton inherits Rectangle {
+    in property <string> accessible-text: ThemeTokens.tr("Close settings", "Đóng cài đặt");
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus
+        ? ThemeTokens.accent
+        : (touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: touch.has-hover ? ThemeTokens.surface-3 : ThemeTokens.surface-2;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    NavVectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-id: "close";
+        icon-size: 14px;
+        icon-color: touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.accessible-text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+component LanguageSegment inherits Rectangle {
+    property <bool> is-en: SettingsState.prefs.language == "en";
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 28px;
+    width: 76px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    background: ThemeTokens.surface-3;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 5px;
+            border-width: root.is-en ? 1px : 0px;
+            border-color: ThemeTokens.border;
+            background: root.is-en ? ThemeTokens.surface : (en-touch.has-hover ? ThemeTokens.surface-2 : transparent);
+            Text {
+                text: "EN";
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: root.is-en ? 600 : 500;
+                color: root.is-en ? ThemeTokens.ink : ThemeTokens.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            en-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "English";
+                accessible-checked: root.is-en;
+                clicked => { SettingsState.set-language("en"); }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 5px;
+            border-width: !root.is-en ? 1px : 0px;
+            border-color: ThemeTokens.border;
+            background: !root.is-en ? ThemeTokens.surface : (vi-touch.has-hover ? ThemeTokens.surface-2 : transparent);
+            Text {
+                text: "VI";
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: !root.is-en ? 600 : 500;
+                color: !root.is-en ? ThemeTokens.ink : ThemeTokens.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            vi-touch := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "Tiếng Việt";
+                accessible-checked: !root.is-en;
+                clicked => { SettingsState.set-language("vi"); }
+            }
+        }
+    }
+}
+
+component SettingsLanguageCard inherits SettingCard {
+    title: ThemeTokens.tr("LANGUAGE", "NGÔN NGỮ");
+    HorizontalLayout {
+        LanguageSegment {}
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component SettingsHardwareCard inherits SettingCard {
+    title: ThemeTokens.tr("HARDWARE", "PHẦN CỨNG");
+    HorizontalLayout {
+        SettingOptionButton {
+            icon-id: "cpu";
+            label: ThemeTokens.tr("Hardware", "Phần cứng");
+            active: SettingsState.show-hardware;
+            clicked => {
+                SettingsState.show-hardware = !SettingsState.show-hardware;
+                ShellState.show-hardware = SettingsState.show-hardware;
+                SettingsState.toggle-hardware(SettingsState.show-hardware);
+            }
         }
         Rectangle { horizontal-stretch: 1; }
     }
+}
 
-    if ThemeTokens.is-compact: VerticalLayout {
-        spacing: ThemeTokens.sp-xs;
-        for value[i] in root.values : ChipOption {
-            label: root.labels[i];
-            active: root.current == value;
-            clicked => { root.picked(value); }
+component SettingsTextSizeCard inherits SettingCard {
+    title: ThemeTokens.tr("TEXT SIZE", "CỠ CHỮ");
+    HorizontalLayout {
+        spacing: 4px;
+        SettingOptionButton {
+            compact: true;
+            label: ThemeTokens.tr("Standard (15px)", "Chuẩn (15px)");
+            active: SettingsState.prefs.size == "standard" || SettingsState.prefs.size == "";
+            clicked => { SettingsState.set-size("standard"); }
+        }
+        SettingOptionButton {
+            compact: true;
+            label: ThemeTokens.tr("Large (16px)", "Lớn (16px)");
+            active: SettingsState.prefs.size == "large";
+            clicked => { SettingsState.set-size("large"); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component SettingsMotionCard inherits SettingCard {
+    title: ThemeTokens.tr("MOTION", "CHUYỂN ĐỘNG");
+    HorizontalLayout {
+        spacing: 4px;
+        SettingOptionButton {
+            compact: true;
+            label: ThemeTokens.tr("System", "Hệ thống");
+            active: SettingsState.prefs.motion == "system" || SettingsState.prefs.motion == "";
+            clicked => { SettingsState.set-motion("system"); }
+        }
+        SettingOptionButton {
+            compact: true;
+            label: ThemeTokens.tr("Reduced", "Giảm");
+            active: SettingsState.prefs.motion == "reduced";
+            clicked => { SettingsState.set-motion("reduced"); }
+        }
+        SettingOptionButton {
+            compact: true;
+            label: ThemeTokens.tr("Off", "Tắt");
+            active: SettingsState.prefs.motion == "off";
+            clicked => { SettingsState.set-motion("off"); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component SettingsBody inherits VerticalLayout {
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 10px;
+    padding-bottom: 12px;
+    spacing: 8px;
+    alignment: start;
+
+    if SettingsState.prefs.load-error != "": BannerAlert {
+        vertical-stretch: 0;
+        tone: "warn";
+        title: ThemeTokens.tr(
+            "Previous settings could not be read — using defaults",
+            "Không đọc được tệp cài đặt trước đó — đang dùng mặc định");
+        detail: SettingsState.prefs.load-error;
+    }
+
+    if SettingsState.prefs.save-error != "": BannerAlert {
+        vertical-stretch: 0;
+        tone: "error";
+        title: ThemeTokens.tr("Could not save settings", "Không lưu được cài đặt");
+        detail: SettingsState.prefs.save-error;
+        action-label: ThemeTokens.tr("Retry save", "Thử lưu lại");
+        action-clicked => { SettingsState.retry-save(); }
+    }
+
+    // Row 1 (2-col): LANGUAGE + HARDWARE
+    if ThemeTokens.viewport-width >= 390px: HorizontalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        SettingsLanguageCard { horizontal-stretch: 1; min-width: 0px; }
+        SettingsHardwareCard { horizontal-stretch: 1; min-width: 0px; }
+    }
+    if ThemeTokens.viewport-width < 390px: VerticalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        SettingsLanguageCard {}
+        SettingsHardwareCard {}
+    }
+
+    // Row 2 (full width): THEME — 3 crisp buttons ONLY (Light, Dark, System)
+    SettingCard {
+        title: ThemeTokens.tr("THEME", "GIAO DIỆN");
+
+        HorizontalLayout {
+            spacing: 6px;
+            SettingOptionButton {
+                icon-id: "sun";
+                label: ThemeTokens.tr("Light", "Sáng");
+                active: SettingsState.prefs.theme == "light";
+                clicked => { SettingsState.set-theme("light"); }
+            }
+            SettingOptionButton {
+                icon-id: "moon";
+                label: ThemeTokens.tr("Dark", "Tối");
+                active: SettingsState.prefs.theme == "dark";
+                clicked => { SettingsState.set-theme("dark"); }
+            }
+            SettingOptionButton {
+                icon-id: "monitor";
+                label: ThemeTokens.tr("System", "Hệ thống");
+                active: SettingsState.prefs.theme == "system";
+                clicked => { SettingsState.set-theme("system"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+
+    // Row 3 (full width): LIGHT SURFACE
+    SettingCard {
+        title: ThemeTokens.tr("LIGHT SURFACE", "NỀN SÁNG");
+
+        HorizontalLayout {
+            spacing: 6px;
+            SettingOptionButton {
+                show-swatch: true;
+                swatch-frame: #E8EEF7;
+                swatch-paper: #FFFFFF;
+                label: ThemeTokens.tr("White (default)", "Trắng (mặc định)");
+                active: SettingsState.prefs.style == "plain";
+                enabled: !ThemeTokens.dark;
+                clicked => { SettingsState.set-style("plain"); }
+            }
+            SettingOptionButton {
+                show-swatch: true;
+                swatch-frame: #ECE7DA;
+                swatch-paper: #FAF8F4;
+                label: ThemeTokens.tr("Warm paper", "Giấy ấm");
+                active: SettingsState.prefs.style == "warm";
+                enabled: !ThemeTokens.dark;
+                clicked => { SettingsState.set-style("warm"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        if ThemeTokens.dark: Text {
+            text: ThemeTokens.tr(
+                "Applies in light mode; saved for when you switch back.",
+                "Áp dụng cho chế độ sáng; lựa chọn sẽ có hiệu lực khi chuyển về giao diện sáng.");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            wrap: word-wrap;
+        }
+    }
+
+    // Row 4 (full width): FONT + preview strip
+    SettingCard {
+        title: ThemeTokens.tr("FONT", "PHÔNG CHỮ");
+
+        HorizontalLayout {
+            spacing: 6px;
+            SettingOptionButton {
+                label: "Segoe UI";
+                active: SettingsState.prefs.font == "system" || SettingsState.prefs.font == "";
+                clicked => { SettingsState.set-font("system"); }
+            }
+            SettingOptionButton {
+                label: "Inter";
+                active: SettingsState.prefs.font == "inter";
+                clicked => { SettingsState.set-font("inter"); }
+            }
+            SettingOptionButton {
+                label: "Bricolage";
+                active: SettingsState.prefs.font == "bricolage";
+                clicked => { SettingsState.set-font("bricolage"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: ThemeTokens.border;
+            background: ThemeTokens.surface;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+
+                Text {
+                    text: "Tiếng Việt rõ dấu — 12.450 token · 98%";
+                    font-family: ThemeTokens.resolve-font-display(SettingsState.prefs.font);
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: 500;
+                    color: ThemeTokens.ink;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // Row 5 (2-col): TEXT SIZE + MOTION
+    if ThemeTokens.viewport-width >= 480px: HorizontalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        SettingsTextSizeCard { horizontal-stretch: 1; min-width: 0px; }
+        SettingsMotionCard { horizontal-stretch: 1; min-width: 0px; }
+    }
+    if ThemeTokens.viewport-width < 480px: VerticalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        SettingsTextSizeCard {}
+        SettingsMotionCard {}
+    }
+
+    // Row 6 (full width): Reset to default footer card
+    Rectangle {
+        vertical-stretch: 0;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        background: ThemeTokens.surface-2;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+
+            Rectangle {
+                vertical-stretch: 0;
+                horizontal-stretch: 0;
+                height: 28px;
+                min-width: reset-item.preferred-width;
+                border-radius: 7px;
+                border-width: reset-focus.has-focus ? 1.5px : 0px;
+                border-color: ThemeTokens.accent;
+                background: reset-touch.has-hover ? ThemeTokens.surface-3 : transparent;
+                animate background { duration: ThemeTokens.anim-duration; }
+
+                reset-item := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+                        NavVectorIcon {
+                            icon-id: "rotate-ccw";
+                            icon-size: 13px;
+                            icon-color: reset-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                        }
+                    }
+
+                    Text {
+                        text: ThemeTokens.tr("Reset to default", "Khôi phục mặc định");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 500;
+                        color: reset-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                reset-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                            SettingsState.reset-defaults();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+
+                reset-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: ThemeTokens.tr("Reset to default", "Khôi phục mặc định");
+                    accessible-action-default => { SettingsState.reset-defaults(); }
+                    clicked => { SettingsState.reset-defaults(); }
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 }
 
 export component SettingsPanel inherits Rectangle {
-    in property <PrefsUi> prefs;
-    in property <bool> save-ok-notice: false;
-    in property <string> server-url;
-    in property <string> instance-id;
-    in property <string> ws-status;
-    in property <string> data-dir;
+    in property <bool> show-close: true;
 
-    callback set-theme(string);
-    callback set-style(string);
-    callback set-language(string);
-    callback set-size(string);
-    callback set-motion(string);
-    callback set-font(string);
-    callback retry-save();
-    callback reconnect-clicked();
+    property <bool> use-scroll: ThemeTokens.viewport-height < 760px;
 
-    // Connection badge derived from the WS status string; unknown values stay neutral so
-    // the pill never claims a healthy link.
-    property <string> ws-tone: root.ws-status == "ok"
-        || root.ws-status == "online"
-        || root.ws-status == "open"
-        || root.ws-status == "connected"
-        || root.ws-status == "ready"
-        ? "ok"
-        : (root.ws-status == "connecting"
-            || root.ws-status == "reconnecting"
-            || root.ws-status == "pending"
-            || root.ws-status == "idle"
-            ? "warn"
-            : (root.ws-status == "offline"
-                || root.ws-status == "disconnected"
-                || root.ws-status == "closed"
-                || root.ws-status == "error"
-                || root.ws-status == "failed"
-                ? "bad"
-                : "plain"));
-    property <string> ws-glyph: root.ws-tone == "ok"
-        ? "✓"
-        : (root.ws-tone == "warn" ? "•" : (root.ws-tone == "bad" ? "!" : ""));
-    property <string> ws-label: root.ws-status == ""
-        ? ThemeTokens.tr("Unknown", "Chưa rõ")
-        : root.ws-status;
+    background: ThemeTokens.surface;
+    preferred-height: main-col.preferred-height;
 
-    background: transparent;
+    main-col := VerticalLayout {
+        spacing: 0px;
 
-    VerticalLayout {
-        ScrollView {
+        // ------------------------------------------------ 1 · Modal Header
+        header-box := Rectangle {
+            vertical-stretch: 0;
+            background: ThemeTokens.surface;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 10px;
+
+                Text {
+                    text: ThemeTokens.tr("Settings", "Cài đặt");
+                    font-family: ThemeTokens.font-display;
+                    font-size: ThemeTokens.font-h2;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+
+                if SettingsState.prefs.is-saving || SettingsState.save-ok-notice: VerticalLayout {
+                    alignment: center;
+                    StatusPill {
+                        glyph: SettingsState.prefs.is-saving ? "•" : "✓";
+                        label: SettingsState.prefs.is-saving
+                            ? ThemeTokens.tr("Saving", "Đang lưu")
+                            : ThemeTokens.tr("Saved", "Đã lưu");
+                        tone: SettingsState.prefs.is-saving ? "warn" : "ok";
+                    }
+                }
+
+                if root.show-close: VerticalLayout {
+                    alignment: center;
+                    SquareCloseButton {
+                        accessible-text: ThemeTokens.tr("Close settings", "Đóng cài đặt");
+                        clicked => {
+                            ShellState.settings-open = false;
+                            if (ShellState.active-page == "settings") {
+                                ShellState.active-page = "dashboard";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 0;
+            height: 1px;
+            background: ThemeTokens.border;
+        }
+
+        // ------------------------------------------------ 2 · Zero-Scroll Desktop Body / Compact Scroll Fallback
+        if !root.use-scroll: SettingsBody {
+            vertical-stretch: 0;
+        }
+
+        if root.use-scroll: settings-scroll := ScrollView {
             vertical-stretch: 1;
+            preferred-height: body-scrolled.preferred-height;
 
-            VerticalLayout {
-                width: parent.width;
-                padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
-                spacing: ThemeTokens.sp-md;
-
-                // ------------------------------------------------ title & save feedback
-                VerticalLayout {
-                    spacing: ThemeTokens.sp-xs;
-
-                    Text {
-                        text: ThemeTokens.tr("Settings", "Cài đặt");
-                        font-family: "Segoe UI";
-                        color: ThemeTokens.ink;
-                        font-size: ThemeTokens.font-h2;
-                        font-weight: 600;
-                    }
-
-                    MetaText {
-                        text: ThemeTokens.tr(
-                            "Appearance options are shared with the desktop build and synced to desktop-settings.json.",
-                            "Các tuỳ chọn giao diện dùng chung với bản desktop và được đồng bộ với desktop-settings.json.");
-                        wrap: word-wrap;
-                    }
-                }
-
-                if root.prefs.is-saving || root.save-ok-notice: HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    if root.prefs.is-saving: MetaText {
-                        text: ThemeTokens.tr("Saving...", "Đang lưu...");
-                    }
-                    if root.save-ok-notice && !root.prefs.is-saving: StatusPill {
-                        glyph: "✓";
-                        label: ThemeTokens.tr("Saved", "Đã lưu");
-                        tone: "ok";
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-
-                if root.prefs.load-error != "": BannerAlert {
-                    tone: "warn";
-                    title: ThemeTokens.tr(
-                        "Previous settings could not be read — using defaults",
-                        "Không đọc được tệp cài đặt trước đó — đang dùng mặc định");
-                    detail: root.prefs.load-error;
-                }
-
-                if root.prefs.save-error != "": BannerAlert {
-                    tone: "error";
-                    title: ThemeTokens.tr(
-                        "Could not save settings",
-                        "Không lưu được cài đặt");
-                    detail: root.prefs.save-error;
-                    action-label: ThemeTokens.tr("Retry save", "Thử lưu lại");
-                    action-clicked => { root.retry-save(); }
-                }
-
-                // ------------------------------------------------------ appearance card
-                SurfaceCard {
-                    VerticalLayout {
-                        padding: ThemeTokens.sp-md;
-                        spacing: ThemeTokens.sp-md;
-
-                        SectionTitle {
-                            text: ThemeTokens.tr("Appearance", "Giao diện");
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Theme", "Chủ đề");
-                            values: ["light", "dark", "system"];
-                            labels: [
-                                ThemeTokens.tr("Light", "Sáng"),
-                                ThemeTokens.tr("Dark", "Tối"),
-                                ThemeTokens.tr("System", "Theo hệ thống")
-                            ];
-                            current: root.prefs.theme;
-                            picked(value) => { root.set-theme(value); }
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Surface", "Nền giấy");
-                            values: ["plain", "warm"];
-                            labels: [
-                                ThemeTokens.tr("Plain", "Trắng thoáng"),
-                                ThemeTokens.tr("Warm paper", "Giấy ấm")
-                            ];
-                            current: root.prefs.style;
-                            picked(value) => { root.set-style(value); }
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Language", "Ngôn ngữ");
-                            values: ["vi", "en"];
-                            labels: ["Tiếng Việt", "English"];
-                            current: root.prefs.language;
-                            picked(value) => { root.set-language(value); }
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Text size", "Cỡ chữ");
-                            values: ["standard", "large"];
-                            labels: [
-                                ThemeTokens.tr("Standard", "Chuẩn"),
-                                ThemeTokens.tr("Large", "Lớn")
-                            ];
-                            current: root.prefs.size;
-                            picked(value) => { root.set-size(value); }
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Motion", "Chuyển động");
-                            values: ["system", "reduced", "off"];
-                            labels: [
-                                ThemeTokens.tr("System", "Theo hệ thống"),
-                                ThemeTokens.tr("Reduced", "Giảm nhẹ"),
-                                ThemeTokens.tr("Off", "Tắt")
-                            ];
-                            current: root.prefs.motion;
-                            picked(value) => { root.set-motion(value); }
-                        }
-
-                        ChipGroup {
-                            title: ThemeTokens.tr("Font", "Font chữ");
-                            values: ["system", "inter", "bricolage"];
-                            labels: [
-                                ThemeTokens.tr("System (Segoe UI)", "Hệ thống (Segoe UI)"),
-                                "Inter",
-                                "Bricolage"
-                            ];
-                            current: root.prefs.font;
-                            picked(value) => { root.set-font(value); }
-                        }
-                    }
-                }
-
-                // ---------------------------------------------- connection & diagnostics
-                SurfaceCard {
-                    VerticalLayout {
-                        padding: ThemeTokens.sp-md;
-                        spacing: ThemeTokens.sp-md;
-
-                        SectionTitle {
-                            text: ThemeTokens.tr("Connection & Diagnostics", "Kết nối & Chẩn đoán");
-                        }
-
-                        HorizontalLayout {
-                            spacing: ThemeTokens.sp-sm;
-                            FieldLabel {
-                                text: ThemeTokens.tr("WebSocket", "WebSocket");
-                                vertical-alignment: center;
-                            }
-                            StatusPill {
-                                glyph: root.ws-glyph;
-                                label: root.ws-label;
-                                tone: root.ws-tone;
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-
-                        VerticalLayout {
-                            spacing: ThemeTokens.sp-sm;
-
-                            InfoRow {
-                                label: ThemeTokens.tr("Server URL", "Địa chỉ server");
-                                value: root.server-url;
-                            }
-                            InfoRow {
-                                label: ThemeTokens.tr("Instance", "Mã instance");
-                                value: root.instance-id;
-                            }
-                            InfoRow {
-                                label: ThemeTokens.tr("Data directory", "Thư mục dữ liệu");
-                                value: root.data-dir;
-                            }
-                        }
-
-                        Text {
-                            text: ThemeTokens.tr(
-                                "Access tokens stay on the Fleet server and are never displayed here. If you suspect a leak, rotate the token and reconnect.",
-                                "Token truy cập chỉ nằm trên server Fleet và không bao giờ hiển thị ở đây. Nếu nghi ngờ token bị lộ, hãy tạo lại token rồi kết nối lại.");
-                            font-family: "Segoe UI";
-                            font-size: ThemeTokens.font-xs;
-                            color: ThemeTokens.muted;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            spacing: ThemeTokens.sp-sm;
-                            FleetButton {
-                                label: ThemeTokens.tr("Reconnect", "Kết nối lại");
-                                variant: "secondary";
-                                clicked => { root.reconnect-clicked(); }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                    }
-                }
+            body-scrolled := SettingsBody {
+                width: settings-scroll.visible-width > 0px ? settings-scroll.visible-width : root.width;
             }
         }
     }

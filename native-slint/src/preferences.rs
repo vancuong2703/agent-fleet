@@ -16,6 +16,16 @@ pub const LANGUAGES: [&str; 2] = ["vi", "en"];
 pub const APPEARANCE_STYLES: [&str; 2] = ["plain", "warm"];
 /// Whitelisted `appearance.font` values.
 pub const APPEARANCE_FONTS: [&str; 3] = ["system", "inter", "bricolage"];
+
+/// Maps `appearance.font` (`"system" | "inter" | "bricolage"`) to `(font_sans, font_display)`
+/// matching `web/src/styles/reference.css` `[data-font]` rules.
+pub fn resolve_font_families(font: &str) -> (&'static str, &'static str) {
+    match font {
+        "inter" => ("Inter", "Inter"),
+        "bricolage" => ("Segoe UI", "Bricolage Grotesque"),
+        _ => ("Segoe UI", "Segoe UI"),
+    }
+}
 /// Whitelisted `appearance.size` values.
 pub const APPEARANCE_SIZES: [&str; 2] = ["standard", "large"];
 /// Whitelisted `appearance.motion` values.
@@ -361,6 +371,17 @@ impl PreferencesStore {
         self.prefs.last_thinking = thinking.filter(|value| !value.trim().is_empty());
         self.save()
     }
+
+    /// Resets theme, language, appearance, and hardware sidebar visibility to calm defaults and persists.
+    pub fn reset_to_defaults(&mut self) -> Result<()> {
+        self.prefs.theme = THEME_DEFAULT.into();
+        self.prefs.language = LANGUAGE_DEFAULT.into();
+        self.prefs.appearance = AppearancePreferences::default();
+        self.prefs
+            .extra
+            .insert("showHardware".into(), Value::Bool(true));
+        self.save()
+    }
 }
 
 fn validated(value: &str, whitelist: &[&str], label: &str, fallback: &str) -> Result<String> {
@@ -581,6 +602,7 @@ mod tests {
         assert!(store.set_theme("neon").is_err());
         assert!(store.set_language("fr").is_err());
         assert!(store.set_appearance_style("fancy").is_err());
+        assert!(store.set_appearance_font("comic").is_err());
         assert!(store.set_appearance_size("tiny").is_err());
         assert!(store.set_appearance_motion("hyper").is_err());
         assert_eq!(store.prefs.theme, "light");
@@ -588,6 +610,7 @@ mod tests {
         store.set_theme("system").unwrap();
         store.set_language("en").unwrap();
         store.set_appearance_style("warm").unwrap();
+        store.set_appearance_font("inter").unwrap();
         store.set_appearance_size("large").unwrap();
         store.set_appearance_motion("reduced").unwrap();
         store.set_selected_plan(Some("plan-9".into())).unwrap();
@@ -599,13 +622,32 @@ mod tests {
         assert_eq!(reloaded.prefs.theme, "system");
         assert_eq!(reloaded.prefs.language, "en");
         assert_eq!(reloaded.prefs.appearance.style, "warm");
+        assert_eq!(reloaded.prefs.appearance.font, "inter");
         assert_eq!(reloaded.prefs.appearance.size, "large");
         assert_eq!(reloaded.prefs.appearance.motion, "reduced");
         assert_eq!(reloaded.prefs.selected_plan_id.as_deref(), Some("plan-9"));
         assert_eq!(reloaded.prefs.last_thinking.as_deref(), Some("high"));
         assert_eq!(reloaded.prefs.layout.inspector_width, 520);
         assert_eq!(reloaded.prefs.layout.terminal_height, 240);
+
+        store.set_appearance_font("bricolage").unwrap();
+        assert_eq!(
+            PreferencesStore::load_from_dir(&dir).prefs.appearance.font,
+            "bricolage"
+        );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_font_families_maps_whitelisted_and_unknown_values() {
+        assert_eq!(resolve_font_families("system"), ("Segoe UI", "Segoe UI"));
+        assert_eq!(resolve_font_families("inter"), ("Inter", "Inter"));
+        assert_eq!(
+            resolve_font_families("bricolage"),
+            ("Segoe UI", "Bricolage Grotesque")
+        );
+        assert_eq!(resolve_font_families("unknown"), ("Segoe UI", "Segoe UI"));
+        assert_eq!(resolve_font_families(""), ("Segoe UI", "Segoe UI"));
     }
 
     #[test]
@@ -619,6 +661,29 @@ mod tests {
         store.prefs.theme = "system".into();
         let expected = registry::apps_use_light_theme().is_some_and(|value| value == 0);
         assert_eq!(store.effective_dark(), expected);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_to_defaults_restores_appearance_language_and_hardware() {
+        let dir = temp_dir("reset");
+        write_settings(
+            &dir,
+            r#"{"theme":"dark","language":"en","showHardware":false,"windowBounds":{"width":1280},"appearance":{"style":"warm","font":"bricolage","size":"large","motion":"off"}}"#,
+        );
+        let mut store = PreferencesStore::load_from_dir(&dir);
+        store.reset_to_defaults().unwrap();
+        assert_eq!(store.prefs.theme, "light");
+        assert_eq!(store.prefs.language, "vi");
+        assert_eq!(store.prefs.appearance, AppearancePreferences::default());
+        assert_eq!(store.prefs.extra.get("showHardware"), Some(&Value::Bool(true)));
+        assert_eq!(store.prefs.extra["windowBounds"]["width"], 1280);
+
+        let reloaded = PreferencesStore::load_from_dir(&dir);
+        assert_eq!(reloaded.prefs.theme, "light");
+        assert_eq!(reloaded.prefs.language, "vi");
+        assert_eq!(reloaded.prefs.appearance, AppearancePreferences::default());
+        assert_eq!(reloaded.prefs.extra.get("showHardware"), Some(&Value::Bool(true)));
         let _ = fs::remove_dir_all(&dir);
     }
 }

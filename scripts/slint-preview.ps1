@@ -2,7 +2,12 @@ param(
     [ValidateSet('build', 'test', 'run', 'check')][string]$Action = 'run',
     [string]$DataDirectory = '',
     [switch]$Demo,
-    [switch]$Release
+    [switch]$Release,
+    [ValidateRange(0, 1024)][int]$Jobs = 0,
+    [string]$Package = '',
+    [string]$Bin = '',
+    [switch]$Workspace,
+    [switch]$UseLld
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -45,11 +50,25 @@ $portableBin = Join-Path $toolchainRoot '.tmp\rust-portable\toolchain\bin'
 $oldPath = $env:PATH
 $oldCargo = $env:CARGO_HOME
 $oldLib = $env:LIB
+$oldLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
 try {
     if (Test-Path -LiteralPath (Join-Path $portableBin 'cargo.exe')) { $env:PATH = "$portableBin;$env:PATH" }
     if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust/Cargo is missing. See native-slint/README.md.' }
     if (!$env:CARGO_HOME -and (Test-Path -LiteralPath (Join-Path $toolchainRoot '.tmp\rust-portable\cargo-home'))) {
         $env:CARGO_HOME = Join-Path $toolchainRoot '.tmp\rust-portable\cargo-home'
+    }
+    if ($UseLld) {
+        $lldPath = Join-Path $toolchainRoot '.tmp\rust-portable\toolchain\lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+        if (!(Test-Path -LiteralPath $lldPath)) {
+            $sysroot = (& rustc --print sysroot 2>$null | Select-Object -First 1)
+            if ($sysroot) {
+                $lldPath = Join-Path $sysroot.Trim() 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+            }
+        }
+        if (!(Test-Path -LiteralPath $lldPath)) {
+            throw "rust-lld.exe not found ($lldPath); cannot use -UseLld."
+        }
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $lldPath
     }
     if (!$env:LIB) {
         # Some VS installations ship only the OneCore CRT. Scope discovery to this process.
@@ -59,12 +78,44 @@ try {
         $sdk = Get-ChildItem $sdkRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
         if ($crt -and $sdk) { $env:LIB = "$($crt.DirectoryName);$($sdk.FullName)\ucrt\x64;$($sdk.FullName)\um\x64" }
     }
-    $cargoArgs = @($Action, '--manifest-path', (Join-Path $repo 'native-slint\Cargo.toml'), '--locked', '--jobs', '4')
+    $cargoArgs = @($Action, '--manifest-path', (Join-Path $repo 'native-slint\Cargo.toml'), '--locked')
+    if ($Jobs -gt 0) { $cargoArgs += @('--jobs', "$Jobs") }
     if ($Release) { $cargoArgs += '--release' }
+
+    $hasPackage = -not [string]::IsNullOrWhiteSpace($Package)
+    $hasBin = -not [string]::IsNullOrWhiteSpace($Bin)
     if ($Action -eq 'run') {
+        if ($Workspace) { throw 'Cannot combine -Workspace with -Action run.' }
+        if ($hasPackage) {
+            $cargoArgs += @('-p', $Package)
+        } elseif ($hasBin) {
+            $binPackages = @{
+                'agent-fleet-slint' = 'agent-fleet-slint'
+                'agent-fleet-core'  = 'agent-fleet-core'
+                'fleet'             = 'fleet-cli'
+            }
+            if ($binPackages.ContainsKey($Bin)) {
+                $cargoArgs += @('-p', $binPackages[$Bin])
+            }
+        }
+        if ($hasBin) { $cargoArgs += @('--bin', $Bin) }
         $cargoArgs += '--'
         if ($Demo) { $cargoArgs += '--demo' }
         if ($DataDirectory) { $cargoArgs += @('--data-dir', $DataDirectory) }
+    } else {
+        if ($Workspace -or (-not $hasPackage -and -not $hasBin)) {
+            $cargoArgs += '--workspace'
+            if ($Action -eq 'build' -and -not $hasPackage -and -not $hasBin) {
+                $cargoArgs += '--bins'
+            }
+        }
+        if ($hasPackage) { $cargoArgs += @('-p', $Package) }
+        if ($hasBin) {
+            if (-not $hasPackage -and -not $Workspace) {
+                $cargoArgs += '--workspace'
+            }
+            $cargoArgs += @('--bin', $Bin)
+        }
     }
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "Cargo $Action failed ($LASTEXITCODE)" }
@@ -72,4 +123,5 @@ try {
     $env:PATH = $oldPath
     $env:CARGO_HOME = $oldCargo
     $env:LIB = $oldLib
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $oldLinker
 }

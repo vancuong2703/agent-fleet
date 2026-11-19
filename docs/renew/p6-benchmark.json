@@ -1,0 +1,1662 @@
+{
+  "formatVersion": 2,
+  "measuredAt": "2026-11-17T05:21:07.799Z",
+  "gitHead": "89abbb728c2989af7e5336d89237b9f8d5f237ac",
+  "packageVersion": "2.7.45",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "os": "Windows_NT 10.0.26300",
+    "version": "Windows 11 Home Single Language",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700HX",
+    "logicalCpus": 24,
+    "totalRamBytes": 16886128640,
+    "node": "24.20.0",
+    "backgroundProcessCount": 314
+  },
+  "legacyDesktop": {
+    "status": "measured",
+    "scope": "full_app_node_core_webview2",
+    "exe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleet-2.7.45\\AgentFleet.exe",
+    "version": "2.7.45",
+    "profile": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark D1OQkh\\legacy profile",
+    "launchesRequested": 5,
+    "launches": [
+      {
+        "index": 1,
+        "kind": "cold",
+        "status": "ready",
+        "startupMs": 1168.7,
+        "processCountAtReady": 9,
+        "milestones": {
+          "configMs": 509.144,
+          "tokenMs": 509.46410000000014,
+          "plansMs": 1034.7624,
+          "resourcesMs": 1168.6587,
+          "readyMs": 1168.6635,
+          "webView2Ms": 1760.5280000000002,
+          "windowMs": 1970.3537000000001
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "closeMainWindowRequested": true,
+          "shutdownRequested": false,
+          "graceful": true,
+          "forced": false,
+          "processGone": true
+        }
+      },
+      {
+        "index": 2,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1267.8,
+        "processCountAtReady": 9,
+        "milestones": {
+          "configMs": 496.4218000000001,
+          "tokenMs": 496.95470000000023,
+          "plansMs": 1134.1054000000004,
+          "resourcesMs": 1267.7954,
+          "readyMs": 1267.8035,
+          "webView2Ms": 1767.6194000000005,
+          "windowMs": 1970.5097999999998
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "closeMainWindowRequested": true,
+          "shutdownRequested": false,
+          "graceful": true,
+          "forced": false,
+          "processGone": true
+        }
+      },
+      {
+        "index": 3,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1306.9,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 523.4573,
+          "tokenMs": 524.5945000000002,
+          "plansMs": 1172.8481000000002,
+          "resourcesMs": 1306.8738000000003,
+          "readyMs": 1306.875,
+          "webView2Ms": 1827.3174,
+          "windowMs": 2037.1258000000007
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "closeMainWindowRequested": true,
+          "shutdownRequested": false,
+          "graceful": true,
+          "forced": false,
+          "processGone": true
+        }
+      },
+      {
+        "index": 4,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1146.1,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 505.6206000000002,
+          "tokenMs": 506.16289999999935,
+          "plansMs": 1022.7353999999996,
+          "resourcesMs": 1146.0548,
+          "readyMs": 1146.0582999999988,
+          "webView2Ms": 1676.7210999999988,
+          "windowMs": 1883.2132000000001
+        },
+        "idleSampled": false,
+        "shutdown": {
+          "closeMainWindowRequested": true,
+          "shutdownRequested": false,
+          "graceful": true,
+          "forced": false,
+          "processGone": true
+        }
+      },
+      {
+        "index": 5,
+        "kind": "warm",
+        "status": "ready",
+        "startupMs": 1261,
+        "processCountAtReady": 11,
+        "milestones": {
+          "configMs": 507.60490000000027,
+          "tokenMs": 507.9933000000001,
+          "plansMs": 1136.3865000000005,
+          "resourcesMs": 1260.9963000000007,
+          "readyMs": 1260.9992000000002,
+          "webView2Ms": 1823.1514000000006,
+          "windowMs": 2115.0664000000015
+        },
+        "idleSampled": true,
+        "shutdown": {
+          "closeMainWindowRequested": true,
+          "shutdownRequested": false,
+          "graceful": true,
+          "forced": false,
+          "processGone": true
+        }
+      }
+    ],
+    "startup": {
+      "coldMs": 1168.7,
+      "warmMs": {
+        "samples": 4,
+        "median": 1264.4,
+        "p95": 1306.9,
+        "max": 1306.9,
+        "mean": 1245.4
+      },
+      "allMs": {
+        "samples": 5,
+        "median": 1261,
+        "p95": 1306.9,
+        "max": 1306.9,
+        "mean": 1230.1
+      }
+    },
+    "idle": {
+      "secondsRequested": 30,
+      "intervalsMs": [
+        2587,
+        2468,
+        2575,
+        2555,
+        2447,
+        2646,
+        2667,
+        2520,
+        2521,
+        2525,
+        2557,
+        1813
+      ],
+      "samples": [
+        {
+          "tMs": 620,
+          "privateBytes": 381247488,
+          "appPrivateBytes": 381247488,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 616292352,
+          "cpuPct": null,
+          "processCount": 9
+        },
+        {
+          "tMs": 3207,
+          "privateBytes": 389013504,
+          "appPrivateBytes": 389013504,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 646950912,
+          "cpuPct": 1.862,
+          "processCount": 9
+        },
+        {
+          "tMs": 5675,
+          "privateBytes": 385466368,
+          "appPrivateBytes": 385466368,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 649334784,
+          "cpuPct": 1.108,
+          "processCount": 9
+        },
+        {
+          "tMs": 8250,
+          "privateBytes": 378355712,
+          "appPrivateBytes": 378355712,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 647319552,
+          "cpuPct": 1.239,
+          "processCount": 9
+        },
+        {
+          "tMs": 10805,
+          "privateBytes": 376279040,
+          "appPrivateBytes": 376279040,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 648187904,
+          "cpuPct": 0.56,
+          "processCount": 9
+        },
+        {
+          "tMs": 13252,
+          "privateBytes": 367157248,
+          "appPrivateBytes": 367157248,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 648478720,
+          "cpuPct": 0.399,
+          "processCount": 9
+        },
+        {
+          "tMs": 15898,
+          "privateBytes": 380989440,
+          "appPrivateBytes": 380989440,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 654295040,
+          "cpuPct": 1.821,
+          "processCount": 9
+        },
+        {
+          "tMs": 18565,
+          "privateBytes": 383848448,
+          "appPrivateBytes": 383848448,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 657682432,
+          "cpuPct": 0.391,
+          "processCount": 9
+        },
+        {
+          "tMs": 21085,
+          "privateBytes": 375959552,
+          "appPrivateBytes": 375959552,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 658698240,
+          "cpuPct": 0.413,
+          "processCount": 9
+        },
+        {
+          "tMs": 23606,
+          "privateBytes": 377143296,
+          "appPrivateBytes": 377143296,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 660074496,
+          "cpuPct": 0.646,
+          "processCount": 9
+        },
+        {
+          "tMs": 26131,
+          "privateBytes": 374784000,
+          "appPrivateBytes": 374784000,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 662282240,
+          "cpuPct": 0.206,
+          "processCount": 9
+        },
+        {
+          "tMs": 28688,
+          "privateBytes": 390856704,
+          "appPrivateBytes": 390856704,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 666087424,
+          "cpuPct": 1.477,
+          "processCount": 9
+        },
+        {
+          "tMs": 30501,
+          "privateBytes": 378851328,
+          "appPrivateBytes": 378851328,
+          "agentPrivateBytes": 0,
+          "workingSetBytes": 667209728,
+          "cpuPct": 1.544,
+          "processCount": 9
+        }
+      ],
+      "stats": {
+        "privateBytes": {
+          "samples": 13,
+          "median": 378851328,
+          "p95": 390856704,
+          "max": 390856704,
+          "mean": 379996318
+        },
+        "appPrivateBytes": {
+          "samples": 13,
+          "median": 378851328,
+          "p95": 390856704,
+          "max": 390856704,
+          "mean": 379996318
+        },
+        "agentPrivateBytes": {
+          "samples": 13,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "workingSetBytes": {
+          "samples": 13,
+          "median": 654295040,
+          "p95": 667209728,
+          "max": 667209728,
+          "mean": 652530294
+        },
+        "cpuPct": {
+          "samples": 12,
+          "median": 0.877,
+          "p95": 1.862,
+          "max": 1.862,
+          "mean": 0.972
+        },
+        "processCount": {
+          "samples": 13,
+          "median": 9,
+          "p95": 9,
+          "max": 9,
+          "mean": 9
+        }
+      },
+      "lastSampleProcesses": [
+        {
+          "pid": 6808,
+          "parentPid": 59312,
+          "name": "AgentFleet.exe",
+          "privateBytes": 80646144,
+          "role": "app"
+        },
+        {
+          "pid": 20716,
+          "parentPid": 6808,
+          "name": "node.exe",
+          "privateBytes": 73560064,
+          "role": "app"
+        },
+        {
+          "pid": 30908,
+          "parentPid": 20716,
+          "name": "conhost.exe",
+          "privateBytes": 1314816,
+          "role": "app"
+        },
+        {
+          "pid": 49892,
+          "parentPid": 6808,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 41398272,
+          "role": "app"
+        },
+        {
+          "pid": 68156,
+          "parentPid": 49892,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 3743744,
+          "role": "app"
+        },
+        {
+          "pid": 59656,
+          "parentPid": 49892,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 106549248,
+          "role": "app"
+        },
+        {
+          "pid": 67392,
+          "parentPid": 49892,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 13307904,
+          "role": "app"
+        },
+        {
+          "pid": 66080,
+          "parentPid": 49892,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 7671808,
+          "role": "app"
+        },
+        {
+          "pid": 55432,
+          "parentPid": 49892,
+          "name": "msedgewebview2.exe",
+          "privateBytes": 50659328,
+          "role": "app"
+        }
+      ],
+      "sampledOn": "last_warm_launch",
+      "note": "Whole owned process tree: root AgentFleet.exe + all descendants via ParentProcessId. appPrivateBytes = AgentFleet.exe + msedgewebview2.exe + conhost.exe + direct node.exe child; agentPrivateBytes = every other descendant."
+    },
+    "target": {
+      "appPrivateBytesMax": 209715200,
+      "appPrivateBytesReached": false,
+      "note": "Plan section 7: idle APP RAM <= 200 MiB and >= 30% below the 2.7.38 baseline measured the same way."
+    }
+  },
+  "nativeConnected": {
+    "status": "measured",
+    "scope": "native_slint_plus_rust_core_mode_a",
+    "exe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\AgentFleetSlint.exe",
+    "coreExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\agent-fleet-core.exe",
+    "version": "0.6.0",
+    "demo": {
+      "status": "verified",
+      "runs": [
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2133.2,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2106.5,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2112.3,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        }
+      ],
+      "startupAndRenderMs": {
+        "samples": 3,
+        "median": 2112.3,
+        "p95": 2133.2,
+        "max": 2133.2,
+        "mean": 2117.3
+      },
+      "pngHeaderVerified": true,
+      "pngBytes": 210428,
+      "pngWidth": 1360,
+      "pngHeight": 860
+    },
+    "connected": {
+      "status": "measured",
+      "scope": "native_slint_plus_rust_core_mode_a",
+      "slintExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\AgentFleetSlint.exe",
+      "coreExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\agent-fleet-core.exe",
+      "profile": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark D1OQkh\\native mode-a profile",
+      "launchesRequested": 5,
+      "launches": [
+        {
+          "index": 1,
+          "kind": "cold",
+          "status": "ready",
+          "startupMs": 224.5,
+          "windowMs": 206,
+          "coreReadyMs": 224.5,
+          "milestones": {
+            "windowMs": 206,
+            "serverInfoMs": 206.8,
+            "tokenMs": 207.2,
+            "healthMs": 210.6,
+            "plansMs": 212.5,
+            "dashboardMs": 224.5,
+            "coreReadyMs": 224.5
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 2,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2174.4,
+          "windowMs": 200.4,
+          "coreReadyMs": 2174.4,
+          "milestones": {
+            "windowMs": 200.4,
+            "serverInfoMs": 2158,
+            "tokenMs": 200.8,
+            "healthMs": 2160,
+            "plansMs": 2161.1,
+            "dashboardMs": 2174.4,
+            "coreReadyMs": 2174.4
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 3,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2096.9,
+          "windowMs": 223,
+          "coreReadyMs": 2096.9,
+          "milestones": {
+            "windowMs": 223,
+            "serverInfoMs": 2087.4,
+            "tokenMs": 223.8,
+            "healthMs": 2090,
+            "plansMs": 2094.7,
+            "dashboardMs": 2096.9,
+            "coreReadyMs": 2096.9
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 4,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2173.1,
+          "windowMs": 199.5,
+          "coreReadyMs": 2173.1,
+          "milestones": {
+            "windowMs": 199.5,
+            "serverInfoMs": 2156.7,
+            "tokenMs": 200.2,
+            "healthMs": 2159,
+            "plansMs": 2160.3,
+            "dashboardMs": 2173.1,
+            "coreReadyMs": 2173.1
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 5,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2202.8,
+          "windowMs": 216.1,
+          "coreReadyMs": 2202.8,
+          "milestones": {
+            "windowMs": 216.1,
+            "serverInfoMs": 2185.2,
+            "tokenMs": 217,
+            "healthMs": 2187.3,
+            "plansMs": 2190.1,
+            "dashboardMs": 2202.8,
+            "coreReadyMs": 2202.8
+          },
+          "idleSampled": true,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        }
+      ],
+      "startup": {
+        "coldMs": 224.5,
+        "coldWindowMs": 206,
+        "coldCoreReadyMs": 224.5,
+        "warmMs": {
+          "samples": 4,
+          "median": 2173.8,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 2161.8
+        },
+        "allMs": {
+          "samples": 5,
+          "median": 2173.1,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 1774.3
+        },
+        "windowAllMs": {
+          "samples": 5,
+          "median": 206,
+          "p95": 223,
+          "max": 223,
+          "mean": 209
+        },
+        "coreReadyAllMs": {
+          "samples": 5,
+          "median": 2173.1,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 1774.3
+        }
+      },
+      "idle": {
+        "secondsRequested": 30,
+        "sampledOn": "last_warm_launch",
+        "intervalsMs": [
+          2491,
+          2545,
+          2550,
+          2640,
+          2509,
+          2562,
+          2540,
+          2539,
+          2548,
+          2584,
+          2494,
+          2084
+        ],
+        "samples": [
+          {
+            "tMs": 486,
+            "privateBytes": 19030016,
+            "appPrivateBytes": 19030016,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2539520,
+            "workingSetBytes": 68784128,
+            "cpuPct": null,
+            "processCount": 3
+          },
+          {
+            "tMs": 2977,
+            "privateBytes": 19054592,
+            "appPrivateBytes": 19054592,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2564096,
+            "workingSetBytes": 68796416,
+            "cpuPct": 0.889,
+            "processCount": 3
+          },
+          {
+            "tMs": 5522,
+            "privateBytes": 18984960,
+            "appPrivateBytes": 18984960,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2494464,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.512,
+            "processCount": 3
+          },
+          {
+            "tMs": 8072,
+            "privateBytes": 18984960,
+            "appPrivateBytes": 18984960,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2494464,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.383,
+            "processCount": 3
+          },
+          {
+            "tMs": 10712,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68800512,
+            "cpuPct": 0.493,
+            "processCount": 3
+          },
+          {
+            "tMs": 13221,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68800512,
+            "cpuPct": 0.415,
+            "processCount": 3
+          },
+          {
+            "tMs": 15783,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.61,
+            "processCount": 3
+          },
+          {
+            "tMs": 18323,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.385,
+            "processCount": 3
+          },
+          {
+            "tMs": 20862,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.564,
+            "processCount": 3
+          },
+          {
+            "tMs": 23410,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68812800,
+            "cpuPct": 0.511,
+            "processCount": 3
+          },
+          {
+            "tMs": 25994,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68812800,
+            "cpuPct": 0.504,
+            "processCount": 3
+          },
+          {
+            "tMs": 28488,
+            "privateBytes": 18554880,
+            "appPrivateBytes": 18554880,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15151104,
+            "rustCorePrivateBytes": 2072576,
+            "workingSetBytes": 68677632,
+            "cpuPct": 0.522,
+            "processCount": 3
+          },
+          {
+            "tMs": 30572,
+            "privateBytes": 18456576,
+            "appPrivateBytes": 18456576,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15151104,
+            "rustCorePrivateBytes": 2011136,
+            "workingSetBytes": 68636672,
+            "cpuPct": 0.562,
+            "processCount": 3
+          }
+        ],
+        "stats": {
+          "privateBytes": {
+            "samples": 13,
+            "median": 18923520,
+            "p95": 19054592,
+            "max": 19054592,
+            "mean": 18886971
+          },
+          "appPrivateBytes": {
+            "samples": 13,
+            "median": 18923520,
+            "p95": 19054592,
+            "max": 19054592,
+            "mean": 18886971
+          },
+          "agentPrivateBytes": {
+            "samples": 13,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "slintUiPrivateBytes": {
+            "samples": 13,
+            "median": 15159296,
+            "p95": 15159296,
+            "max": 15159296,
+            "mean": 15158036
+          },
+          "rustCorePrivateBytes": {
+            "samples": 13,
+            "median": 2433024,
+            "p95": 2564096,
+            "max": 2564096,
+            "mean": 2400571
+          },
+          "workingSetBytes": {
+            "samples": 13,
+            "median": 68804608,
+            "p95": 68812800,
+            "max": 68812800,
+            "mean": 68780347
+          },
+          "cpuPct": {
+            "samples": 12,
+            "median": 0.512,
+            "p95": 0.889,
+            "max": 0.889,
+            "mean": 0.529
+          },
+          "processCount": {
+            "samples": 13,
+            "median": 3,
+            "p95": 3,
+            "max": 3,
+            "mean": 3
+          }
+        },
+        "lastSampleProcesses": [
+          {
+            "pid": 58516,
+            "parentPid": 59312,
+            "name": "AgentFleetSlint.exe",
+            "privateBytes": 15151104,
+            "role": "app"
+          },
+          {
+            "pid": 15504,
+            "parentPid": 58516,
+            "name": "agent-fleet-core.exe",
+            "privateBytes": 2011136,
+            "role": "app"
+          },
+          {
+            "pid": 52012,
+            "parentPid": 15504,
+            "name": "conhost.exe",
+            "privateBytes": 1294336,
+            "role": "app"
+          }
+        ],
+        "note": "Whole Mode A owned tree: AgentFleetSlint.exe + spawned agent-fleet-core.exe + owned helpers."
+      }
+    }
+  },
+  "slintPreview": {
+    "status": "measured",
+    "scope": "native_slint_plus_rust_core_mode_a",
+    "exe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\AgentFleetSlint.exe",
+    "coreExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\agent-fleet-core.exe",
+    "version": "0.6.0",
+    "demo": {
+      "status": "verified",
+      "runs": [
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2133.2,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2106.5,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        },
+        {
+          "exited": true,
+          "exitCode": 0,
+          "startupAndRenderMs": 2112.3,
+          "pngBytes": 210428,
+          "pngHeaderVerified": true,
+          "pngWidth": 1360,
+          "pngHeight": 860,
+          "stderr": null
+        }
+      ],
+      "startupAndRenderMs": {
+        "samples": 3,
+        "median": 2112.3,
+        "p95": 2133.2,
+        "max": 2133.2,
+        "mean": 2117.3
+      },
+      "pngHeaderVerified": true,
+      "pngBytes": 210428,
+      "pngWidth": 1360,
+      "pngHeight": 860
+    },
+    "connected": {
+      "status": "measured",
+      "scope": "native_slint_plus_rust_core_mode_a",
+      "slintExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\AgentFleetSlint.exe",
+      "coreExe": "C:\\TOOL\\agent-fleet-upgrade\\dist\\AgentFleetSlint-0.6.0\\agent-fleet-core.exe",
+      "profile": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark D1OQkh\\native mode-a profile",
+      "launchesRequested": 5,
+      "launches": [
+        {
+          "index": 1,
+          "kind": "cold",
+          "status": "ready",
+          "startupMs": 224.5,
+          "windowMs": 206,
+          "coreReadyMs": 224.5,
+          "milestones": {
+            "windowMs": 206,
+            "serverInfoMs": 206.8,
+            "tokenMs": 207.2,
+            "healthMs": 210.6,
+            "plansMs": 212.5,
+            "dashboardMs": 224.5,
+            "coreReadyMs": 224.5
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 2,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2174.4,
+          "windowMs": 200.4,
+          "coreReadyMs": 2174.4,
+          "milestones": {
+            "windowMs": 200.4,
+            "serverInfoMs": 2158,
+            "tokenMs": 200.8,
+            "healthMs": 2160,
+            "plansMs": 2161.1,
+            "dashboardMs": 2174.4,
+            "coreReadyMs": 2174.4
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 3,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2096.9,
+          "windowMs": 223,
+          "coreReadyMs": 2096.9,
+          "milestones": {
+            "windowMs": 223,
+            "serverInfoMs": 2087.4,
+            "tokenMs": 223.8,
+            "healthMs": 2090,
+            "plansMs": 2094.7,
+            "dashboardMs": 2096.9,
+            "coreReadyMs": 2096.9
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 4,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2173.1,
+          "windowMs": 199.5,
+          "coreReadyMs": 2173.1,
+          "milestones": {
+            "windowMs": 199.5,
+            "serverInfoMs": 2156.7,
+            "tokenMs": 200.2,
+            "healthMs": 2159,
+            "plansMs": 2160.3,
+            "dashboardMs": 2173.1,
+            "coreReadyMs": 2173.1
+          },
+          "idleSampled": false,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        },
+        {
+          "index": 5,
+          "kind": "warm",
+          "status": "ready",
+          "startupMs": 2202.8,
+          "windowMs": 216.1,
+          "coreReadyMs": 2202.8,
+          "milestones": {
+            "windowMs": 216.1,
+            "serverInfoMs": 2185.2,
+            "tokenMs": 217,
+            "healthMs": 2187.3,
+            "plansMs": 2190.1,
+            "dashboardMs": 2202.8,
+            "coreReadyMs": 2202.8
+          },
+          "idleSampled": true,
+          "shutdown": {
+            "closeMainWindowRequested": true,
+            "uiGraceful": true,
+            "coreExitedWithUi": true,
+            "fallbackShutdownRequested": false,
+            "forced": false,
+            "processGone": true
+          }
+        }
+      ],
+      "startup": {
+        "coldMs": 224.5,
+        "coldWindowMs": 206,
+        "coldCoreReadyMs": 224.5,
+        "warmMs": {
+          "samples": 4,
+          "median": 2173.8,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 2161.8
+        },
+        "allMs": {
+          "samples": 5,
+          "median": 2173.1,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 1774.3
+        },
+        "windowAllMs": {
+          "samples": 5,
+          "median": 206,
+          "p95": 223,
+          "max": 223,
+          "mean": 209
+        },
+        "coreReadyAllMs": {
+          "samples": 5,
+          "median": 2173.1,
+          "p95": 2202.8,
+          "max": 2202.8,
+          "mean": 1774.3
+        }
+      },
+      "idle": {
+        "secondsRequested": 30,
+        "sampledOn": "last_warm_launch",
+        "intervalsMs": [
+          2491,
+          2545,
+          2550,
+          2640,
+          2509,
+          2562,
+          2540,
+          2539,
+          2548,
+          2584,
+          2494,
+          2084
+        ],
+        "samples": [
+          {
+            "tMs": 486,
+            "privateBytes": 19030016,
+            "appPrivateBytes": 19030016,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2539520,
+            "workingSetBytes": 68784128,
+            "cpuPct": null,
+            "processCount": 3
+          },
+          {
+            "tMs": 2977,
+            "privateBytes": 19054592,
+            "appPrivateBytes": 19054592,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2564096,
+            "workingSetBytes": 68796416,
+            "cpuPct": 0.889,
+            "processCount": 3
+          },
+          {
+            "tMs": 5522,
+            "privateBytes": 18984960,
+            "appPrivateBytes": 18984960,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2494464,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.512,
+            "processCount": 3
+          },
+          {
+            "tMs": 8072,
+            "privateBytes": 18984960,
+            "appPrivateBytes": 18984960,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2494464,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.383,
+            "processCount": 3
+          },
+          {
+            "tMs": 10712,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68800512,
+            "cpuPct": 0.493,
+            "processCount": 3
+          },
+          {
+            "tMs": 13221,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68800512,
+            "cpuPct": 0.415,
+            "processCount": 3
+          },
+          {
+            "tMs": 15783,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.61,
+            "processCount": 3
+          },
+          {
+            "tMs": 18323,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.385,
+            "processCount": 3
+          },
+          {
+            "tMs": 20862,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68804608,
+            "cpuPct": 0.564,
+            "processCount": 3
+          },
+          {
+            "tMs": 23410,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68812800,
+            "cpuPct": 0.511,
+            "processCount": 3
+          },
+          {
+            "tMs": 25994,
+            "privateBytes": 18923520,
+            "appPrivateBytes": 18923520,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15159296,
+            "rustCorePrivateBytes": 2433024,
+            "workingSetBytes": 68812800,
+            "cpuPct": 0.504,
+            "processCount": 3
+          },
+          {
+            "tMs": 28488,
+            "privateBytes": 18554880,
+            "appPrivateBytes": 18554880,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15151104,
+            "rustCorePrivateBytes": 2072576,
+            "workingSetBytes": 68677632,
+            "cpuPct": 0.522,
+            "processCount": 3
+          },
+          {
+            "tMs": 30572,
+            "privateBytes": 18456576,
+            "appPrivateBytes": 18456576,
+            "agentPrivateBytes": 0,
+            "slintUiPrivateBytes": 15151104,
+            "rustCorePrivateBytes": 2011136,
+            "workingSetBytes": 68636672,
+            "cpuPct": 0.562,
+            "processCount": 3
+          }
+        ],
+        "stats": {
+          "privateBytes": {
+            "samples": 13,
+            "median": 18923520,
+            "p95": 19054592,
+            "max": 19054592,
+            "mean": 18886971
+          },
+          "appPrivateBytes": {
+            "samples": 13,
+            "median": 18923520,
+            "p95": 19054592,
+            "max": 19054592,
+            "mean": 18886971
+          },
+          "agentPrivateBytes": {
+            "samples": 13,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "slintUiPrivateBytes": {
+            "samples": 13,
+            "median": 15159296,
+            "p95": 15159296,
+            "max": 15159296,
+            "mean": 15158036
+          },
+          "rustCorePrivateBytes": {
+            "samples": 13,
+            "median": 2433024,
+            "p95": 2564096,
+            "max": 2564096,
+            "mean": 2400571
+          },
+          "workingSetBytes": {
+            "samples": 13,
+            "median": 68804608,
+            "p95": 68812800,
+            "max": 68812800,
+            "mean": 68780347
+          },
+          "cpuPct": {
+            "samples": 12,
+            "median": 0.512,
+            "p95": 0.889,
+            "max": 0.889,
+            "mean": 0.529
+          },
+          "processCount": {
+            "samples": 13,
+            "median": 3,
+            "p95": 3,
+            "max": 3,
+            "mean": 3
+          }
+        },
+        "lastSampleProcesses": [
+          {
+            "pid": 58516,
+            "parentPid": 59312,
+            "name": "AgentFleetSlint.exe",
+            "privateBytes": 15151104,
+            "role": "app"
+          },
+          {
+            "pid": 15504,
+            "parentPid": 58516,
+            "name": "agent-fleet-core.exe",
+            "privateBytes": 2011136,
+            "role": "app"
+          },
+          {
+            "pid": 52012,
+            "parentPid": 15504,
+            "name": "conhost.exe",
+            "privateBytes": 1294336,
+            "role": "app"
+          }
+        ],
+        "note": "Whole Mode A owned tree: AgentFleetSlint.exe + spawned agent-fleet-core.exe + owned helpers."
+      }
+    }
+  },
+  "heavyWorkload": {
+    "status": "measured",
+    "scope": "rust_core_and_node_comparison",
+    "directory": "C:\\TOOL\\agent-fleet-upgrade\\.tmp\\renew benchmark D1OQkh\\workload",
+    "seeded": {
+      "plans": 20,
+      "tasks": 10000,
+      "runs": 500,
+      "eventFiles": 26,
+      "eventFileBytes": 52420658,
+      "tailRunFileBytes": 10484808,
+      "tailRunLastSeq": 10351,
+      "seedMs": 3586.4,
+      "listedTasks": 10000
+    },
+    "storeOpenAndListMs": 71.3,
+    "rustCore": {
+      "status": "measured",
+      "scope": "rust_core_10k_tasks_50mib_jsonl",
+      "coreStartupMs": 109.6,
+      "http": {
+        "tasks": {
+          "samples": 10,
+          "median": 58.13,
+          "p95": 64.83,
+          "max": 64.83,
+          "mean": 57.98,
+          "lastLength": 10000
+        },
+        "eventsTail": {
+          "samples": 10,
+          "median": 14.24,
+          "p95": 16.34,
+          "max": 16.34,
+          "mean": 11.65,
+          "lastLength": 250
+        },
+        "eventsAfterSeq": {
+          "samples": 10,
+          "median": 17.01,
+          "p95": 30.33,
+          "max": 30.33,
+          "mean": 19.28,
+          "lastLength": 251
+        },
+        "dashboard": {
+          "samples": 5,
+          "median": 31.14,
+          "p95": 37.8,
+          "max": 37.8,
+          "mean": 32.17,
+          "lastLength": null
+        },
+        "eval": {
+          "samples": 5,
+          "median": 15.34,
+          "p95": 16.1,
+          "max": 16.1,
+          "mean": 15.17,
+          "lastLength": null
+        },
+        "usageReport": {
+          "samples": 5,
+          "median": 15.96,
+          "p95": 16.83,
+          "max": 16.83,
+          "mean": 16.05,
+          "lastLength": null
+        }
+      },
+      "integrity": {
+        "tasksReturned": 10000,
+        "eventsTailReturned": 250,
+        "eventsAfterSeqReturned": 251,
+        "cleanExitCode": 0
+      }
+    },
+    "http": {
+      "tasks": {
+        "samples": 10,
+        "median": 137.32,
+        "p95": 170.74,
+        "max": 170.74,
+        "mean": 133.92,
+        "lastLength": 10000
+      },
+      "eventsTail": {
+        "samples": 10,
+        "median": 17.7,
+        "p95": 25.48,
+        "max": 25.48,
+        "mean": 16.34,
+        "lastLength": 250
+      },
+      "dashboard": {
+        "samples": 5,
+        "median": 5.5,
+        "p95": 16.58,
+        "max": 16.58,
+        "mean": 8.53,
+        "lastLength": null
+      },
+      "note": "In-process Node Fastify comparison on the same 10k-task / 50 MiB JSONL dataset."
+    }
+  },
+  "sessions30": {
+    "status": "measured",
+    "scope": "rust_core_conpty_sessions_lifecycle",
+    "shellBin": "C:\\WINDOWS\\system32\\cmd.exe",
+    "sessionsRequested": 30,
+    "sessionsCompleted": 30,
+    "cleanupSec": 30,
+    "roundTripMs": {
+      "samples": 30,
+      "median": 81.7,
+      "p95": 140.7,
+      "max": 171.9,
+      "mean": 87.3
+    },
+    "baselineConhostPids": [
+      14844
+    ],
+    "treeSamples": [
+      {
+        "afterSession": 0,
+        "corePrivateBytes": 1355776,
+        "totalTreePrivateBytes": 2678784,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 1,
+        "corePrivateBytes": 1445888,
+        "totalTreePrivateBytes": 2768896,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 5,
+        "corePrivateBytes": 1777664,
+        "totalTreePrivateBytes": 3100672,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 10,
+        "corePrivateBytes": 1765376,
+        "totalTreePrivateBytes": 3088384,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 15,
+        "corePrivateBytes": 1794048,
+        "totalTreePrivateBytes": 3117056,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 20,
+        "corePrivateBytes": 1785856,
+        "totalTreePrivateBytes": 3108864,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 25,
+        "corePrivateBytes": 1785856,
+        "totalTreePrivateBytes": 3108864,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      },
+      {
+        "afterSession": 30,
+        "corePrivateBytes": 1794048,
+        "totalTreePrivateBytes": 3117056,
+        "childProcessCount": 1,
+        "nonBaselineChildCount": 0
+      }
+    ],
+    "postCleanupCoreBytes": 1753088,
+    "postCleanupCoreMiB": 1.67,
+    "activeSessionsAfterCleanup": 0,
+    "leftoverChildren": [],
+    "leftoverHelperPids": 0,
+    "ramDeltaSession5To30MiB": 0.02,
+    "ramDeltaPostCleanupMiB": -0.02,
+    "ramSlopeMiBPerSession": 0.001,
+    "coreShutdownExitCode": 0,
+    "coreTreeGone": true,
+    "leakFree": true
+  },
+  "artifacts": {
+    "legacyDesktop": {
+      "name": "legacy desktop",
+      "status": "measured",
+      "directory": "dist\\AgentFleet-2.7.45",
+      "unpackedBytes": 159941887,
+      "unpackedMiB": 152.53,
+      "exeBytes": 52001407,
+      "exeMiB": 49.59,
+      "zipPath": "dist\\AgentFleet-2.7.45-win-x64.zip",
+      "zipBytes": 86924739,
+      "zipMiB": 82.9,
+      "targetUnpackedBytes": 115000000,
+      "targetUnpackedMiB": 109.67,
+      "targetNote": "Legacy reference from plan section 7: <115 MB unpacked (decimal), for comparison only.",
+      "withinTarget": false
+    },
+    "nativePortable": {
+      "name": "native portable (Slint + Rust core + fleet CLI)",
+      "status": "measured",
+      "directory": "dist\\AgentFleetSlint-0.6.0",
+      "unpackedBytes": 59491605,
+      "unpackedMiB": 56.74,
+      "exeBytes": 45861888,
+      "exeMiB": 43.74,
+      "zipPath": "dist\\AgentFleetSlint-0.6.0-win-x64.zip",
+      "zipBytes": 19847596,
+      "zipMiB": 18.93,
+      "targetUnpackedBytes": 83886080,
+      "targetUnpackedMiB": 80,
+      "targetNote": "Plan section 7 target: <=80 MiB unpacked.",
+      "withinTarget": true
+    }
+  },
+  "targets": {
+    "startupColdWarmP95": {
+      "targetMs": 3000,
+      "coldMs": 224.5,
+      "warmP95Ms": 2202.8,
+      "allP95Ms": 2202.8,
+      "windowP95Ms": 223,
+      "worstColdOrWarmP95Ms": 2202.8,
+      "status": "pass",
+      "passed": true
+    },
+    "idleAppRam": {
+      "targetMaxBytes": 209715200,
+      "targetMaxMiB": 200,
+      "targetReductionPct": 30,
+      "measuredBytes": 18923520,
+      "measuredMiB": 18.05,
+      "within200MiB": true,
+      "legacyVersion": "2.7.45",
+      "legacyBaselineBytes": 378851328,
+      "legacyBaselineMiB": 361.3,
+      "reductionPct": 95.01,
+      "meets30PctReduction": true,
+      "status": "pass",
+      "passed": true
+    },
+    "idleCpuPct": {
+      "targetMaxPct": 1,
+      "meanPct": 0.529,
+      "medianPct": 0.512,
+      "p95Pct": 0.889,
+      "status": "pass",
+      "passed": true
+    },
+    "workloadP95": {
+      "targetMaxMs": 100,
+      "tasksP95Ms": 64.83,
+      "eventsTailP95Ms": 16.34,
+      "eventsAfterSeqP95Ms": 30.33,
+      "dashboardP95Ms": 37.8,
+      "evalP95Ms": 16.1,
+      "usageP95Ms": 16.83,
+      "maxRouteP95Ms": 64.83,
+      "status": "pass",
+      "passed": true
+    },
+    "sessions30LeakFree": {
+      "sessionsRequested": 30,
+      "sessionsCompleted": 30,
+      "leftoverHelperPids": 0,
+      "activeSessionsAfterCleanup": 0,
+      "ramDeltaSession5To30MiB": 0.02,
+      "ramDeltaPostCleanupMiB": -0.02,
+      "ramSlopeMiBPerSession": 0.001,
+      "status": "pass",
+      "passed": true
+    },
+    "unpackedSize": {
+      "targetMaxBytes": 83886080,
+      "targetMaxMiB": 80,
+      "measuredBytes": 59491605,
+      "measuredMiB": 56.74,
+      "directory": "dist\\AgentFleetSlint-0.6.0",
+      "status": "pass",
+      "passed": true
+    }
+  },
+  "warnings": [],
+  "notes": [
+    "Every profile, database and event log lives under .tmp/renew benchmark <id>/. %LOCALAPPDATA%\\AgentFleetDesktop and %LOCALAPPDATA%\\agent-fleet are never read or modified.",
+    "Runtime tokens are read only to authenticate loopback requests; they are never written to this report.",
+    "Legacy RAM is the whole owned process tree via ParentProcessId. appPrivateBytes = AgentFleet.exe + msedgewebview2.exe + conhost.exe + direct node.exe child.",
+    "Native Mode A RAM sums AgentFleetSlint.exe + spawned agent-fleet-core.exe + owned conhost helpers via ParentProcessId.",
+    "CPU percent is the share of the whole machine: sum of per-process CPU deltas / elapsed / logical CPUs * 100.",
+    "Idle sampling always happens after a ready launch and before shutdown. With --launches > 1 it is sampled after the last (warm) launch; with --launches 1 it is cold.",
+    "Skipped sections stay clearly marked as skipped with passed: null and never fabricate metrics."
+  ],
+  "artifactsDirectory": ".tmp\\renew benchmark D1OQkh"
+}

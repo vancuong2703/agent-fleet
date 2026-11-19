@@ -1,0 +1,29 @@
+// Settings modal global state.
+import { PrefsUi, ConnectionRow } from "../types.slint";
+
+export global SettingsState {
+    in-out property <PrefsUi> prefs;
+    in-out property <bool> save-ok-notice: false;
+    in-out property <string> server-url;
+    in-out property <string> instance-id;
+    in-out property <string> ws-status;
+    in-out property <string> data-dir;
+    in-out property <[ConnectionRow]> connections;
+    in-out property <string> leader-connect;
+    in-out property <string> leader-content;
+    in-out property <string> leader-copied-notice;
+    in-out property <bool> show-hardware: true;
+
+    callback toggle-hardware(bool);
+    callback set-theme(string);
+    callback set-style(string);
+    callback set-language(string);
+    callback set-size(string);
+    callback set-motion(string);
+    callback set-font(string);
+    callback retry-save();
+    callback reconnect-clicked();
+    callback copy-leader-connect();
+    callback refresh-diagnostics();
+    callback reset-defaults();
+}

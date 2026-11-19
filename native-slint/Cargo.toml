@@ -1,23 +1,21 @@
+[workspace]
+members = [".", "crates/agent-fleet-core", "crates/fleet-cli", "crates/fleet-slint-ui"]
+
 [package]
 name = "agent-fleet-slint"
-version = "0.4.0"
+version = "0.6.6"
 edition = "2024"
+license = "ISC"
 publish = false
 default-run = "agent-fleet-slint"
-
-[lib]
-name = "agent_fleet_core"
-path = "src/lib.rs"
 
 [[bin]]
 name = "agent-fleet-slint"
 path = "src/main.rs"
 
-[[bin]]
-name = "agent-fleet-core"
-path = "src/bin/agent_fleet_core.rs"
-
 [dependencies]
+agent-fleet-core = { path = "crates/agent-fleet-core" }
+fleet-slint-ui = { path = "crates/fleet-slint-ui" }
 anyhow = "1.0.104"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -27,8 +25,11 @@ tungstenite = "0.30.0"
 vt100 = "0.18.1"
 png = "0.18.1"
 
-[build-dependencies]
-slint-build = "=1.18.1"
+[profile.dev.build-override]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = 1

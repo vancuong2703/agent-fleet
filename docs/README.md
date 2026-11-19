@@ -1,5 +1,18 @@
 # Tài liệu Agent Fleet
 
+- [Agent Fleet Slint 0.6.6 — đạt độ tương đồng 90%–100% bố cục Desktop 2.7.45 (Cài đặt không cuộn, Agent CLI 5 thẻ đồng đều với DonutGauge 5h/tuần và SVG thật, ToolDetail 2 cột 65/35, Terminal thẻ phóng 5 agent SVG, Jobs nhóm theo đợt kèm dải màu và nhật ký 3 cột, Evaluate bảng 9 cột và biểu đồ tốc độ tok/s, Dashboard 5 ô chỉ số)](releases/slint-0.6.6.md)
+- [Agent Fleet Slint 0.6.5 — thiết kế lại UI Cài đặt & thanh tiện ích topbar (viền viên thuốc / tròn / bo vuông hợp lý, nút đóng vector tròn, icon bánh răng sắc nét, bỏ focus ring dính khi click)](releases/slint-0.6.5.md)
+- [Agent Fleet Slint 0.6.4 — tái cấu trúc Cargo Workspace 4 crate (`agent-fleet-core`, `fleet-cli`, `fleet-slint-ui`, `agent-fleet-slint`), Slint `export global` state (`ui/state/*.slint`), và Rust vertical slices (`src/pages/*.rs`)](releases/slint-0.6.4.md)
+- [Kế hoạch tái cấu trúc mã nguồn Rust + Slint (`native-slint` Workspace, `export global` UI State & Vertical Slices — đã hoàn thành trong `AgentFleetSlint-0.6.4`)](superpowers/plans/2026-11-18-renew-rust-slint-modular-refactor.md)
+- [Agent Fleet Slint 0.6.3 — loại bỏ treo khởi động >10 s (`bus.rs` tách nền `/api/tasks/file-counts`, `http_server.rs` `FileCountsCache` 4 worker, `main.rs` tách nền `observability`, `service.rs` song song probe CLI)](releases/slint-0.6.3.md)
+- [Agent Fleet Slint 0.6.2 — sửa treo "Đang khởi động lõi..." (`backend.rs` 60 ms TCP probe + poll `server.json` 25 ms), tải song song Dashboard/Usage và stream + cache `observability-run-cache.json`](releases/slint-0.6.2.md)
+- [Agent Fleet Slint 0.6.1 — tinh chỉnh Dashboard (bỏ tiêu đề thừa, làm đều các thẻ), làm đều 5 thẻ Agent CLI và sửa bố cục + bộ lọc đợt trang Công việc](releases/slint-0.6.1.md)
+- [Agent Fleet Slint 0.6.0 — hoàn thành renew P6 & Gate G3 (di trú/backup/verify/rollback profile, chính sách đóng UI Mode A/B, 6/6 chỉ tiêu §7, clean-room & UIA, soak 2 phút)](releases/slint-0.6.0.md)
+- [Kế hoạch renew P6 — Di trú Profile, Chính sách đóng UI Mode A/B & Gate G3 (đã hoàn thành trong `AgentFleetSlint-0.6.0`)](superpowers/plans/2026-11-17-renew-p6-migration-close-policy-g3.md)
+- [Agent Fleet Slint 0.5.1 — chuẩn hoá bố cục UI 8 trang giống 2.7.45 & Lịch sử Leader kết nối bền vững (`connection-history.json`)](releases/slint-0.5.1.md)
+- [Kế hoạch UI Layout Parity & Leader Connection History (đã hoàn thành trong `AgentFleetSlint-0.5.1`)](superpowers/plans/2026-11-16-renew-ui-layout-and-leader-history.md)
+- [Agent Fleet Slint 0.5.0 — hoàn thành renew P5 (6 trang UI Slint, CLI `fleet.exe` thuần Rust, `db_maintenance` / `--repair-db`, `Observability` RAM/CPU/GPU, đối chứng 7/7 `contract-v2.json`)](releases/slint-0.5.0.md)
+- [Kế hoạch renew P5 — Hoàn thiện sản phẩm (đã hoàn thành trong `AgentFleetSlint-0.5.0`)](superpowers/plans/2026-11-16-renew-p5-product-completion.md)
 - [Agent Fleet Slint 0.4.0 — hoàn thành renew P4 & Gate G2 (runner, 5 agent CLI thật, usage/eval, ConPTY `/ws/pty` & `/ws/terminal`, đối chứng `contract-v2.json` sections 1–6)](releases/slint-0.4.0.md)
 - [Kế hoạch renew P4 — Runner và agent thật (đã hoàn thành trong `AgentFleetSlint-0.4.0`)](superpowers/plans/2026-11-16-renew-p4-real-runner-adapters.md)
 - [Agent Fleet Slint 0.3.0 — hoàn thành renew P3 lát cắt Rust core đầu tiên (`agent-fleet-core.exe` + đối chứng `contract-v1.json`)](releases/slint-0.3.0.md)
@@ -15,7 +28,7 @@
 
 - [Agent Fleet 2.7.39 — sửa Qoder từ chối task khi chọn thinking](releases/2.7.39.md)
 
-- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đã xong P0-A, P0-B, P1 (Gate G1), P2 (`AgentFleetSlint-0.2.0`), P3 (`AgentFleetSlint-0.3.0`) và P4 / Gate G2 (`AgentFleetSlint-0.4.0`); còn P5–P6](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
+- [Kế hoạch renew Agent Fleet bằng Rust + Slint — đã xong P0-A, P0-B, P1 (Gate G1), P2 (`AgentFleetSlint-0.2.0`), P3 (`AgentFleetSlint-0.3.0`), P4 / Gate G2 (`AgentFleetSlint-0.4.0`), P5 (`AgentFleetSlint-0.5.0`), P5.1 (`AgentFleetSlint-0.5.1`) và P6 / Gate G3 (`AgentFleetSlint-0.6.0`); còn tuỳ chọn soak 8h & cutover chờ xác nhận người dùng](superpowers/plans/2026-11-14-agent-fleet-renew-rust-slint.md)
 
 - [Agent Fleet 2.7.38 — thinking Qoder/DSH theo đúng model](releases/2.7.38.md)
 

@@ -1,0 +1,22 @@
+[package]
+name = "agent-fleet-core"
+version = "0.6.6"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[lib]
+name = "agent_fleet_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-fleet-core"
+path = "src/bin/agent_fleet_core.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tungstenite = "0.30.0"
+vt100 = "0.18.1"

@@ -1,0 +1,22 @@
+// Connected Tools & Leader Guide global state.
+import { ConnectionRow, ConnectionHistoryRow } from "../types.slint";
+
+export global DiagnosticsState {
+    in-out property <string> server-url;
+    in-out property <string> data-dir;
+    in-out property <string> ws-status;
+    in-out property <[ConnectionRow]> connections;
+    in-out property <[ConnectionHistoryRow]> connection-history;
+    in-out property <string> history-tool-filter: "all";
+    in-out property <string> leader-connect;
+    in-out property <string> leader-content;
+    in-out property <string> copied-notice;
+    in-out property <bool> loading: false;
+    in-out property <string> connections-error: "";
+    in-out property <string> guide-error: "";
+
+    callback refresh();
+    callback copy-connect();
+    callback clear-history();
+    callback copy-for-conversation();
+}

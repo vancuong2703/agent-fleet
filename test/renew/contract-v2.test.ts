@@ -13,11 +13,10 @@ test('Node wire contract v2 matches the reviewed P0-B reference', async () => {
   expect(contract).toEqual(reference);
 }, 60_000);
 
-test('Rust wire contract v2 matches sections 1–6 of the reviewed P0-B reference', async () => {
+test('Rust wire contract v2 matches the reviewed P0-B reference', async () => {
   const { contract } = await captureContractV2('rust');
   const reference = JSON.parse(await readFile(contractV2File, 'utf8'));
-  const { dbMaintenance: _ignoredUntilP6, ...expectedSections1To6 } = reference as Record<string, unknown>;
-  expect(contract).toEqual(expectedSections1To6);
+  expect(contract).toEqual(reference);
 }, 60_000);
 
 test('contract-v2 normalizer retains null vs zero and aliases v2 ids cleanly', () => {

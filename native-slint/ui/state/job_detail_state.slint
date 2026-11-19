@@ -1,0 +1,43 @@
+// Job detail, runs, logs, diff, merge, and reviews global state.
+import { JobRow, RunOption, DiffFileRow, ReviewRow, JobLogLine } from "../types.slint";
+
+export global JobDetailState {
+    in-out property <bool> has-selection: false;
+    in-out property <JobRow> job;
+    in-out property <[RunOption]> runs;
+    in-out property <int> selected-run-idx: 0;
+    in-out property <string> logs-text;
+    in-out property <[JobLogLine]> log-lines;
+    in-out property <string> brief-text: "";
+    in-out property <string> tokens-summary-text: "";
+    in-out property <bool> zoom-expanded: false;
+    in-out property <bool> logs-loading: false;
+    in-out property <string> detail-error;
+    in-out property <[DiffFileRow]> diff-files;
+    in-out property <string> diff-patch;
+    in-out property <bool> diff-loading: false;
+    in-out property <string> diff-error;
+    in-out property <[ReviewRow]> reviews;
+    in-out property <bool> reviews-loading: false;
+    in-out property <string> reviews-error;
+    in-out property <bool> action-busy: false;
+    in-out property <string> action-error;
+    in-out property <string> merge-conflict-files;
+    in-out property <bool> force-merge-prompt: false;
+    in-out property <string> detail-tab: "logs"; // "logs" | "diff" | "reviews"
+    in-out property <string> retry-note;
+
+    callback select-run(int);
+    callback reload-logs();
+    callback reload-diff();
+    callback select-tab(string);
+    callback stop-job();
+    callback takeover-job();
+    callback mark-done-job();
+    callback retry-job(string, bool);
+    callback merge-job(bool);
+    callback cancel-force-merge();
+    callback discard-job();
+    callback submit-review(string, string, string, string, string);
+    callback delete-review(string);
+}

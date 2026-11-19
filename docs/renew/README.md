@@ -184,3 +184,84 @@ $env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.4.0\A
 npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=60000
 npx tsc --noEmit
 ```
+
+## P5 — Hoàn thiện sản phẩm (`AgentFleetSlint-0.5.0`)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.5.0](../releases/slint-0.5.0.md), [plan chi tiết P5](../superpowers/plans/2026-11-16-renew-p5-product-completion.md), đóng gói tại `dist/AgentFleetSlint-0.5.0`).
+
+- **`native-slint` 0.5.0 (3 binary thuần Rust: `AgentFleetSlint.exe`, `agent-fleet-core.exe`, `fleet.exe`):**
+  - `db_maintenance.rs` + `observability.rs` + `dashboard_status.rs`: port đầy đủ `check_database` / `backup_database` / `repair_database` (`reindex` → `recreate-indexes` → `rebuild`, `--repair-db`, section 7 `contract-v2.json`), `ConnectionRegistry` (`/api/connections`), `leader_guide` (`/api/leader-guide`), `compute_stats` (`/api/stats`), `Observability` (`/api/observability`, lấy mẫu RAM/CPU hệ thống + App/Agent Private Bytes theo từng run), `validate_repository` (`/api/repositories/validate`), và `POST /api/dashboard/check` (parser đầy đủ cho 5 agent + Qoder ConPTY picker).
+  - `src/bin/fleet.rs`: CLI `fleet.exe` thuần Rust tương thích 100% lệnh, `--json`, mã thoát, client headers và instance pinning của `cli/fleet.ts`.
+  - `ui/{dashboard_panel,eval_panel,usage_panel,settings_panel,app}.slint` + `backend.rs` + `view_model.rs` + `main.rs`: hoàn thiện đủ 6 trang giao diện (`dashboard`, `jobs`, `terminal`, `eval`, `usage`, `settings` có Connected Tools & Leader Guide), tự khởi chạy `agent-fleet-core.exe` (`Backend::ensure_core_running`).
+- **Kiểm chứng chéo & Đóng gói (`dist/AgentFleetSlint-0.5.0`):**
+  - `AgentFleetSlint.exe` (`37.127.680` B / `35,41 MiB`) + `agent-fleet-core.exe` (`6.576.640` B / `6,27 MiB`) + `fleet.exe` (`2.832.384` B / `2,70 MiB`); unpacked `506` tệp (`49.442.952` B / `47,15 MiB`), ZIP `17.138.466` B (`16,34 MiB`).
+  - Rust Medium-IL: **326 passed, 0 failed** (`238` `agent_fleet_core` + `77` `agent-fleet-slint` + `11` `fleet`).
+  - Dual-backend contract (`test/renew/contract.test.ts` + `test/renew/contract-v2.test.ts` trỏ thẳng 3 EXE đóng gói): **7/7 tests PASS** (cả Node lẫn Rust khớp 100% [`contract-v1.json`](../../test/fixtures/renew/contract-v1.json) và toàn bộ **7/7 phần** của [`contract-v2.json`](../../test/fixtures/renew/contract-v2.json) gồm cả `dbMaintenance`), `npx tsc --noEmit` PASS, `--local-pty-smoke` PASS, `scripts/slint-smoke.mts` PASS (gồm chụp PNG 6 trang và smoke `fleet.exe`).
+- **Còn lại (P6 — Dữ liệu và phát hành thay thế):** chạy thử độ bền dài hạn, kiểm thử migration/rollback profile và chuyển gói phát hành mặc định sang bản thuần Rust + Slint.
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.5.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.5.0/AgentFleetSlint.exe
+$env:FLEET_RUST_CORE_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.5.0\agent-fleet-core.exe"
+$env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.5.0\AgentFleetSlint.exe"
+$env:FLEET_RUST_CLI_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.5.0\fleet.exe"
+npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts --maxWorkers=1 --testTimeout=60000
+npx tsc --noEmit
+```
+
+## P5.1 — Bố cục giao diện chuẩn 2.7.45 & Lịch sử Leader kết nối (`AgentFleetSlint-0.5.1`)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.5.1](../releases/slint-0.5.1.md), [plan chi tiết P5.1](../superpowers/plans/2026-11-16-renew-ui-layout-and-leader-history.md), đóng gói tại `dist/AgentFleetSlint-0.5.1`).
+
+- **Bố cục Slint 8 trang + Settings Modal (`native-slint/ui/*.slint`, `src/view_model.rs`, `src/main.rs`):**
+  - Sidebar bên trái hiển thị đầy đủ 8 trang (`Dashboard`, `Agent CLI`, `Terminal`, `Jobs`, `Evaluate`, `Resources & Usage`, `Connected Tools`, `Leader Guide`) + khối `Hardware` (`CPU`/`RAM App+Agent`/`GPU`) + `SLINT · v0.5.1`; tự động chuyển sang ngăn kéo (drawer) ở `< 960px` (`375×812`).
+  - Trang mở mặc định chuyển sang `dashboard`; nút `Settings` góc trên phải mở hộp thoại modal giữa màn hình (`--page settings`).
+- **Lịch sử Leader kết nối bền vững (`connection-history.json`):**
+  - Lưu trữ tối đa 200 phiên tại `<data_dir>/connection-history.json`, suy luận `projectName` từ `cwd` & `Plan.repo_path` (gồm cả đường dẫn worktree), gom nhóm thông minh các lệnh `fleet.exe` liên tiếp theo `(instanceId, toolId, cwd)` trong cửa sổ 30 phút.
+  - Bổ sung `GET /api/connections/history`, `DELETE /api/connections/history` và bảng `Lịch sử leader kết nối` kèm bộ lọc theo công cụ trên trang `Connected Tools`.
+- **Kiểm chứng (`dist/AgentFleetSlint-0.5.1`):**
+  - `AgentFleetSlint.exe` (`45.394.432` B) + `agent-fleet-core.exe` (`6.646.272` B) + `fleet.exe` (`2.831.872` B), ZIP `19.348.272` B.
+  - Rust Medium-IL: **335 passed, 0 failed** (`240` `agent_fleet_core` + `84` `agent-fleet-slint` + `11` `fleet`).
+  - `--local-pty-smoke` PASS, `scripts/slint-smoke.mts` PASS (`CONNECTION HISTORY OK` + 39 ảnh PNG kiểm chứng trực quan), `contract.test.ts` + `contract-v2.test.ts` **7/7 PASS**, `npx tsc --noEmit` PASS.
+
+## P6 — Di trú dữ liệu, Chính sách đóng UI Mode A/B & Nghiệm thu Gate G3 (AgentFleetSlint-0.6.0)
+
+Trạng thái: **đã hoàn thành và kiểm chứng** ([AgentFleetSlint-0.6.0](../releases/slint-0.6.0.md), [plan chi tiết P6](../superpowers/plans/2026-11-17-renew-p6-migration-close-policy-g3.md), đóng gói tại `dist/AgentFleetSlint-0.6.0`).
+
+- **Di trú Profile, Backup, Verify & Rollback (`native-slint/src/core/{migration.rs,mod.rs}`, `src/protocol.rs`, `src/bin/{agent_fleet_core,fleet}.rs`):**
+  - `CorePaths::resolve_native_default()` (`%LOCALAPPDATA%\AgentFleetNative`), `backups_dir()`, `migration_manifest()`.
+  - `ensure_profile_offline` kiểm tra 3 lớp (`core.lock` `FILE_SHARE_NONE`, `server.pid` alive, `server.json` `/api/health`) trước khi thay đổi dữ liệu.
+  - `import_profile` & `backup_profile`: sao chép staging + kiểm DB + `PRAGMA wal_checkpoint(TRUNCATE)` + `VACUUM INTO`, đối chiếu đủ 7 bảng, `user_version == 2` (tương thích quay lại `2.7.45`), khớp số bản ghi `ProfileCounts`, chuyển task/run `running`/`queued`/`taken_over` sang `interrupted` (`pid = NULL`), kiểm tra worktree chỉ-đọc (`inspect_worktrees`), giữ nguyên 100% profile nguồn và loại trừ `token`/`server.pid`/`server.json`/`core.lock`.
+  - Hỗ trợ `fleet profile import|backup|verify|rollback` (`--to`, `--manifest`, `--dry-run`, `--json`) và `agent-fleet-core --import-profile|--backup-profile|--verify-profile|--rollback-profile`.
+- **Chính sách đóng UI Mode A/B (`native-slint/src/{backend.rs,main.rs}`, `ui/app.slint`):**
+  - `CoreAttachmentMode::{Attached, Detached}`, `OwnedCoreHandle` giữ Win32 `JobGuard` (`KILL_ON_JOB_CLOSE`), `Backend::connect_or_spawn`, `Backend::shutdown_core_gracefully`, cờ CLI `--detached`, `--server-url`, `--token-file`.
+  - `evaluate_close_policy` & `probe_close_state` theo đúng bảng §1.4: đóng ngay khi nhàn rỗi; modal `close-confirm-open` song ngữ VI/EN khi có job active / phiên terminal / lỗi dò trạng thái; Mode B giữ core (`instanceId`) và takeover PTY sống, cảnh báo `reconnectGraceMs` (`5 phút` / `300,000 ms`) cho terminal dashboard; huy hiệu `core-mode-label` (`ATTACHED` / `DETACHED` / `DEMO`) ở chân sidebar.
+- **Tối ưu `GET /api/dashboard` & Bộ đo kiểm Gate G3 (`core/{mod,http_server}.rs`, `scripts/renew-{benchmark,soak,g3-check}.mts`, `scripts/slint-smoke.mts`):**
+  - Thay spawn `where.exe` trong `where_exe` bằng `where_exe_in` duyệt `PATH`/`PATHEXT` trong tiến trình (bỏ `.cmd`/`.bat`), và đọc `service.effective_config()` 1 lần trong `dashboard_tools()`.
+- **Kiểm chứng trên bản đóng gói `dist/AgentFleetSlint-0.6.0`:**
+  - `AgentFleetSlint.exe` (`45,861,888` B) + `agent-fleet-core.exe` (`7,211,520` B) + `fleet.exe` (`3,510,784` B); unpacked `506` tệp (**`59,491,605` B / `56.74 MiB`** ≤ `80 MiB`), ZIP **`19,847,596` B (`18.93 MiB`)** (so với Legacy `2.7.45` unpacked `159,941,887` B / `152.53 MiB`, ZIP `86,924,739` B / `82.9 MiB`).
+  - Rust Medium-IL (`slint-preview.ps1 -Action test`): **354 passed, 0 failed** (`247` `agent_fleet_core` lib + `2` `agent-fleet-core` bin + `92` `agent-fleet-slint` + `13` `fleet`).
+  - Gate G3 audit ([`p6-g3-check.json`](p6-g3-check.json)): `status: "passed"` (`cargoAudit` `585` lock pkgs / 0 MCP/testing-backend; `packageAudit` `283` deps, Slint `1.18.1`; `cleanRoom` ngoài repo `coreReadyMs: 478.3`, `dbCheckOk: true`; `uiaProbe` `210` AccessKit UIA elements, `cleanCloseExitCode: 0`).
+  - Endurance soak 2 phút ([`p6-soak-report.json`](p6-soak-report.json)): `status: "passed"` (`24` chu kỳ, `12` retry, `12` continue, `24` ConPTY, `4` restart `recover()`, `5/5` `db check`, RAM core `2.59..3.68 MiB`, `memoryLeakDetected: false`, `48/48` file log `[redacted]`, `0` leak).
+  - Hiệu năng §7 ([`p6-benchmark.json`](p6-benchmark.json)): **6/6 mục tiêu PASS** — Mode A startup cold `224.5 ms` / warm p95 `2,202.8 ms` (window p95 `223 ms`); idle App RAM **`18.05 MiB`** (`18,923,520` B, giảm **`95.01%`** so với Legacy `2.7.45` `361.3 MiB`); idle CPU mean **`0.529%`**; workload `10,000` tasks / `52.4 MB` JSONL max route p95 **`64.83 ms`** (`/api/dashboard` `37.8 ms`, `/api/tasks` `64.83 ms`, `events?tail=250` `16.34 ms`); 30 phiên ConPTY p95 `140.7 ms`, `0` PID sót, delta `0.02 MiB`; unpacked `56.74 MiB`.
+  - `--local-pty-smoke` PASS, `scripts/slint-smoke.mts` PASS (`57` PNGs gồm `768×1024`, `CONNECTION HISTORY OK`), Vitest `contract.test.ts` + `contract-v2.test.ts` + `release.test.ts` **11/11 PASS**, `npx tsc --noEmit` PASS.
+  - **Còn lại (tuỳ chọn & chờ xác nhận):** chạy bền 8 giờ (`--duration-min 480`) và cutover/dọn legacy có kiểm soát chờ xác nhận của người dùng.
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\TOOL\agent-fleet-upgrade\.tmp\rust-target"
+powershell -ExecutionPolicy Bypass -File scripts/slint-preview.ps1 -Action test
+powershell -ExecutionPolicy Bypass -File scripts/package-slint.ps1
+.\dist\AgentFleetSlint-0.6.0\AgentFleetSlint.exe --local-pty-smoke | Out-String
+npx tsx scripts/slint-smoke.mts dist/AgentFleetSlint-0.6.0/AgentFleetSlint.exe
+npx tsx scripts/renew-g3-check.mts --dist-dir dist/AgentFleetSlint-0.6.0 --write-doc docs/renew/p6-g3-check.json
+npx tsx scripts/renew-soak.mts --duration-min 2 --core-exe dist/AgentFleetSlint-0.6.0/agent-fleet-core.exe --cli-exe dist/AgentFleetSlint-0.6.0/fleet.exe --write-doc docs/renew/p6-soak-report.json
+npx tsx scripts/renew-benchmark.mts --launches 5 --idle-sec 30 --slint-exe dist/AgentFleetSlint-0.6.0/AgentFleetSlint.exe --core-exe dist/AgentFleetSlint-0.6.0/agent-fleet-core.exe --write-doc docs/renew/p6-benchmark.json
+$env:FLEET_RUST_CORE_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.6.0\agent-fleet-core.exe"
+$env:FLEET_SLINT_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.6.0\AgentFleetSlint.exe"
+$env:FLEET_RUST_CLI_BIN = "C:\TOOL\agent-fleet-upgrade\dist\AgentFleetSlint-0.6.0\fleet.exe"
+npx vitest run test/renew/contract.test.ts test/renew/contract-v2.test.ts test/release.test.ts --maxWorkers=1 --testTimeout=60000
+npx tsc --noEmit
+```

@@ -1,0 +1,55 @@
+// Multi-tab PTY terminal global state (named TerminalUiState to avoid collision with Rust terminal::TerminalState).
+import { TerminalTabRow, AgentOption, PlanOption, TerminalRow } from "../types.slint";
+
+export global TerminalUiState {
+    in-out property <[TerminalTabRow]> tabs;
+    in-out property <bool> has-active-tab: false;
+    in-out property <bool> terminal-active: false;
+    in-out property <string> terminal-status: "Chưa mở phiên";
+    in-out property <[AgentOption]> agents;
+    in-out property <int> selected-agent-idx: 0;
+    in-out property <[PlanOption]> plans;
+    in-out property <int> selected-plan-idx: -1;
+    in-out property <[TerminalRow]> terminal-rows;
+    in-out property <int> cursor-row: 0;
+    in-out property <int> cursor-col: 0;
+    in-out property <bool> cursor-visible: false;
+    in-out property <int> columns: 80;
+    in-out property <int> rows: 24;
+    in-out property <string> search-status;
+    in-out property <string> screen-text;
+    in-out property <bool> show-screen-text: false;
+    in-out property <string> session-model-label: "—";
+    in-out property <string> session-started-label: "—";
+    in-out property <string> session-cwd-label: "—";
+    in-out property <bool> picker-open: false;
+    in-out property <bool> side-collapsed: false;
+    in-out property <string> workspace-title: "";
+    in-out property <string> workspace-subtitle: "";
+    in-out property <[string]> command-hints;
+
+    // Selection range synced from TerminalPanel for copy-selection()
+    in-out property <bool> sel-has-range: false;
+    in-out property <int> sel-start-row: -1;
+    in-out property <int> sel-start-col: -1;
+    in-out property <int> sel-end-row: -1;
+    in-out property <int> sel-end-col: -1;
+
+    callback select-tab(int);
+    callback close-tab(int);
+    callback open-tab();
+    callback open-terminal(string);
+    callback select-agent(int);
+    callback select-plan(int);
+    callback terminal-key(string, bool, bool, bool);
+    callback send-paste(string);
+    callback send-ctrl-c();
+    callback send-enter();
+    callback copy-selection();
+    callback scroll-terminal(int);
+    callback search-changed(string);
+    callback search-next();
+    callback search-prev();
+    callback copy-cwd();
+    callback copy-command(string);
+}

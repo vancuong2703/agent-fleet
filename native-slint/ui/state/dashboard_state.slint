@@ -1,0 +1,54 @@
+// Dashboard page global state.
+import {
+    DashboardToolRow,
+    DashboardJobItem,
+    DailyTokenBarRow,
+    AgentPerfRow,
+    AttentionItem,
+} from "../types.slint";
+
+export global DashboardState {
+    in-out property <[DashboardToolRow]> tools;
+    in-out property <string> projects-count-label: "0";
+    in-out property <string> today-tasks-label: "—";
+    in-out property <string> today-runs-label: "—";
+    in-out property <string> today-detail-label: "";
+    in-out property <string> active-jobs-label: "—";
+    in-out property <string> active-jobs-detail: "";
+    in-out property <string> needs-attention-label: "—";
+    in-out property <string> needs-attention-detail: "";
+    in-out property <string> needs-attention-tone: "plain";
+    in-out property <string> checked-at-label: "";
+
+    in-out property <int> today-running-count: 0;
+    in-out property <int> today-review-count: 0;
+    in-out property <int> today-done-count: 0;
+    in-out property <int> today-failed-count: 0;
+    in-out property <string> today-tokens-label: "—";
+    in-out property <string> today-files-label: "—";
+    in-out property <string> today-caption-label: "";
+    in-out property <float> today-ok-ratio: 0.0;
+    in-out property <float> today-warn-ratio: 0.0;
+    in-out property <float> today-bad-ratio: 0.0;
+
+    in-out property <[DashboardJobItem]> running-items;
+    in-out property <string> last-finished-label: "";
+    in-out property <string> tokens7d-total-label: "—";
+    in-out property <string> tokens7d-today-label: "";
+    in-out property <string> tokens7d-coverage-label: "";
+    in-out property <string> chart-mid-label: "";
+    in-out property <string> chart-max-label: "";
+    in-out property <[DailyTokenBarRow]> daily-bars;
+    in-out property <[DailyTokenBarRow]> daily-token-bars;
+    in-out property <int> default-active-day-index: -1;
+    in-out property <[AgentPerfRow]> perf-rows;
+    in-out property <[DashboardJobItem]> recent-items;
+    in-out property <[AttentionItem]> attention-items;
+    in-out property <bool> loading: false;
+    in-out property <string> error-message: "";
+
+    callback refresh();
+    callback open-agent-cli(string);
+    callback open-task(string);
+    callback open-page(string);
+}

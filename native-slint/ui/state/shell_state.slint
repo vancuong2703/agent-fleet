@@ -1,0 +1,55 @@
+// Shell, theme, routing, close-confirmation, and sidebar hardware global state.
+
+export global ShellState {
+    // Theme & routing flags
+    in-out property <bool> dark: false;
+    in-out property <bool> warm: false;
+    in-out property <bool> english: false;
+    in-out property <bool> large-text: false;
+    in-out property <string> motion-mode: "system";
+    in-out property <string> active-page: "dashboard"; // "dashboard" | "agents" | "terminal" | "jobs" | "eval" | "usage" | "connections" | "guide"
+    in-out property <bool> show-terminal: false;
+    in-out property <bool> compact-detail-open: false;
+    in-out property <bool> about-open: false;
+    in-out property <bool> settings-open: false;
+    in-out property <bool> show-hardware: true;
+    in-out property <bool> mobile-nav-open: false;
+    in-out property <bool> demo-expanded: false;
+    in-out property <bool> demo-launcher: false;
+
+    // Connection & badges
+    in-out property <string> connection-label: "Đang kết nối...";
+    in-out property <string> connection-tone: "warn";
+    in-out property <string> core-mode-label: "ATTACHED";
+    in-out property <int> active-jobs-count: 0;
+    in-out property <int> terminal-tab-count: 0;
+    in-out property <string> offline-notice: "";
+    in-out property <string> server-url: "";
+    in-out property <string> instance-id: "";
+    in-out property <string> data-dir: "";
+
+    // Close policy confirmation modal
+    in-out property <bool> close-confirm-open: false;
+    in-out property <string> close-confirm-title: "";
+    in-out property <string> close-confirm-detail: "";
+    in-out property <string> close-confirm-action-label: "";
+    in-out property <string> close-confirm-tone: "warn";
+    in-out property <bool> close-confirm-busy: false;
+
+    // Sidebar hardware summary
+    in-out property <string> sidebar-cpu-label: "—";
+    in-out property <float> sidebar-cpu-pct: 0.0;
+    in-out property <string> sidebar-ram-label: "—";
+    in-out property <string> sidebar-ram-sub-label: "";
+    in-out property <string> sidebar-ram-breakdown: "";
+    in-out property <float> sidebar-ram-pct: 0.0;
+    in-out property <string> sidebar-gpu-label: "—";
+    in-out property <float> sidebar-gpu-pct: 0.0;
+
+    callback switch-page(string);
+    callback toggle-quick-theme();
+    callback toggle-quick-language();
+    callback reconnect-clicked();
+    callback close-confirm-cancel();
+    callback close-confirm-proceed();
+}

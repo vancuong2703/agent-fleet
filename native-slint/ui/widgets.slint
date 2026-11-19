@@ -1,4 +1,5 @@
 import { ThemeTokens } from "tokens.slint";
+import { DailyTokenBarRow } from "types.slint";
 
 export component SurfaceCard inherits Rectangle {
     in property <bool> selected: false;
@@ -20,7 +21,13 @@ export component FleetButton inherits Rectangle {
     property <bool> pressed: touch.pressed;
     property <bool> has-focus: focus.has-focus;
 
-    min-height: root.compact ? 30px : 34px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-height: root.compact ? 28px : 34px;
+    max-height: root.compact ? 34px : 40px;
+    min-width: root.compact
+        ? max(32px, btn-label.preferred-width + 20px)
+        : max(36px, btn-label.preferred-width + 24px);
     border-radius: ThemeTokens.r-control;
     border-width: root.has-focus ? 2px : (root.variant == "ghost" ? 0px : 1px);
     border-color: root.has-focus
@@ -44,9 +51,9 @@ export component FleetButton inherits Rectangle {
         padding-top: root.compact ? 4px : 6px;
         padding-bottom: root.compact ? 4px : 6px;
         alignment: center;
-        Text {
+        btn-label := Text {
             text: root.label;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-sm;
             font-weight: root.variant == "primary" ? 600 : 500;
             color: !root.enabled
@@ -55,7 +62,7 @@ export component FleetButton inherits Rectangle {
                     ? ThemeTokens.on-accent
                     : (root.variant == "danger" ? ThemeTokens.bad-ink : ThemeTokens.ink));
             vertical-alignment: center;
-            overflow: elide;
+            overflow: clip;
         }
     }
 
@@ -95,8 +102,10 @@ export component ChipOption inherits Rectangle {
     in property <bool> scrollable: false;
     callback clicked();
 
-    min-height: 30px;
-    min-width: root.scrollable ? chip-label.preferred-width + 24px : 0px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 30px;
+    min-width: max(32px, chip-label.preferred-width + 24px);
     border-radius: 999px;
     border-width: focus.has-focus ? 2px : 1px;
     border-color: focus.has-focus
@@ -116,12 +125,12 @@ export component ChipOption inherits Rectangle {
         alignment: center;
         chip-label := Text {
             text: root.label;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-xs;
             font-weight: root.active ? 600 : 500;
             color: root.active ? ThemeTokens.accent : ThemeTokens.ink;
             vertical-alignment: center;
-            overflow: root.scrollable ? clip : elide;
+            overflow: clip;
         }
     }
 
@@ -160,7 +169,10 @@ export component StatusPill inherits Rectangle {
     in property <string> label;
     in property <string> tone: "plain"; // "ok" | "warn" | "bad" | "plain"
 
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
     min-height: 24px;
+    max-height: 28px;
     border-radius: 999px;
     border-width: 1px;
     border-color: root.tone == "ok"
@@ -183,7 +195,7 @@ export component StatusPill inherits Rectangle {
         alignment: center;
         if root.glyph != "": Text {
             text: root.glyph;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-xs;
             font-weight: 700;
             color: root.tone == "ok"
@@ -195,7 +207,7 @@ export component StatusPill inherits Rectangle {
         }
         Text {
             text: root.label;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-xs;
             font-weight: 600;
             color: root.tone == "ok"
@@ -204,7 +216,7 @@ export component StatusPill inherits Rectangle {
                     ? ThemeTokens.warn-ink
                     : (root.tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.ink));
             vertical-alignment: center;
-            overflow: elide;
+            overflow: clip;
         }
     }
 }
@@ -216,6 +228,7 @@ export component BannerAlert inherits Rectangle {
     in property <string> action-label;
     callback action-clicked();
 
+    vertical-stretch: 0;
     border-radius: 10px;
     border-width: 1px;
     border-color: root.tone == "error"
@@ -237,7 +250,7 @@ export component BannerAlert inherits Rectangle {
             spacing: 2px;
             if root.title != "": Text {
                 text: root.title;
-                font-family: "Segoe UI";
+                font-family: ThemeTokens.font-sans;
                 font-size: ThemeTokens.font-sm;
                 font-weight: 600;
                 color: root.tone == "error"
@@ -249,17 +262,20 @@ export component BannerAlert inherits Rectangle {
             }
             if root.detail != "": Text {
                 text: root.detail;
-                font-family: "Segoe UI";
+                font-family: ThemeTokens.font-sans;
                 font-size: ThemeTokens.font-xs;
                 color: ThemeTokens.ink;
                 wrap: word-wrap;
             }
         }
-        if root.action-label != "": FleetButton {
-            label: root.action-label;
-            compact: true;
-            variant: root.tone == "error" ? "danger" : "secondary";
-            clicked => { root.action-clicked(); }
+        if root.action-label != "": VerticalLayout {
+            alignment: center;
+            FleetButton {
+                label: root.action-label;
+                compact: true;
+                variant: root.tone == "error" ? "danger" : "secondary";
+                clicked => { root.action-clicked(); }
+            }
         }
     }
 }
@@ -276,7 +292,7 @@ export component EmptyState inherits SurfaceCard {
         alignment: center;
         Text {
             text: root.title;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-body;
             font-weight: 600;
             color: ThemeTokens.ink;
@@ -285,7 +301,7 @@ export component EmptyState inherits SurfaceCard {
         }
         if root.detail != "": Text {
             text: root.detail;
-            font-family: "Segoe UI";
+            font-family: ThemeTokens.font-sans;
             font-size: ThemeTokens.font-sm;
             color: ThemeTokens.muted;
             horizontal-alignment: center;
@@ -297,6 +313,926 @@ export component EmptyState inherits SurfaceCard {
                 label: root.action-label;
                 variant: "primary";
                 clicked => { root.action-clicked(); }
+            }
+        }
+    }
+}
+
+// Crisp SVG brand badge (38px default, 22px small, 50px large)
+export component AgentLogoBadge inherits Rectangle {
+    in property <string> agent;
+    in property <bool> small: false;
+    in property <bool> large: false;
+
+    property <length> badge-size: root.large ? 50px : (root.small ? 22px : 38px);
+    property <bool> is-svg-agent: root.agent == "codex"
+        || root.agent == "qodercli"
+        || root.agent == "agy"
+        || root.agent == "opencode"
+        || root.agent == "dsh"
+        || root.agent == "claude"
+        || root.agent == "fleet";
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    width: root.badge-size;
+    height: root.badge-size;
+    border-radius: root.large ? 12px : (root.small ? 6px : 10px);
+    border-width: root.agent == "qodercli" || root.agent == "fleet" || !root.is-svg-agent ? 0px : 1px;
+    border-color: ThemeTokens.border;
+    clip: true;
+    background: root.agent == "qodercli"
+        ? @linear-gradient(135deg, #2AD18F 0%, #0F9F6E 100%)
+        : (root.agent == "opencode"
+            ? (ThemeTokens.dark ? #141416 : #FFFFFF)
+            : (root.agent == "agy"
+                ? ThemeTokens.surface-2
+                : (root.agent == "codex" || root.agent == "dsh" || root.agent == "claude"
+                    ? #FFFFFF
+                    : (root.agent == "powershell"
+                        ? ThemeTokens.brand-powershell
+                        : (root.agent == "fleet" ? transparent : ThemeTokens.surface-3)))));
+
+    if root.agent == "codex": Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("assets/agents/codex.svg");
+        image-fit: contain;
+    }
+    if root.agent == "qodercli": Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.7;
+        height: parent.height * 0.7;
+        source: @image-url("assets/agents/qoder.svg");
+        image-fit: contain;
+    }
+    if root.agent == "agy": Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.92;
+        height: parent.height * 0.92;
+        source: @image-url("assets/agents/antigravity.svg");
+        image-fit: contain;
+    }
+    if root.agent == "opencode" && !ThemeTokens.dark: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.7;
+        height: parent.height * 0.7;
+        source: @image-url("assets/agents/opencode-light.svg");
+        image-fit: contain;
+    }
+    if root.agent == "opencode" && ThemeTokens.dark: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.7;
+        height: parent.height * 0.7;
+        source: @image-url("assets/agents/opencode-dark.svg");
+        image-fit: contain;
+    }
+    if root.agent == "dsh": Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.76;
+        height: parent.height * 0.76;
+        source: @image-url("assets/agents/deepseek.svg");
+        image-fit: contain;
+    }
+    if root.agent == "claude": Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.7;
+        height: parent.height * 0.7;
+        source: @image-url("assets/agents/claude.svg");
+        image-fit: contain;
+    }
+    if root.agent == "fleet": Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("assets/agents/fleet.svg");
+        image-fit: contain;
+    }
+    if !root.is-svg-agent: Text {
+        text: root.agent == "powershell" ? "PS" : "F";
+        font-family: ThemeTokens.font-sans;
+        font-size: root.large ? 16px : (root.small ? ThemeTokens.font-micro : ThemeTokens.font-xs);
+        font-weight: 700;
+        color: root.agent == "powershell" ? #FFFFFF : ThemeTokens.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Clamped horizontal progress / quota meter
+export component MeterBar inherits Rectangle {
+    in property <float> pct: 0.0;
+    in property <string> tone: "ok"; // "ok" | "warn" | "bad" | "accent" | "plain"
+    in property <length> bar-height: 6px;
+
+    vertical-stretch: 0;
+    height: root.bar-height;
+    border-radius: root.bar-height / 2;
+    background: ThemeTokens.track-bg;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: 100%;
+        width: root.pct < 0.0 ? 0px : parent.width * Math.min(1.0, Math.max(0.0, root.pct));
+        border-radius: root.bar-height / 2;
+        background: root.tone == "ok"
+            ? ThemeTokens.ok-ink
+            : (root.tone == "warn"
+                ? ThemeTokens.warn-ink
+                : (root.tone == "bad"
+                    ? ThemeTokens.bad-ink
+                    : (root.tone == "accent" ? ThemeTokens.accent : ThemeTokens.muted)));
+        animate width { duration: ThemeTokens.anim-duration; }
+    }
+}
+
+// Discrete segmented energy bar with 2px gaps (`pct` in 0.0..1.0, < 0.0 renders empty track).
+export component SegmentedBar inherits Rectangle {
+    in property <float> pct: 0.0;
+    in property <int> segments: 20;
+    in property <string> tone: "ok"; // "ok" | "warn" | "bad" | "accent" | "plain"
+    in property <length> bar-height: 8px;
+
+    property <int> seg-count: Math.max(1, root.segments);
+    property <float> clamped: root.pct < 0.0 ? 0.0 : Math.min(1.0, Math.max(0.0, root.pct));
+    property <color> fill-color: root.tone == "bad"
+        ? ThemeTokens.ring-bad
+        : (root.tone == "warn"
+            ? ThemeTokens.ring-warn
+            : (root.tone == "ok"
+                ? ThemeTokens.ring-ok
+                : (root.tone == "accent" ? ThemeTokens.accent : ThemeTokens.muted)));
+
+    vertical-stretch: 0;
+    height: root.bar-height;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+
+        for idx in root.seg-count: Rectangle {
+            property <float> seg-fill: Math.max(0.0, Math.min(1.0, root.clamped * root.seg-count - idx));
+
+            horizontal-stretch: 1;
+            height: 100%;
+            border-radius: root.bar-height <= 6px ? 1.5px : 2.5px;
+            background: ThemeTokens.track-bg;
+            clip: true;
+
+            if seg-fill > 0.0: Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * seg-fill;
+                height: 100%;
+                border-radius: parent.border-radius;
+                background: root.fill-color;
+            }
+        }
+    }
+}
+
+// Circular quota donut ring (`pct` in 0.0..100.0; < 0.0 displays "—")
+export component DonutRing inherits Rectangle {
+    in property <float> pct: -1.0;
+    in property <string> tone: "ok"; // "ok" | "warn" | "bad" | "plain"
+    in property <bool> small: false;
+    in property <length> ring-size: root.small ? 52px : 78px;
+
+    property <bool> has-value: root.pct >= 0.0;
+    property <float> clamped: root.has-value ? Math.max(0.0, Math.min(100.0, root.pct)) : 0.0;
+    property <bool> is-full: root.has-value && root.clamped >= 99.8;
+    property <float> angle-deg: root.clamped * 3.6;
+    property <float> end-x: Math.round((22.0 + 15.0 * Math.sin(root.angle-deg * 1deg)) * 1000.0) / 1000.0;
+    property <float> end-y: Math.round((22.0 - 15.0 * Math.cos(root.angle-deg * 1deg)) * 1000.0) / 1000.0;
+    property <int> large-arc: root.clamped > 50.0 ? 1 : 0;
+    property <color> arc-color: root.tone == "bad"
+        ? ThemeTokens.ring-bad
+        : (root.tone == "warn"
+            ? ThemeTokens.ring-warn
+            : (root.tone == "ok" ? ThemeTokens.ring-ok : ThemeTokens.muted));
+    property <color> label-color: !root.has-value
+        ? ThemeTokens.muted
+        : (root.tone == "bad"
+            ? ThemeTokens.bad-ink
+            : (root.tone == "warn"
+                ? ThemeTokens.warn-ink
+                : (root.tone == "ok" ? ThemeTokens.ok-ink : ThemeTokens.ink)));
+    property <length> ring-stroke: root.ring-size * (root.small ? 0.115 : 0.125);
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    width: root.ring-size;
+    height: root.ring-size;
+    border-radius: root.ring-size / 2;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    background: ThemeTokens.surface-2;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 44;
+        viewbox-height: 44;
+        fill: transparent;
+        stroke: ThemeTokens.track-bg;
+        stroke-width: root.ring-stroke;
+        commands: "M 22 7 A 15 15 0 1 1 22 37 A 15 15 0 1 1 22 7";
+    }
+
+    if root.has-value && root.clamped >= 0.2: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 44;
+        viewbox-height: 44;
+        fill: transparent;
+        stroke: root.arc-color;
+        stroke-width: root.ring-stroke;
+        commands: root.is-full
+            ? "M 22 7 A 15 15 0 1 1 22 37 A 15 15 0 1 1 22 7"
+            : "M 22 7 A 15 15 0 \{root.large-arc} 1 \{root.end-x} \{root.end-y}";
+    }
+
+    Text {
+        text: root.has-value ? "\{Math.round(root.clamped)}%" : "—";
+        font-family: ThemeTokens.font-sans;
+        font-size: root.small ? ThemeTokens.font-xs : ThemeTokens.font-body;
+        font-weight: 700;
+        color: root.label-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Donut gauge block (78px ring + uppercase caption + ↻ reset label)
+export component DonutGauge inherits VerticalLayout {
+    in property <float> pct: -1.0;
+    in property <string> tone: "ok";
+    in property <string> caption;
+    in property <string> reset-label;
+
+    vertical-stretch: 0;
+    spacing: 5px;
+    alignment: start;
+
+    HorizontalLayout {
+        alignment: center;
+        DonutRing {
+            pct: root.pct;
+            tone: root.tone;
+            small: false;
+            ring-size: 78px;
+        }
+    }
+
+    if root.caption != "": Text {
+        text: root.caption;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: ThemeTokens.muted;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    if root.reset-label != "": Text {
+        text: "↻ " + root.reset-label;
+        font-family: ThemeTokens.font-mono;
+        font-size: ThemeTokens.font-xs;
+        font-weight: 600;
+        color: ThemeTokens.muted;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+// Calm Workspace page header: blue uppercase eyebrow + bold title left, actions right
+export component CalmPageHeader inherits HorizontalLayout {
+    in property <string> eyebrow;
+    in property <string> title;
+    in property <string> subtitle;
+
+    vertical-stretch: 0;
+    spacing: ThemeTokens.sp-md;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        alignment: center;
+        spacing: 2px;
+
+        if root.eyebrow != "": Text {
+            text: root.eyebrow;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-micro;
+            font-weight: 700;
+            letter-spacing: 0.55px;
+            color: ThemeTokens.accent;
+            overflow: elide;
+        }
+        Text {
+            text: root.title;
+            font-family: ThemeTokens.font-display;
+            font-size: ThemeTokens.font-h1;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            @children
+        }
+    }
+}
+
+// Section header with eyebrow, title, optional subtitle, and @children for right actions
+export component SectionPageHeader inherits HorizontalLayout {
+    in property <string> eyebrow;
+    in property <string> title;
+    in property <string> subtitle;
+
+    vertical-stretch: 0;
+    spacing: ThemeTokens.sp-md;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        if root.eyebrow != "": Text {
+            text: root.eyebrow;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            color: ThemeTokens.accent;
+            overflow: elide;
+        }
+        Text {
+            text: root.title;
+            font-family: ThemeTokens.font-display;
+            font-size: ThemeTokens.is-compact ? ThemeTokens.font-h2 : ThemeTokens.font-h1;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            @children
+        }
+    }
+}
+
+// Standardized pill button to expand or collapse long lists/tables in zero-scroll layouts
+export component ExpandToggleButton inherits Rectangle {
+    in property <bool> expanded: false;
+    in property <string> collapsed-text: "";
+    in property <string> expanded-text: "";
+    in property <string> collapsed-label: root.collapsed-text != ""
+        ? root.collapsed-text
+        : ThemeTokens.tr("Show more", "Xem thêm");
+    in property <string> expanded-label: root.expanded-text != ""
+        ? root.expanded-text
+        : ThemeTokens.tr("Collapse", "Thu gọn");
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover;
+    property <bool> has-focus: focus.has-focus;
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 28px;
+    min-width: max(48px, row.preferred-width + 20px);
+    border-radius: 999px;
+    border-width: root.has-focus ? 2px : 1px;
+    border-color: root.has-focus || root.expanded
+        ? ThemeTokens.accent
+        : (root.hovered ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: root.expanded
+        ? ThemeTokens.accent-soft
+        : (root.hovered && root.enabled ? ThemeTokens.surface-3 : ThemeTokens.surface-2);
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        Text {
+            text: root.expanded ? root.expanded-label : root.collapsed-label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            color: root.expanded ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
+            overflow: clip;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 12;
+                viewbox-height: 12;
+                fill: transparent;
+                stroke: root.expanded ? ThemeTokens.accent : ThemeTokens.muted;
+                stroke-width: 1.75px;
+                commands: root.expanded ? "M 2.5 7.5 L 6 4 L 9.5 7.5" : "M 2.5 4.5 L 6 8 L 9.5 4.5";
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.expanded ? root.expanded-label : root.collapsed-label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { if (root.enabled) { root.clicked(); } }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+// Grouped 3-series Token Bar Chart matching web/src/ui/Resources.tsx & usage-report.css
+export component GroupedTokenBarsChart inherits VerticalLayout {
+    in property <[DailyTokenBarRow]> bars;
+    in-out property <int> selected-index: -1;
+    in-out property <int> hovered-index: -1;
+    in property <int> default-active-index: -1;
+    in property <bool> show-y-axis: false;
+    in property <string> y-mid-label: "";
+    in property <string> y-max-label: "";
+    in property <bool> compact: ThemeTokens.is-compact;
+    in property <length> plot-height: root.compact ? 128px : 156px;
+    in property <string> empty-text: ThemeTokens.tr("No token data in this range.", "Chưa có token trong khoảng ngày này.");
+    callback select-day(int);
+    callback hover-day(int);
+
+    property <int> fallback-idx: root.default-active-index >= 0 && root.default-active-index < root.bars.length
+        ? root.default-active-index
+        : root.bars.length - 1;
+    property <int> active-idx: root.bars.length == 0
+        ? -1
+        : (root.hovered-index >= 0 && root.hovered-index < root.bars.length
+            ? root.hovered-index
+            : (root.selected-index >= 0 && root.selected-index < root.bars.length
+                ? root.selected-index
+                : root.fallback-idx));
+
+    min-width: 0px;
+    vertical-stretch: 0;
+    spacing: 8px;
+
+    // --------------------------------------------------- Legend + Day Summary Pill (Desktop)
+    if !root.compact: HorizontalLayout {
+        spacing: 12px;
+        min-height: 26px;
+
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 4.5px;
+                        background: ThemeTokens.chart-in;
+                    }
+                }
+                Text {
+                    text: ThemeTokens.tr("IN (no cache)", "IN (không Cache)");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 4.5px;
+                        background: ThemeTokens.chart-cache;
+                    }
+                }
+                Text {
+                    text: "Cache";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 4.5px;
+                        background: ThemeTokens.chart-out;
+                    }
+                }
+                Text {
+                    text: "OUT";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+
+        if root.bars.length > 0 && root.active-idx >= 0 && root.active-idx < root.bars.length: Rectangle {
+            height: 26px;
+            border-radius: 999px;
+            border-width: 1px;
+            border-color: ThemeTokens.border;
+            background: ThemeTokens.surface-2;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: root.bars[root.active-idx].date-label != ""
+                        ? root.bars[root.active-idx].date-label
+                        : root.bars[root.active-idx].weekday-label;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "IN " + root.bars[root.active-idx].input-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Cache " + root.bars[root.active-idx].cached-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "OUT " + root.bars[root.active-idx].output-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+                if root.bars[root.active-idx].cost-label != "—" && root.bars[root.active-idx].cost-label != "": Text {
+                    text: root.bars[root.active-idx].cost-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.chart-in;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------- Legend + Summary (Compact)
+    if root.compact: VerticalLayout {
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: ThemeTokens.chart-in; }
+                }
+                Text { text: "IN"; font-family: ThemeTokens.font-sans; font-size: ThemeTokens.font-xs; font-weight: 600; color: ThemeTokens.muted; }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: ThemeTokens.chart-cache; }
+                }
+                Text { text: "Cache"; font-family: ThemeTokens.font-sans; font-size: ThemeTokens.font-xs; font-weight: 600; color: ThemeTokens.muted; }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: ThemeTokens.chart-out; }
+                }
+                Text { text: "OUT"; font-family: ThemeTokens.font-sans; font-size: ThemeTokens.font-xs; font-weight: 600; color: ThemeTokens.muted; }
+            }
+        }
+
+        if root.bars.length > 0 && root.active-idx >= 0 && root.active-idx < root.bars.length: Text {
+            text: (root.bars[root.active-idx].date-label != ""
+                ? root.bars[root.active-idx].date-label
+                : root.bars[root.active-idx].weekday-label)
+                + " · IN " + root.bars[root.active-idx].input-label
+                + " · Cache " + root.bars[root.active-idx].cached-label
+                + " · OUT " + root.bars[root.active-idx].output-label
+                + ((root.bars[root.active-idx].cost-label != "—" && root.bars[root.active-idx].cost-label != "")
+                    ? (" · " + root.bars[root.active-idx].cost-label)
+                    : "");
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+    }
+
+    // --------------------------------------------------- Empty State
+    if root.bars.length == 0: Rectangle {
+        height: root.plot-height;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        background: ThemeTokens.surface-2;
+
+        Text {
+            text: root.empty-text;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // --------------------------------------------------- Plot Area
+    if root.bars.length > 0: HorizontalLayout {
+        spacing: 8px;
+        height: root.plot-height + 28px;
+
+        if root.show-y-axis: Rectangle {
+            width: 48px;
+            height: root.plot-height + 28px;
+            background: transparent;
+
+            Text {
+                x: 0px;
+                y: 2px;
+                width: 48px;
+                text: root.y-max-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Text {
+                x: 0px;
+                y: 2px + (root.plot-height - 10px) / 2;
+                width: 48px;
+                text: root.y-mid-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Text {
+                x: 0px;
+                y: root.plot-height - 14px;
+                width: 48px;
+                text: "0";
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                horizontal-alignment: right;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            height: root.plot-height + 28px;
+            background: transparent;
+
+            property <length> top-pad: 10px;
+            property <length> bar-max-h: root.plot-height - self.top-pad;
+
+            // Top gridline
+            Rectangle {
+                x: 0px;
+                y: parent.top-pad;
+                width: 100%;
+                height: 1px;
+                background: ThemeTokens.border;
+            }
+
+            // Mid gridline
+            Rectangle {
+                x: 0px;
+                y: parent.top-pad + parent.bar-max-h / 2;
+                width: 100%;
+                height: 1px;
+                background: ThemeTokens.border;
+            }
+
+            // Baseline
+            Rectangle {
+                x: 0px;
+                y: root.plot-height;
+                width: 100%;
+                height: 1px;
+                background: ThemeTokens.border-strong;
+            }
+
+            HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: root.plot-height + 28px;
+                spacing: root.bars.length > 14 ? 2px : (root.compact ? 4px : 8px);
+
+                for bar[idx] in root.bars: VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 0px;
+
+                    property <length> bw: root.bars.length > 24 ? 2px : (root.bars.length > 12 ? 5px : (root.compact ? 5px : 10px));
+                    property <bool> col-hovered: bar-touch.has-hover;
+                    property <bool> active-col: self.col-hovered || root.hovered-index == idx || root.selected-index == idx || (root.hovered-index < 0 && root.selected-index < 0 && root.active-idx == idx);
+
+                    changed col-hovered => {
+                        if (self.col-hovered) {
+                            root.hovered-index = idx;
+                            root.hover-day(idx);
+                        } else if (root.hovered-index == idx) {
+                            root.hovered-index = -1;
+                            root.hover-day(-1);
+                        }
+                    }
+
+                    // Bar plot zone
+                    Rectangle {
+                        height: root.plot-height;
+                        background: transparent;
+
+                        if active-col: Rectangle {
+                            x: 1px;
+                            y: 4px;
+                            width: Math.max(0px, parent.width - 2px);
+                            height: Math.max(0px, root.plot-height - 6px);
+                            border-radius: 6px;
+                            background: ThemeTokens.chart-day-hover;
+                        }
+
+                        HorizontalLayout {
+                            x: 0px;
+                            y: 10px;
+                            width: 100%;
+                            height: Math.max(0px, root.plot-height - 10px);
+                            spacing: root.bars.length > 14 ? 1px : 3px;
+                            alignment: center;
+
+                            if bar.input-ratio > 0.0: VerticalLayout {
+                                width: bw;
+                                alignment: end;
+                                Rectangle {
+                                    width: bw;
+                                    height: Math.max(3px, (root.plot-height - 10px) * Math.min(1.0, bar.input-ratio));
+                                    border-radius: 2px;
+                                    background: ThemeTokens.chart-in;
+                                }
+                            }
+
+                            if bar.cached-ratio > 0.0: VerticalLayout {
+                                width: bw;
+                                alignment: end;
+                                Rectangle {
+                                    width: bw;
+                                    height: Math.max(3px, (root.plot-height - 10px) * Math.min(1.0, bar.cached-ratio));
+                                    border-radius: 2px;
+                                    background: ThemeTokens.chart-cache;
+                                }
+                            }
+
+                            if bar.output-ratio > 0.0: VerticalLayout {
+                                width: bw;
+                                alignment: end;
+                                Rectangle {
+                                    width: bw;
+                                    height: Math.max(3px, (root.plot-height - 10px) * Math.min(1.0, bar.output-ratio));
+                                    border-radius: 2px;
+                                    background: ThemeTokens.chart-out;
+                                }
+                            }
+                        }
+
+                        bar-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: (bar.date-label != "" ? bar.date-label : bar.weekday-label)
+                                + " IN " + bar.input-label
+                                + " Cache " + bar.cached-label
+                                + " OUT " + bar.output-label;
+                            clicked => {
+                                root.selected-index = (root.selected-index == idx ? -1 : idx);
+                                root.select-day(root.selected-index);
+                            }
+                        }
+                    }
+
+                    // X-axis label zone
+                    Rectangle {
+                        height: 28px;
+                        background: transparent;
+
+                        if root.bars.length <= 14 || Math.mod(idx, 5) == 0 || idx == root.bars.length - 1: Text {
+                            width: 100%;
+                            height: 100%;
+                            text: bar.date-label != "" ? bar.date-label : bar.weekday-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: bar.is-today ? 700 : 500;
+                            color: bar.is-today ? ThemeTokens.chart-in : ThemeTokens.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: clip;
+                        }
+                    }
+                }
             }
         }
     }

@@ -7,17 +7,26 @@ export global ThemeTokens {
     in-out property <bool> large-text: false;
     in-out property <string> motion-mode: "system"; // "system" | "reduced" | "off"
     in-out property <length> viewport-width: 1100px;
+    in-out property <length> viewport-height: 860px;
 
     out property <bool> is-compact: root.viewport-width < 680px;
     out property <bool> is-tablet: root.viewport-width >= 680px && root.viewport-width < 1100px;
+    out property <bool> is-desktop-fit: root.viewport-width >= 960px && root.viewport-height >= 820px;
+
+    // Font family tokens (system defaults; updated from Settings/Preferences)
+    in-out property <string> font-sans: "Segoe UI";
+    in-out property <string> font-display: "Segoe UI";
+    out property <string> font-mono: "Cascadia Mono";
 
     // Typography & spacing scale (4 / 8 / 12 / 16 / 24)
+    out property <length> font-hero: root.large-text ? 28px : 26px;
     out property <length> font-h1: root.is-compact ? 22px : 26px;
     out property <length> font-h2: 18px;
     out property <length> font-body: root.large-text ? 16px : 15px;
     out property <length> font-sm: root.large-text ? 14px : 13px;
     out property <length> font-xs: root.large-text ? 13px : 12px;
-    out property <length> r-card: 14px;
+    out property <length> font-micro: 11.5px;
+    out property <length> r-card: (!root.dark && root.warm) ? 16px : 14px;
     out property <length> r-control: 8px;
     out property <length> sp-xs: 4px;
     out property <length> sp-sm: 8px;
@@ -33,21 +42,57 @@ export global ThemeTokens {
     out property <color> bg: root.dark ? #0E1420 : (root.warm ? #FAF8F4 : #FFFFFF);
     out property <color> canvas-bg: root.dark ? #0E1420 : (root.warm ? #F6F3EC : #F4F7FB);
     out property <color> side-bg: root.dark ? #0C1320 : (root.warm ? #FFFFFF : #E8F0FA);
+    out property <brush> side-bg-brush: root.dark
+        ? @linear-gradient(180deg, #090E17 0%, #0C1320 100%)
+        : (root.warm ? #FFFFFF : @linear-gradient(180deg, #E8F0FA 0%, #DFEAFA 100%));
+    out property <color> side-border: root.dark ? #1E293B : (root.warm ? #E5E0D5 : #CFDCEB);
+    out property <color> side-active-bg: root.dark ? #172336 : (root.warm ? #4F6EF71A : #FFFFFF);
+    out property <color> side-active-border: root.dark ? #2B3E5C : (root.warm ? transparent : #BFD0E6);
+    out property <color> side-hover: root.dark ? #94A3B817 : (root.warm ? #4F6EF714 : #3B5BDB14);
+    out property <length> rail-width: 212px;
+    out property <length> topbar-height: 40px;
+
     out property <color> surface: root.dark ? #141C2B : #FFFFFF;
     out property <color> surface-2: root.dark ? #1A2436 : (root.warm ? #F3F4F8 : #F6F9FC);
-    out property <color> surface-3: root.dark ? #222F45 : #EBF1F8;
+    out property <color> surface-3: root.dark ? #222F45 : (root.warm ? #E8EBF2 : #EDF2F7);
     out property <color> input-bg: root.dark ? #141C2B : #FFFFFF;
     out property <color> border: root.dark ? #243247 : (root.warm ? #E2DFD7 : #DCE4ED);
-    out property <color> border-strong: root.dark ? #6E819A : #7A8AA0;
+    out property <color> border-strong: root.dark ? #6E819A : (root.warm ? #1E293B2E : #7A8AA0);
 
     // Text & brand accent
     out property <color> ink: root.dark ? #E2E8F0 : #1E293B;
     out property <color> muted: root.dark ? #9FB0C7 : (root.warm ? #57606D : #52637A);
-    out property <color> accent: root.dark ? #60A5FA : #3B5BDB;
+    out property <color> faint: root.dark ? #6E819A : (root.warm ? #877F72 : #7A8AA0);
+    out property <color> accent: root.dark ? #60A5FA : (root.warm ? #4F6EF7 : #3B5BDB);
+    out property <color> accent-strong: root.dark ? #93C5FD : (root.warm ? #3B5BDB : #2B44B8);
     out property <color> accent-fill: root.dark ? #3B82F6 : #3B5BDB;
     out property <color> accent-hover: root.dark ? #2563EB : #2F4BC4;
-    out property <color> accent-soft: root.dark ? #172642 : (root.warm ? #EEF1FE : #EBF0FF);
+    out property <color> accent-soft: root.dark ? #172642 : (root.warm ? #4F6EF71A : #EBF0FF);
     out property <color> on-accent: #FFFFFF;
+
+    // Chart & track tokens (Grouped Token Chart series + backward-compatible aliases)
+    out property <color> track-bg: root.dark ? #1F2B3E : (root.warm ? #E8EBF2 : #DEE6F0);
+    out property <color> chart-in: root.dark ? #3B82F6 : #2563EB;
+    out property <color> chart-cache: root.dark ? #22D3EE : #0EA5A4;
+    out property <color> chart-out: root.dark ? #10B981 : #059669;
+    out property <color> chart-cost: root.dark ? #F59E0B : #D97706;
+    out property <color> chart-day-hover: root.dark ? #3B82F61A : #F3F5FF;
+    out property <color> chart-bar: root.dark ? #818CF8 : #6B83F2;
+    out property <color> chart-bar-today: root.dark ? #60A5FA : #3B5BDB;
+    out property <color> cache-bar: root.chart-cache;
+    out property <color> out-bar: root.chart-out;
+    out property <color> ring-ok: #14B8A6;
+    out property <color> ring-warn: #F59E0B;
+    out property <color> ring-bad: #F43F5E;
+
+    // Agent brand accents
+    out property <color> brand-codex: #334155;
+    out property <color> brand-qoder: #0D8A6A;
+    out property <color> brand-agy: #3B5BDB;
+    out property <color> brand-opencode: #1E293B;
+    out property <color> brand-dsh: #4F46E5;
+    out property <color> brand-claude: #B45309;
+    out property <color> brand-powershell: #2563EB;
 
     // Semantic tones with WCAG AA text contrast
     out property <color> ok-ink: root.dark ? #34D399 : #066E54;
@@ -72,5 +117,15 @@ export global ThemeTokens {
 
     public pure function tr(en: string, vi: string) -> string {
         return root.english ? en : vi;
+    }
+
+    public pure function resolve-font-sans(font: string) -> string {
+        return font == "inter" ? "Inter" : "Segoe UI";
+    }
+
+    public pure function resolve-font-display(font: string) -> string {
+        if (font == "inter") { return "Inter"; }
+        if (font == "bricolage") { return "Bricolage Grotesque"; }
+        return "Segoe UI";
     }
 }

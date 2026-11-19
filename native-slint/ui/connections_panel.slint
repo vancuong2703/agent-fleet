@@ -1,0 +1,1300 @@
+// P2/P5 · Calm Workspace Connected Tools Panel (parity with `web/src/ui/Connections.tsx` + Leader History).
+import { ScrollView } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { ConnectionRow, ConnectionHistoryRow } from "types.slint";
+import { DiagnosticsState } from "state/diagnostics_state.slint";
+import { ShellState } from "state/shell_state.slint";
+import { NavVectorIcon } from "sidebar.slint";
+import {
+    SurfaceCard,
+    FleetButton,
+    ChipOption,
+    StatusPill,
+    BannerAlert,
+    EmptyState,
+    AgentLogoBadge,
+    CalmPageHeader,
+    ExpandToggleButton,
+} from "widgets.slint";
+
+component IconActionButton inherits Rectangle {
+    in property <string> icon-id: "refresh";
+    in property <string> label;
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "ghost"
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover;
+    property <bool> pressed: touch.pressed;
+    property <bool> has-focus: focus.has-focus;
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-height: root.compact ? 28px : 34px;
+    max-height: root.compact ? 34px : 40px;
+    min-width: Math.max(root.compact ? 32px : 36px, btn-item.preferred-width);
+    border-radius: ThemeTokens.r-control;
+    border-width: root.has-focus ? 2px : (root.variant == "ghost" ? 0px : 1px);
+    border-color: root.has-focus
+        ? ThemeTokens.accent
+        : (root.variant == "primary" ? ThemeTokens.accent-fill : ThemeTokens.border);
+    background: !root.enabled
+        ? ThemeTokens.surface-2
+        : (root.variant == "primary"
+            ? (root.pressed || root.hovered ? ThemeTokens.accent-hover : ThemeTokens.accent-fill)
+            : (root.hovered ? ThemeTokens.surface-3 : (root.variant == "ghost" ? transparent : ThemeTokens.surface)));
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    btn-item := HorizontalLayout {
+        padding-left: root.compact ? 10px : 12px;
+        padding-right: root.compact ? 10px : 12px;
+        padding-top: root.compact ? 4px : 6px;
+        padding-bottom: root.compact ? 4px : 6px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: root.compact ? 13px : 14px;
+                icon-color: !root.enabled
+                    ? ThemeTokens.muted
+                    : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.variant == "primary" ? 600 : 500;
+            color: !root.enabled
+                ? ThemeTokens.muted
+                : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            vertical-alignment: center;
+            overflow: clip;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component ConnKeyValueLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> mono: false;
+    in property <bool> code-box: false;
+
+    spacing: ThemeTokens.sp-sm;
+    vertical-stretch: 0;
+
+    Text {
+        text: root.label;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: 600;
+        color: ThemeTokens.muted;
+        width: ThemeTokens.is-compact ? 94px : 114px;
+        horizontal-stretch: 0;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.code-box: Rectangle {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        height: 24px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        background: ThemeTokens.surface-2;
+
+        HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 7px;
+            Text {
+                text: root.value == "" ? "—" : root.value;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: root.value == "" ? ThemeTokens.muted : ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if !root.code-box: Text {
+        text: root.value == "" ? "—" : root.value;
+        font-family: root.mono ? ThemeTokens.font-mono : ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        color: root.value == "" ? ThemeTokens.muted : ThemeTokens.ink;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+component ActiveConnCard inherits SurfaceCard {
+    in property <ConnectionRow> conn;
+
+    vertical-stretch: 0;
+    min-width: 0px;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: 8px;
+        alignment: start;
+
+        // Card header (`conn-header`)
+        HorizontalLayout {
+            spacing: 10px;
+            vertical-stretch: 0;
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                AgentLogoBadge {
+                    agent: root.conn.tool-id;
+                    small: false;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                alignment: center;
+
+                Text {
+                    text: root.conn.tool-name != "" ? root.conn.tool-name : root.conn.tool-id;
+                    font-family: ThemeTokens.font-display;
+                    font-size: ThemeTokens.font-body;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+                if root.conn.project-name != "": Text {
+                    text: root.conn.project-name;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.accent;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                StatusPill {
+                    glyph: root.conn.active ? "●" : "○";
+                    label: root.conn.active
+                        ? ThemeTokens.tr("Active", "Đang kết nối")
+                        : ThemeTokens.tr("Idle", "Đã kết nối");
+                    tone: root.conn.active ? "ok" : "plain";
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.border;
+            vertical-stretch: 0;
+        }
+
+        // Crisp key-value meta rows
+        VerticalLayout {
+            spacing: 5px;
+            vertical-stretch: 0;
+            ConnKeyValueLine {
+                label: ThemeTokens.tr("Last command", "Lệnh gần nhất");
+                value: root.conn.last-command;
+                mono: true;
+                code-box: true;
+            }
+            ConnKeyValueLine {
+                label: ThemeTokens.tr("Working directory", "Thư mục");
+                value: root.conn.cwd;
+                mono: true;
+                code-box: true;
+            }
+            ConnKeyValueLine {
+                label: ThemeTokens.tr("PID & Requests", "PID & Số lệnh");
+                value: "PID " + root.conn.pid-label + " · " + root.conn.requests-label;
+            }
+            ConnKeyValueLine {
+                label: ThemeTokens.tr("Last seen", "Gọi lúc");
+                value: root.conn.last-seen-label != "" ? root.conn.last-seen-label : root.conn.connected-at-label;
+            }
+        }
+    }
+}
+
+component ConnectionsGrid inherits VerticalLayout {
+    in property <[ConnectionRow]> items;
+    in property <bool> cap-two: false;
+
+    spacing: 0px;
+    vertical-stretch: 0;
+
+    // Desktop/Tablet 2-column conn-grid (>= 760px)
+    if ThemeTokens.viewport-width >= 760px: VerticalLayout {
+        spacing: 0px;
+        vertical-stretch: 0;
+
+        for conn[idx] in root.items: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+
+            if Math.mod(idx, 2) == 0 && (!root.cap-two || idx < 2): VerticalLayout {
+                vertical-stretch: 0;
+                padding-bottom: (!root.cap-two && idx + 2 < root.items.length) ? ThemeTokens.sp-md : 0px;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-md;
+                    vertical-stretch: 0;
+
+                    ActiveConnCard {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        conn: conn;
+                    }
+
+                    if idx + 1 < root.items.length: ActiveConnCard {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        conn: root.items[idx + 1];
+                    }
+
+                    if idx + 1 >= root.items.length: Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        background: transparent;
+                    }
+                }
+            }
+        }
+    }
+
+    // Single column (< 760px)
+    if ThemeTokens.viewport-width < 760px: VerticalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 0;
+
+        for conn[idx] in root.items: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+            if !root.cap-two || idx < 2: ActiveConnCard {
+                conn: conn;
+            }
+        }
+    }
+}
+
+component HistoryRowsList inherits VerticalLayout {
+    in property <[ConnectionHistoryRow]> items;
+    in property <string> tool-filter: "all";
+    in property <bool> cap-five: false;
+    in property <bool> compact: false;
+
+    spacing: 0px;
+    vertical-stretch: 0;
+
+    // Desktop/Tablet flat hairline rows
+    if !root.compact: VerticalLayout {
+        spacing: 0px;
+        vertical-stretch: 0;
+
+        for hist[idx] in root.items: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+
+            if (!root.cap-five || idx < 5) && (root.tool-filter == "all"
+                || hist.tool-id == root.tool-filter
+                || (root.tool-filter == "agy" && hist.tool-id == "antigravity")
+                || (root.tool-filter == "antigravity" && hist.tool-id == "agy")): VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 0px;
+
+                Rectangle {
+                    background: hist-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+                    vertical-stretch: 0;
+
+                    hist-touch := TouchArea {}
+
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 8px;
+
+                        // Time
+                        VerticalLayout {
+                            width: 86px;
+                            horizontal-stretch: 0;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: hist.connected-at-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.ink;
+                                overflow: elide;
+                            }
+                            if hist.last-seen-label != "": Text {
+                                text: "→ " + hist.last-seen-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        // Leader
+                        HorizontalLayout {
+                            width: ThemeTokens.viewport-width >= 1000px ? 168px : 124px;
+                            horizontal-stretch: 0;
+                            spacing: 7px;
+                            VerticalLayout {
+                                alignment: center;
+                                vertical-stretch: 0;
+                                AgentLogoBadge { agent: hist.tool-id; small: true; }
+                            }
+                            Text {
+                                text: hist.tool-name != "" ? hist.tool-name : hist.tool-id;
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 600;
+                                color: ThemeTokens.ink;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // PID
+                        Text {
+                            text: hist.pid-label != "" ? hist.pid-label : "—";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            width: 78px;
+                            horizontal-stretch: 0;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // Requests
+                        Text {
+                            text: hist.requests-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.ink;
+                            width: 76px;
+                            horizontal-stretch: 0;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // Project & CWD
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: hist.project-name != "" ? hist.project-name : "Fleet";
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 600;
+                                color: ThemeTokens.ink;
+                                overflow: elide;
+                            }
+                            if hist.last-command != "" || hist.cwd != "": Text {
+                                text: hist.last-command != "" ? hist.last-command : hist.cwd;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        // Status
+                        HorizontalLayout {
+                            width: 84px;
+                            horizontal-stretch: 0;
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                vertical-stretch: 0;
+                                StatusPill {
+                                    glyph: hist.active ? "●" : "○";
+                                    label: hist.active
+                                        ? ThemeTokens.tr("ACTIVE", "ĐANG MỞ")
+                                        : ThemeTokens.tr("PAST", "TRƯỚC ĐÓ");
+                                    tone: hist.active ? "ok" : "plain";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                    vertical-stretch: 0;
+                }
+            }
+        }
+    }
+
+    // Compact (375px) flat hairline rows
+    if root.compact: VerticalLayout {
+        spacing: 0px;
+        vertical-stretch: 0;
+
+        for hist[idx] in root.items: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+
+            if (!root.cap-five || idx < 5) && (root.tool-filter == "all"
+                || hist.tool-id == root.tool-filter
+                || (root.tool-filter == "agy" && hist.tool-id == "antigravity")
+                || (root.tool-filter == "antigravity" && hist.tool-id == "agy")): VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 0px;
+
+                VerticalLayout {
+                    padding-top: 9px;
+                    padding-bottom: 9px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        VerticalLayout {
+                            alignment: center;
+                            vertical-stretch: 0;
+                            AgentLogoBadge { agent: hist.tool-id; small: true; }
+                        }
+                        Text {
+                            text: hist.tool-name != "" ? hist.tool-name : hist.tool-id;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            vertical-stretch: 0;
+                            StatusPill {
+                                glyph: hist.active ? "●" : "○";
+                                label: hist.active
+                                    ? ThemeTokens.tr("ACTIVE", "ĐANG MỞ")
+                                    : ThemeTokens.tr("PAST", "TRƯỚC ĐÓ");
+                                tone: hist.active ? "ok" : "plain";
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        vertical-stretch: 0;
+                        Text {
+                            text: hist.project-name != "" ? hist.project-name : "Fleet";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 600;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                        }
+                        if hist.last-command != "": Text {
+                            text: hist.last-command;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        Text {
+                            text: (hist.pid-label != "" ? hist.pid-label : "—") + " · " + hist.requests-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: hist.connected-at-label + (hist.last-seen-label != "" ? " → " + hist.last-seen-label : "");
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                    vertical-stretch: 0;
+                }
+            }
+        }
+    }
+}
+
+component ConnectionsBody inherits VerticalLayout {
+    in property <bool> desktop-fit: false;
+
+    in-out property <bool> confirm-clear-open: false;
+    in-out property <bool> sessions-expanded: ShellState.demo-expanded;
+    in-out property <bool> history-expanded: ShellState.demo-expanded;
+
+    property <string> ws-pill-tone: DiagnosticsState.ws-status == "connected"
+        ? "ok"
+        : (DiagnosticsState.ws-status == "offline" ? "bad" : "warn");
+    property <string> ws-pill-label: DiagnosticsState.ws-status == "connected"
+        ? ThemeTokens.tr("Connected (WS)", "Đã kết nối (WS)")
+        : (DiagnosticsState.ws-status == "connecting"
+            ? ThemeTokens.tr("Connecting...", "Đang kết nối...")
+            : (DiagnosticsState.ws-status == "reconnecting"
+                ? ThemeTokens.tr("Reconnecting...", "Đang nối lại...")
+                : (DiagnosticsState.ws-status == "offline"
+                    ? ThemeTokens.tr("Offline", "Mất kết nối")
+                    : DiagnosticsState.ws-status)));
+
+    padding: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+    spacing: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+
+    // ============================================================== HEADER
+    CalmPageHeader {
+        eyebrow: ThemeTokens.tr("LIVE CLI & LEADER SESSIONS", "PHIÊN CLI & LEADER ĐANG KẾT NỐI");
+        title: ThemeTokens.tr("CONNECTED TOOLS", "CÔNG CỤ KẾT NỐI");
+        subtitle: ThemeTokens.tr(
+            "Real-time connected leader tools, background sessions, and dispatch history",
+            "Công cụ leader kết nối thời gian thực, phiên nền và lịch sử giao việc");
+
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-id: "refresh";
+                    label: DiagnosticsState.loading
+                        ? ThemeTokens.tr("Loading...", "Đang tải...")
+                        : ThemeTokens.tr("Refresh", "Làm mới");
+                    variant: "secondary";
+                    enabled: !DiagnosticsState.loading;
+                    clicked => { DiagnosticsState.refresh(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-id: "copy";
+                    label: ThemeTokens.tr("Copy connection commands", "Sao chép lệnh kết nối");
+                    variant: "primary";
+                    clicked => { DiagnosticsState.copy-connect(); }
+                }
+            }
+        }
+    }
+
+    if ThemeTokens.is-compact: HorizontalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 0;
+
+        IconActionButton {
+            icon-id: "refresh";
+            label: DiagnosticsState.loading
+                ? ThemeTokens.tr("Loading...", "Đang tải...")
+                : ThemeTokens.tr("Refresh", "Làm mới");
+            variant: "secondary";
+            compact: true;
+            enabled: !DiagnosticsState.loading;
+            clicked => { DiagnosticsState.refresh(); }
+        }
+        IconActionButton {
+            icon-id: "copy";
+            label: ThemeTokens.tr("Copy connection commands", "Sao chép lệnh kết nối");
+            variant: "primary";
+            compact: true;
+            horizontal-stretch: 1;
+            clicked => { DiagnosticsState.copy-connect(); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+        vertical-stretch: 0;
+    }
+
+    // Notices
+    if DiagnosticsState.copied-notice != "": BannerAlert {
+        tone: "ok";
+        title: DiagnosticsState.copied-notice;
+    }
+
+    if DiagnosticsState.connections-error != "": BannerAlert {
+        tone: "error";
+        title: ThemeTokens.tr("Connection probe error", "Lỗi nạp danh sách kết nối");
+        detail: DiagnosticsState.connections-error;
+        action-label: ThemeTokens.tr("Retry", "Thử lại");
+        action-clicked => { DiagnosticsState.refresh(); }
+    }
+
+    // ======================================================= SERVER SESSION
+    SurfaceCard {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+            spacing: ThemeTokens.sp-xs;
+            alignment: start;
+
+            if !ThemeTokens.is-compact: HorizontalLayout {
+                spacing: ThemeTokens.sp-md;
+                vertical-stretch: 0;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 2px;
+                    Text {
+                        text: ThemeTokens.tr("SERVER SESSION", "PHIÊN MÁY CHỦ");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.45px;
+                        color: ThemeTokens.accent;
+                    }
+                    Text {
+                        text: DiagnosticsState.server-url != "" ? DiagnosticsState.server-url : "http://localhost:3000";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-h2;
+                        font-weight: 700;
+                        color: ThemeTokens.ink;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: DiagnosticsState.data-dir != "" ? DiagnosticsState.data-dir : "~/.agent-fleet";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        color: ThemeTokens.muted;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    alignment: center;
+                    vertical-stretch: 0;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: ThemeTokens.tr("Connected tools:", "Công cụ kết nối:");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            color: ThemeTokens.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "\{DiagnosticsState.connections.length}";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: ThemeTokens.tr("Leader history:", "Lịch sử leader:");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            color: ThemeTokens.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "\{DiagnosticsState.connection-history.length}";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if DiagnosticsState.ws-status != "": HorizontalLayout {
+                        Rectangle { horizontal-stretch: 1; }
+                        StatusPill {
+                            glyph: DiagnosticsState.ws-status == "connected"
+                                ? "●"
+                                : (DiagnosticsState.ws-status == "offline" ? "×" : "○");
+                            label: root.ws-pill-label;
+                            tone: root.ws-pill-tone;
+                        }
+                    }
+                }
+            }
+
+            if ThemeTokens.is-compact: VerticalLayout {
+                spacing: 6px;
+                vertical-stretch: 0;
+
+                Text {
+                    text: ThemeTokens.tr("SERVER SESSION", "PHIÊN MÁY CHỦ");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.45px;
+                    color: ThemeTokens.accent;
+                }
+                Text {
+                    text: DiagnosticsState.server-url != "" ? DiagnosticsState.server-url : "http://localhost:3000";
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-body;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+                Text {
+                    text: DiagnosticsState.data-dir != "" ? DiagnosticsState.data-dir : "~/.agent-fleet";
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 2px;
+                        Text {
+                            text: ThemeTokens.tr("Connected tools: ", "Công cụ kết nối: ") + "\{DiagnosticsState.connections.length}";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: ThemeTokens.tr("Leader history: ", "Lịch sử leader: ") + "\{DiagnosticsState.connection-history.length}";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            overflow: elide;
+                        }
+                    }
+                    if DiagnosticsState.ws-status != "": VerticalLayout {
+                        alignment: center;
+                        vertical-stretch: 0;
+                        StatusPill {
+                            glyph: DiagnosticsState.ws-status == "connected"
+                                ? "●"
+                                : (DiagnosticsState.ws-status == "offline" ? "×" : "○");
+                            label: root.ws-pill-label;
+                            tone: root.ws-pill-tone;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ======================================== SECTION 1: LIVE CLIENTS (`conn-grid`)
+    VerticalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 0;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 0;
+            Text {
+                text: ThemeTokens.tr("Active & Recent Sessions", "Phiên đang kết nối / gần đây");
+                font-family: ThemeTokens.font-display;
+                font-size: ThemeTokens.font-body;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "\{DiagnosticsState.connections.length} " + ThemeTokens.tr("tools", "công cụ");
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+            }
+            if DiagnosticsState.connections.length > 2: VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                ExpandToggleButton {
+                    expanded: root.sessions-expanded;
+                    collapsed-text: ThemeTokens.tr(
+                        "Show all sessions (\{DiagnosticsState.connections.length})",
+                        "Xem tất cả phiên (\{DiagnosticsState.connections.length})");
+                    expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                    clicked => { root.sessions-expanded = !root.sessions-expanded; }
+                }
+            }
+        }
+
+        if DiagnosticsState.connections.length == 0: EmptyState {
+            title: ThemeTokens.tr("No tools connected yet", "Chưa có công cụ nào kết nối");
+            detail: ThemeTokens.tr(
+                "Copy connection commands and run in Antigravity, Codex, Qoder, OpenCode, or PowerShell to see sessions here.",
+                "Sao chép lệnh kết nối và chạy trong Antigravity, Codex, Qoder, OpenCode hoặc PowerShell để thấy phiên xuất hiện.");
+            action-label: ThemeTokens.tr("Copy connection commands", "Sao chép lệnh kết nối");
+            action-clicked => { DiagnosticsState.copy-connect(); }
+        }
+
+        if DiagnosticsState.connections.length > 0 && !(root.desktop-fit && root.sessions-expanded): ConnectionsGrid {
+            items: DiagnosticsState.connections;
+            cap-two: !root.sessions-expanded;
+        }
+
+        if DiagnosticsState.connections.length > 0 && root.desktop-fit && root.sessions-expanded: sess-scroll := ScrollView {
+            vertical-stretch: 0;
+            height: 224px;
+
+            ConnectionsGrid {
+                width: sess-scroll.visible-width > 0px ? sess-scroll.visible-width : parent.width;
+                items: DiagnosticsState.connections;
+                cap-two: false;
+            }
+        }
+    }
+
+    // ======================================== SECTION 2: LEADER CONNECTION HISTORY
+    VerticalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: root.desktop-fit ? 1 : 0;
+        min-height: 0px;
+
+        VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+                vertical-stretch: 0;
+
+                Text {
+                    text: ThemeTokens.tr("Leader connection history", "Lịch sử leader kết nối");
+                    font-family: ThemeTokens.font-display;
+                    font-size: ThemeTokens.font-body;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                if DiagnosticsState.connection-history.length > 5: VerticalLayout {
+                    alignment: center;
+                    vertical-stretch: 0;
+                    ExpandToggleButton {
+                        expanded: root.history-expanded;
+                        collapsed-text: ThemeTokens.tr(
+                            "Show all history (\{DiagnosticsState.connection-history.length})",
+                            "Xem tất cả lịch sử (\{DiagnosticsState.connection-history.length})");
+                        expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                        clicked => { root.history-expanded = !root.history-expanded; }
+                    }
+                }
+
+                if !root.confirm-clear-open: VerticalLayout {
+                    alignment: center;
+                    vertical-stretch: 0;
+                    FleetButton {
+                        label: ThemeTokens.tr("Clear history", "Xoá lịch sử");
+                        variant: "secondary";
+                        compact: true;
+                        enabled: DiagnosticsState.connection-history.length > 0;
+                        vertical-stretch: 0;
+                        clicked => { root.confirm-clear-open = true; }
+                    }
+                }
+
+                if root.confirm-clear-open && !ThemeTokens.is-compact: VerticalLayout {
+                    alignment: center;
+                    vertical-stretch: 0;
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-xs;
+                        FleetButton {
+                            label: ThemeTokens.tr("Confirm Clear!", "Xác nhận xoá!");
+                            variant: "danger";
+                            compact: true;
+                            vertical-stretch: 0;
+                            clicked => {
+                                root.confirm-clear-open = false;
+                                DiagnosticsState.clear-history();
+                            }
+                        }
+                        FleetButton {
+                            label: ThemeTokens.tr("Cancel", "Huỷ");
+                            variant: "ghost";
+                            compact: true;
+                            vertical-stretch: 0;
+                            clicked => { root.confirm-clear-open = false; }
+                        }
+                    }
+                }
+            }
+
+            if root.confirm-clear-open && ThemeTokens.is-compact: HorizontalLayout {
+                spacing: ThemeTokens.sp-xs;
+                vertical-stretch: 0;
+                FleetButton {
+                    label: ThemeTokens.tr("Confirm Clear!", "Xác nhận xoá!");
+                    variant: "danger";
+                    compact: true;
+                    vertical-stretch: 0;
+                    clicked => {
+                        root.confirm-clear-open = false;
+                        DiagnosticsState.clear-history();
+                    }
+                }
+                FleetButton {
+                    label: ThemeTokens.tr("Cancel", "Huỷ");
+                    variant: "ghost";
+                    compact: true;
+                    vertical-stretch: 0;
+                    clicked => { root.confirm-clear-open = false; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // Filter chips (`All`, `AGY`, `Codex`, `Qoder`, `OpenCode`, `DSH`, `PowerShell`)
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            spacing: ThemeTokens.sp-xs;
+            vertical-stretch: 0;
+
+            ChipOption {
+                label: ThemeTokens.tr("All", "Tất cả");
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "all";
+                clicked => { DiagnosticsState.history-tool-filter = "all"; }
+            }
+            ChipOption {
+                label: "AGY";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "agy" || DiagnosticsState.history-tool-filter == "antigravity";
+                clicked => { DiagnosticsState.history-tool-filter = "agy"; }
+            }
+            ChipOption {
+                label: "Codex";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "codex";
+                clicked => { DiagnosticsState.history-tool-filter = "codex"; }
+            }
+            ChipOption {
+                label: "Qoder";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "qodercli";
+                clicked => { DiagnosticsState.history-tool-filter = "qodercli"; }
+            }
+            ChipOption {
+                label: "OpenCode";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "opencode";
+                clicked => { DiagnosticsState.history-tool-filter = "opencode"; }
+            }
+            ChipOption {
+                label: "DSH";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "dsh";
+                clicked => { DiagnosticsState.history-tool-filter = "dsh"; }
+            }
+            ChipOption {
+                label: "PowerShell";
+                scrollable: true;
+                active: DiagnosticsState.history-tool-filter == "powershell";
+                clicked => { DiagnosticsState.history-tool-filter = "powershell"; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        if ThemeTokens.is-compact: VerticalLayout {
+            spacing: ThemeTokens.sp-xs;
+            vertical-stretch: 0;
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-xs;
+                ChipOption {
+                    label: ThemeTokens.tr("All", "Tất cả");
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "all";
+                    clicked => { DiagnosticsState.history-tool-filter = "all"; }
+                }
+                ChipOption {
+                    label: "AGY";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "agy" || DiagnosticsState.history-tool-filter == "antigravity";
+                    clicked => { DiagnosticsState.history-tool-filter = "agy"; }
+                }
+                ChipOption {
+                    label: "Codex";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "codex";
+                    clicked => { DiagnosticsState.history-tool-filter = "codex"; }
+                }
+                ChipOption {
+                    label: "Qoder";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "qodercli";
+                    clicked => { DiagnosticsState.history-tool-filter = "qodercli"; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-xs;
+                ChipOption {
+                    label: "OpenCode";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "opencode";
+                    clicked => { DiagnosticsState.history-tool-filter = "opencode"; }
+                }
+                ChipOption {
+                    label: "DSH";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "dsh";
+                    clicked => { DiagnosticsState.history-tool-filter = "dsh"; }
+                }
+                ChipOption {
+                    label: "PowerShell";
+                    scrollable: true;
+                    active: DiagnosticsState.history-tool-filter == "powershell";
+                    clicked => { DiagnosticsState.history-tool-filter = "powershell"; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // Flat hairline history table
+        SurfaceCard {
+            vertical-stretch: root.desktop-fit ? 1 : 0;
+            min-height: 0px;
+
+            VerticalLayout {
+                padding: root.desktop-fit ? ThemeTokens.sp-md : (ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+                spacing: 0px;
+                vertical-stretch: root.desktop-fit ? 1 : 0;
+                min-height: 0px;
+
+                if !ThemeTokens.is-compact: VerticalLayout {
+                    spacing: 0px;
+                    vertical-stretch: 0;
+
+                    HorizontalLayout {
+                        padding-top: 2px;
+                        padding-bottom: 8px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        vertical-stretch: 0;
+
+                        Text {
+                            text: ThemeTokens.tr("TIME", "THỜI GIAN");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            width: 86px;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: "LEADER";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            width: ThemeTokens.viewport-width >= 1000px ? 168px : 124px;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: "PID";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            width: 78px;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: ThemeTokens.tr("REQUESTS", "LỆNH");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            width: 76px;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: ThemeTokens.tr("PROJECT & CWD", "PROJECT & THƯ MỤC");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: ThemeTokens.tr("STATUS", "TRẠNG THÁI");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.35px;
+                            color: ThemeTokens.muted;
+                            width: 84px;
+                            horizontal-stretch: 0;
+                            horizontal-alignment: right;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: ThemeTokens.border-strong;
+                        vertical-stretch: 0;
+                    }
+                }
+
+                if DiagnosticsState.connection-history.length > 0 && root.desktop-fit && root.history-expanded: hist-scroll := ScrollView {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+
+                    HistoryRowsList {
+                        width: hist-scroll.visible-width > 0px ? hist-scroll.visible-width : parent.width;
+                        items: DiagnosticsState.connection-history;
+                        tool-filter: DiagnosticsState.history-tool-filter;
+                        cap-five: false;
+                        compact: ThemeTokens.is-compact;
+                    }
+                }
+
+                if DiagnosticsState.connection-history.length > 0 && !(root.desktop-fit && root.history-expanded): HistoryRowsList {
+                    items: DiagnosticsState.connection-history;
+                    tool-filter: DiagnosticsState.history-tool-filter;
+                    cap-five: !root.history-expanded;
+                    compact: ThemeTokens.is-compact;
+                }
+
+                if DiagnosticsState.connection-history.length == 0: VerticalLayout {
+                    padding: 24px;
+                    alignment: center;
+                    vertical-stretch: 0;
+                    Text {
+                        text: DiagnosticsState.history-tool-filter != "all"
+                            ? ThemeTokens.tr(
+                                "No connection history matches the selected tool filter.",
+                                "Không có lịch sử kết nối khớp bộ lọc công cụ đang chọn.")
+                            : ThemeTokens.tr(
+                                "No leader connection history recorded yet.",
+                                "Chưa có lịch sử kết nối leader nào được ghi nhận.");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        color: ThemeTokens.muted;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.desktop-fit && !(root.history-expanded && DiagnosticsState.connection-history.length > 0): Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+                }
+            }
+        }
+    }
+}
+
+export component ConnectionsPanel inherits Rectangle {
+    background: transparent;
+
+    if ThemeTokens.is-desktop-fit: ConnectionsBody {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        desktop-fit: true;
+    }
+
+    if !ThemeTokens.is-desktop-fit: scroll := ScrollView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        ConnectionsBody {
+            width: scroll.visible-width > 0px ? scroll.visible-width : root.width;
+            alignment: start;
+            desktop-fit: false;
+        }
+    }
+}

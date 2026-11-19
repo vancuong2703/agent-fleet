@@ -1,674 +1,725 @@
-// P2 · AgentFleetSlint 0.2.0 — Calm Desktop Shell.
-// Điều phối header toàn cục, chuyển trang Jobs / Terminal / Settings, và bố cục responsive.
+// P6 · AgentFleetSlint 0.6.0 — Calm Desktop Shell (2.7.45 layout parity & Gate G3).
+// Sidebar cố định (216px desktop) + Top utility strip + 10 panel components + modal Settings / Mobile drawer.
 import { Palette } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
 import {
     Job, TerminalCell, TerminalRow, PlanOption, AgentOption, ModelOption, ThinkingOption,
     JobRow, RunOption, DiffFileRow, ReviewRow, TerminalTabRow, PrefsUi,
+    QuotaGaugeItem, QuotaMatrixRow, ToolModelOfferRow, ToolProbeRow, JobLogLine,
+    DashboardToolRow, ModelCatalogRow, EvalModelRow, BenchScoreRow, UsageRow,
+    ResourceProcessRow, ConnectionRow, ConnectionHistoryRow, DailyTokenBarRow,
+    AgentPerfRow, DashboardJobItem, AttentionItem, EvalSpeedBarRow,
 } from "types.slint";
-import { FleetButton, ChipOption, StatusPill } from "widgets.slint";
-import { JobsPanel } from "jobs_panel.slint";
-import { JobDetailPanel } from "job_detail.slint";
+import { ShellState } from "state/shell_state.slint";
+import { DashboardState } from "state/dashboard_state.slint";
+import { AgentsState } from "state/agents_state.slint";
+import { JobsState } from "state/jobs_state.slint";
+import { JobDetailState } from "state/job_detail_state.slint";
+import { TerminalUiState } from "state/terminal_state.slint";
+import { EvalState } from "state/eval_state.slint";
+import { UsageState } from "state/usage_state.slint";
+import { DiagnosticsState } from "state/diagnostics_state.slint";
+import { SettingsState } from "state/settings_state.slint";
+import { SurfaceCard, FleetButton, BannerAlert } from "widgets.slint";
+import { NavVectorIcon, SidebarRail, CircleCloseButton } from "sidebar.slint";
+import { DashboardPanel } from "dashboard_panel.slint";
+import { AgentsPanel } from "agents_panel.slint";
 import { TerminalPanel } from "terminal_panel.slint";
+import { JobsPanel } from "jobs_panel.slint";
+import { EvalPanel } from "eval_panel.slint";
+import { UsagePanel } from "usage_panel.slint";
+import { ConnectionsPanel } from "connections_panel.slint";
+import { GuidePanel } from "guide_panel.slint";
 import { SettingsPanel } from "settings_panel.slint";
 
 export {
     ThemeTokens,
+    ShellState, DashboardState, AgentsState, JobsState, JobDetailState,
+    TerminalUiState, EvalState, UsageState, DiagnosticsState, SettingsState,
     Job, TerminalCell, TerminalRow, PlanOption, AgentOption, ModelOption, ThinkingOption,
     JobRow, RunOption, DiffFileRow, ReviewRow, TerminalTabRow, PrefsUi,
+    QuotaGaugeItem, QuotaMatrixRow, ToolModelOfferRow, ToolProbeRow, JobLogLine,
+    DashboardToolRow, ModelCatalogRow, EvalModelRow, BenchScoreRow, UsageRow,
+    ResourceProcessRow, ConnectionRow, ConnectionHistoryRow, DailyTokenBarRow,
+    AgentPerfRow, DashboardJobItem, AttentionItem, EvalSpeedBarRow,
+}
+
+component TopIconButton inherits Rectangle {
+    in property <string> icon-id: "";
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> show-label: true;
+    in property <bool> ghost: false;
+    callback clicked();
+
+    height: root.ghost ? 32px : 34px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-width: (root.show-label && root.label != "") ? max(36px, top-btn-row.preferred-width) : 32px;
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : (root.ghost ? (root.active ? 1px : 0px) : 1px);
+    border-color: (focus.has-focus || root.active)
+        ? ThemeTokens.accent
+        : (touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: root.active
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-2 : (root.ghost ? transparent : ThemeTokens.surface));
+    animate background { duration: ThemeTokens.anim-duration; }
+    animate border-color { duration: ThemeTokens.anim-duration; }
+
+    top-btn-row := HorizontalLayout {
+        padding-left: (root.show-label && root.label != "") ? (root.icon-id != "" ? 10px : 12px) : 8px;
+        padding-right: (root.show-label && root.label != "") ? (root.icon-id != "" ? 10px : 12px) : 8px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.icon-id != "": VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: 14px;
+                icon-color: root.active ? ThemeTokens.accent : (root.ghost ? ThemeTokens.muted : ThemeTokens.ink);
+            }
+        }
+
+        if root.show-label && root.label != "": Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            color: root.active ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
+        }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.label != "" ? root.label : root.icon-id;
+        accessible-action-default => { root.clicked(); }
+        clicked => {
+            root.clicked();
+        }
+    }
 }
 
 export component App inherits Window {
-    title: ThemeTokens.tr("Agent Fleet · Alpha", "Agent Fleet · Thử nghiệm");
-    preferred-width: 1360px;
-    preferred-height: 860px;
+    title: ThemeTokens.tr("Agent Fleet · 0.6.6", "Agent Fleet · 0.6.6");
+    preferred-width: 1440px;
+    preferred-height: 900px;
     min-width: 340px;
     min-height: 540px;
-    background: ThemeTokens.bg;
+    background: ThemeTokens.side-bg-brush;
 
-    // --------------------------------------------------------- theme & routing
-    in-out property <bool> dark: false;
-    in-out property <bool> warm: false;
-    in-out property <bool> english: false;
-    in-out property <bool> large-text: false;
-    in-out property <string> motion-mode: "system";
-    in-out property <string> active-page: "jobs"; // "jobs" | "terminal" | "settings"
-    in-out property <bool> show-terminal: false;
-    in-out property <bool> compact-detail-open: false;
-    in-out property <bool> about-open: false;
+    // Đồng bộ ThemeTokens, Palette.color-scheme và routing flags từ ShellState.
+    private property <bool> watch-dark: ShellState.dark;
+    private property <bool> watch-warm: ShellState.warm;
+    private property <bool> watch-english: ShellState.english;
+    private property <bool> watch-large-text: ShellState.large-text;
+    private property <string> watch-motion-mode: ShellState.motion-mode;
+    private property <string> watch-font: SettingsState.prefs.font;
+    private property <string> watch-active-page: ShellState.active-page;
+    private property <bool> watch-show-terminal: ShellState.show-terminal;
 
-    in property <string> connection-label: "Đang kết nối...";
-    in property <string> connection-tone: "warn";
-    in property <int> active-jobs-count: 0;
-    in property <int> terminal-tab-count: 0;
+    property <bool> is-desktop: ThemeTokens.viewport-width >= 960px;
 
-    // ------------------------------------------------------------- JobsPanel UI
-    in property <[PlanOption]> plans;
-    in-out property <int> selected-plan-idx: 0;
-    in-out property <bool> create-plan-open: false;
-    in-out property <string> draft-plan-name;
-    in-out property <string> draft-repo-path;
-    in-out property <string> draft-base-branch: "main";
-    in property <string> plan-error;
-    in property <bool> plan-submitting: false;
+    function sync-font-tokens() {
+        ThemeTokens.font-sans = ThemeTokens.resolve-font-sans(SettingsState.prefs.font);
+        ThemeTokens.font-display = ThemeTokens.resolve-font-display(SettingsState.prefs.font);
+    }
 
-    in-out property <bool> composer-expanded: false;
-    in property <[AgentOption]> agents;
-    in-out property <int> selected-agent-idx: 0;
-    in property <[ModelOption]> models;
-    in-out property <int> selected-model-idx: 0;
-    in property <bool> models-loading: false;
-    in property <string> models-error;
-    in property <[ThinkingOption]> thinkings;
-    in-out property <int> selected-thinking-idx: 0;
-    in property <string> thinking-note;
-    in-out property <string> command-policy: "default";
-    in-out property <string> compose-title;
-    in-out property <string> compose-brief;
-    in-out property <string> compose-check-cmd;
-    in property <bool> compose-submitting: false;
-    in property <string> compose-error;
-
-    in-out property <string> search-query;
-    in-out property <string> status-filter: "all";
-    in property <[JobRow]> jobs;
-    in-out property <int> selected-job-idx: -1;
-    in-out property <string> selected-job-id;
-    in property <bool> loading: true;
-    in property <string> list-error;
-    in property <string> offline-notice;
-
-    // --------------------------------------------------------- JobDetailPanel UI
-    in property <bool> has-selection: false;
-    in property <JobRow> selected-job;
-    in property <[RunOption]> runs;
-    in-out property <int> selected-run-idx: 0;
-    in property <string> logs-text;
-    in property <bool> logs-loading: false;
-    in property <string> detail-error;
-    in property <[DiffFileRow]> diff-files;
-    in property <string> diff-patch;
-    in property <bool> diff-loading: false;
-    in property <string> diff-error;
-    in property <[ReviewRow]> reviews;
-    in property <bool> reviews-loading: false;
-    in property <string> reviews-error;
-    in property <bool> action-busy: false;
-    in property <string> action-error;
-    in property <string> merge-conflict-files;
-    in property <bool> force-merge-prompt: false;
-    in-out property <string> detail-tab: "logs";
-    in-out property <string> retry-note;
-
-    // --------------------------------------------------------- TerminalPanel UI
-    in property <[TerminalTabRow]> term-tabs;
-    in property <bool> term-has-active-tab: false;
-    in property <bool> terminal-active: false;
-    in property <string> terminal-status: "Chưa mở phiên";
-    in-out property <int> term-agent-idx: 0;
-    in-out property <int> term-plan-idx: -1;
-    in property <[TerminalRow]> terminal-rows;
-    in property <int> cursor-row: 0;
-    in property <int> cursor-col: 0;
-    in property <bool> cursor-visible: false;
-    in-out property <int> columns: 80;
-    in-out property <int> rows: 24;
-    in property <string> search-status;
-    in property <string> screen-text;
-    in-out property <bool> show-screen-text: false;
-
-    out property <bool> term-sel-has-range: term-panel.sel-has-range;
-    out property <int> term-sel-start-row: term-panel.sel-start-row;
-    out property <int> term-sel-start-col: term-panel.sel-start-col;
-    out property <int> term-sel-end-row: term-panel.sel-end-row;
-    out property <int> term-sel-end-col: term-panel.sel-end-col;
-
-    // --------------------------------------------------------- SettingsPanel UI
-    in property <PrefsUi> prefs;
-    in property <bool> save-ok-notice: false;
-    in property <string> server-url;
-    in property <string> instance-id;
-    in property <string> ws-status;
-    in property <string> data-dir;
-
-    // -------------------------------------------------------------- Callbacks
-    callback switch-page(string);
-    callback toggle-quick-theme();
-    callback toggle-quick-language();
-
-    callback select-plan(int);
-    callback create-plan(string, string, string);
-    callback select-agent(int);
-    callback select-model(int);
-    callback refresh-models();
-    callback select-thinking(int);
-    callback select-policy(string);
-    callback submit-task(string, string, string);
-    callback search-changed(string);
-    callback filter-changed(string);
-    callback refresh-jobs();
-    callback select-job(string);
-
-    callback select-run(int);
-    callback reload-logs();
-    callback reload-diff();
-    callback select-detail-tab(string);
-    callback stop-job();
-    callback takeover-job();
-    callback mark-done-job();
-    callback retry-job(string, bool);
-    callback merge-job(bool);
-    callback cancel-force-merge();
-    callback discard-job();
-    callback submit-review(string, string, string, string, string);
-    callback delete-review(string);
-
-    callback term-select-tab(int);
-    callback term-close-tab(int);
-    callback term-open-tab();
-    callback term-select-agent(int);
-    callback term-select-plan(int);
-    callback terminal-key(string, bool, bool, bool);
-    callback send-paste(string);
-    callback send-ctrl-c();
-    callback send-enter();
-    callback copy-selection();
-    callback scroll-terminal(int);
-    callback term-search-changed(string);
-    callback term-search-next();
-    callback term-search-prev();
-    callback open-terminal(string);
-
-    callback set-theme(string);
-    callback set-style(string);
-    callback set-language(string);
-    callback set-size(string);
-    callback set-motion(string);
-    callback set-font(string);
-    callback retry-save();
-    callback reconnect-clicked();
-
-    // Giữ đồng bộ bảng màu native và kích thước viewport cho ThemeTokens.
     function sync-tokens() {
-        ThemeTokens.dark = root.dark;
-        ThemeTokens.warm = root.warm;
-        ThemeTokens.english = root.english;
-        ThemeTokens.large-text = root.large-text;
-        ThemeTokens.motion-mode = root.motion-mode;
+        ThemeTokens.dark = ShellState.dark;
+        ThemeTokens.warm = ShellState.warm;
+        ThemeTokens.english = ShellState.english;
+        ThemeTokens.large-text = ShellState.large-text;
+        ThemeTokens.motion-mode = ShellState.motion-mode;
         ThemeTokens.viewport-width = root.width;
-        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        ThemeTokens.viewport-height = root.height;
+        root.sync-font-tokens();
+        Palette.color-scheme = ShellState.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    function navigate-to(page: string) {
+        AgentsState.detail-agent = "";
+        ShellState.active-page = page;
+        ShellState.show-terminal = (page == "terminal");
+        ShellState.mobile-nav-open = false;
+        ShellState.switch-page(page);
     }
 
     init => {
         root.sync-tokens();
     }
-    changed width => { ThemeTokens.viewport-width = root.width; }
-    changed dark => {
-        ThemeTokens.dark = root.dark;
-        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    changed width => {
+        ThemeTokens.viewport-width = root.width;
+        if (root.width >= 960px && ShellState.mobile-nav-open) {
+            ShellState.mobile-nav-open = false;
+        }
     }
-    changed warm => { ThemeTokens.warm = root.warm; }
-    changed english => { ThemeTokens.english = root.english; }
-    changed large-text => { ThemeTokens.large-text = root.large-text; }
-    changed motion-mode => { ThemeTokens.motion-mode = root.motion-mode; }
-    changed show-terminal => {
-        if (root.show-terminal && root.active-page != "terminal") {
-            root.active-page = "terminal";
+    changed height => {
+        ThemeTokens.viewport-height = root.height;
+    }
+    changed watch-dark => {
+        ThemeTokens.dark = root.watch-dark;
+        Palette.color-scheme = root.watch-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed watch-warm => { ThemeTokens.warm = root.watch-warm; }
+    changed watch-english => { ThemeTokens.english = root.watch-english; }
+    changed watch-large-text => { ThemeTokens.large-text = root.watch-large-text; }
+    changed watch-motion-mode => { ThemeTokens.motion-mode = root.watch-motion-mode; }
+    changed watch-font => { root.sync-font-tokens(); }
+    changed watch-active-page => {
+        ShellState.show-terminal = (root.watch-active-page == "terminal");
+    }
+    changed watch-show-terminal => {
+        if (root.watch-show-terminal && ShellState.active-page == "dashboard") {
+            ShellState.active-page = "terminal";
         }
     }
 
-    property <bool> split-jobs: root.width >= 1100px;
-
-    VerticalLayout {
+    // ============================================================ MAIN SHELL
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
         spacing: 0px;
 
-        // ============================================================ top header
+        // ------------------------------------------ Left Sidebar (>= 960px)
+        if root.is-desktop: SidebarRail {
+            width: ThemeTokens.rail-width;
+            is-drawer: false;
+
+            navigate(p) => { root.navigate-to(p); }
+            toggle-about() => { ShellState.about-open = !ShellState.about-open; }
+        }
+
+        // ------------------------------------------ Right Workspace Container
         Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+
+            // Khung vỏ bo góc kiểu Calm Workspace 2.7.45 trên desktop
+            Rectangle {
+                x: 0px;
+                y: root.is-desktop ? 8px : 0px;
+                width: root.is-desktop ? parent.width - 8px : parent.width;
+                height: root.is-desktop ? parent.height - 8px : parent.height;
+                border-radius: root.is-desktop ? 16px : 0px;
+                border-width: root.is-desktop ? 1px : 0px;
+                border-color: ThemeTokens.side-border;
+                background: ThemeTokens.canvas-bg;
+                clip: true;
+
+                VerticalLayout {
+                    spacing: 0px;
+
+                    // ................................. Top Utility Strip
+                    Rectangle {
+                        height: root.is-desktop ? ThemeTokens.topbar-height : 44px;
+                        background: ThemeTokens.surface;
+
+                        if root.is-desktop: HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 12px;
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            VerticalLayout {
+                                alignment: center;
+                                TopIconButton {
+                                    ghost: true;
+                                    icon-id: "settings";
+                                    label: ThemeTokens.tr("Settings", "Cài đặt");
+                                    show-label: true;
+                                    active: ShellState.settings-open || ShellState.active-page == "settings";
+                                    clicked => { ShellState.settings-open = !ShellState.settings-open; }
+                                }
+                            }
+                        }
+
+                        if !root.is-desktop: HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                TopIconButton {
+                                    icon-id: "menu";
+                                    label: ThemeTokens.tr("Menu", "Menu");
+                                    show-label: false;
+                                    active: ShellState.mobile-nav-open;
+                                    clicked => { ShellState.mobile-nav-open = !ShellState.mobile-nav-open; }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 6px;
+                                    background: ThemeTokens.accent-fill;
+                                    Text {
+                                        text: "AF";
+                                        font-family: ThemeTokens.font-display;
+                                        font-size: ThemeTokens.font-micro;
+                                        font-weight: 800;
+                                        color: ThemeTokens.on-accent;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: ShellState.connection-tone == "ok"
+                                        ? ThemeTokens.ok-ink
+                                        : (ShellState.connection-tone == "warn"
+                                            ? ThemeTokens.warn-ink
+                                            : (ShellState.connection-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                TopIconButton {
+                                    icon-id: "settings";
+                                    label: ThemeTokens.tr("Settings", "Cài đặt");
+                                    show-label: ThemeTokens.viewport-width >= 520px;
+                                    active: ShellState.settings-open || ShellState.active-page == "settings";
+                                    clicked => { ShellState.settings-open = !ShellState.settings-open; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: ThemeTokens.border;
+                    }
+
+                    // ................................. Offline Notice Strip
+                    if ShellState.offline-notice != "": Rectangle {
+                        background: ThemeTokens.canvas-bg;
+                        VerticalLayout {
+                            padding-left: ThemeTokens.is-compact ? ThemeTokens.sp-sm : ThemeTokens.sp-md;
+                            padding-right: ThemeTokens.is-compact ? ThemeTokens.sp-sm : ThemeTokens.sp-md;
+                            padding-top: ThemeTokens.sp-sm;
+                            padding-bottom: 0px;
+
+                            BannerAlert {
+                                tone: "warn";
+                                title: ThemeTokens.tr("Server reconnecting", "Đang kết nối lại server");
+                                detail: ShellState.offline-notice;
+                                action-label: ThemeTokens.tr("Reconnect", "Kết nối lại");
+                                action-clicked => { ShellState.reconnect-clicked(); }
+                            }
+                        }
+                    }
+
+                    // ................................. Routed Panel Content
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: ThemeTokens.canvas-bg;
+
+                        // PAGE 0: DASHBOARD (mặc định; giữ hiển thị nền nếu active-page == "settings")
+                        if ShellState.active-page == "dashboard" || ShellState.active-page == "settings": DashboardPanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 1: AGENT CLI
+                        if ShellState.active-page == "agents": AgentsPanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 2: TERMINAL (luôn khởi tạo để giữ trạng thái PTY/vùng chọn hợp lệ)
+                        TerminalPanel {
+                            visible: ShellState.active-page == "terminal";
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 3: JOBS & JOB DETAIL
+                        if ShellState.active-page == "jobs": JobsPanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 4: EVALUATE
+                        if ShellState.active-page == "eval": EvalPanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 5: RESOURCES & USAGE
+                        if ShellState.active-page == "usage": UsagePanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 6: CONNECTED TOOLS
+                        if ShellState.active-page == "connections": ConnectionsPanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        // PAGE 7: LEADER GUIDE
+                        if ShellState.active-page == "guide": GuidePanel {
+                            width: 100%;
+                            height: 100%;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ============================================== MOBILE NAVIGATION DRAWER
+    if !root.is-desktop && ShellState.mobile-nav-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: ShellState.dark ? #0206179E : #0F172A66;
+
+        TouchArea {
+            clicked => { ShellState.mobile-nav-open = false; }
+        }
+
+        SidebarRail {
+            x: 0px;
+            y: 0px;
+            width: Math.min(264px, root.width - 48px);
+            height: 100%;
+            is-drawer: true;
+
+            navigate(p) => { root.navigate-to(p); }
+            close-drawer() => { ShellState.mobile-nav-open = false; }
+            toggle-about() => {
+                ShellState.mobile-nav-open = false;
+                ShellState.about-open = !ShellState.about-open;
+            }
+        }
+    }
+
+    // ================================================ CENTERED SETTINGS MODAL
+    if ShellState.settings-open || ShellState.active-page == "settings": Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: ShellState.dark ? #020617A6 : #0F172A6B;
+
+        FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    ShellState.settings-open = false;
+                    if (ShellState.active-page == "settings") {
+                        ShellState.active-page = "dashboard";
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        TouchArea {
+            clicked => {
+                ShellState.settings-open = false;
+                if (ShellState.active-page == "settings") {
+                    ShellState.active-page = "dashboard";
+                }
+            }
+        }
+
+        SurfaceCard {
+            width: Math.min(520px, root.width - 32px);
+            height: Math.min(settings-panel.preferred-height + 2px, root.height - 32px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
             background: ThemeTokens.surface;
-            border-width: 0px;
+            border-radius: 16px;
+            clip: true;
+
+            // Chặn click lọt từ vùng rỗng bên trong modal ra lớp scrim
+            TouchArea {}
+
+            settings-panel := SettingsPanel {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                show-close: true;
+            }
+        }
+    }
+
+    // ===================================================== ABOUT MODAL OVERLAY
+    if ShellState.about-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: ShellState.dark ? #020617A6 : #0F172A6B;
+
+        TouchArea {
+            clicked => { ShellState.about-open = false; }
+        }
+
+        SurfaceCard {
+            width: Math.min(440px, root.width - 32px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+
+            TouchArea {}
 
             VerticalLayout {
-                padding-left: ThemeTokens.is-compact ? 12px : 18px;
-                padding-right: ThemeTokens.is-compact ? 12px : 18px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                spacing: 8px;
+                padding: ThemeTokens.sp-lg;
+                spacing: ThemeTokens.sp-sm;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    Text {
+                        text: "AgentFleetSlint · v0.6.6";
+                        font-family: ThemeTokens.font-display;
+                        font-size: ThemeTokens.font-h2;
+                        font-weight: 700;
+                        color: ThemeTokens.ink;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CircleCloseButton {
+                            clicked => { ShellState.about-open = false; }
+                        }
+                    }
+                }
+
+                Text {
+                    text: ThemeTokens.tr(
+                        "Native Slint desktop workspace connected to the local agent-fleet-core HTTP/WS backend.",
+                        "Giao diện desktop Slint kết nối trực tiếp với backend agent-fleet-core HTTP/WS cục bộ.");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    color: ThemeTokens.muted;
+                    wrap: word-wrap;
+                }
+
+                if ShellState.server-url != "": Text {
+                    text: "Server: " + ShellState.server-url;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+
+                if ShellState.core-mode-label != "": Text {
+                    text: "Mode: " + ShellState.core-mode-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+
+                if ShellState.data-dir != "": Text {
+                    text: "Data: " + ShellState.data-dir;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    padding-top: ThemeTokens.sp-xs;
+                    Rectangle { horizontal-stretch: 1; }
+                    FleetButton {
+                        label: ThemeTokens.tr("Close", "Đóng");
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { ShellState.about-open = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================== CLOSE POLICY MODAL OVERLAY
+    if ShellState.close-confirm-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: ShellState.dark ? #020617B8 : #0F172A7A;
+
+        close-modal-focus := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape && !ShellState.close-confirm-busy) {
+                    ShellState.close-confirm-cancel();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        TouchArea {
+            clicked => {
+                if (!ShellState.close-confirm-busy) {
+                    ShellState.close-confirm-cancel();
+                }
+            }
+        }
+
+        SurfaceCard {
+            width: Math.min(500px, root.width - 24px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-color: ShellState.close-confirm-tone == "error"
+                ? ThemeTokens.bad-border
+                : ThemeTokens.warn-border;
+
+            // Chặn click lọt qua card ra nền scrim
+            TouchArea {}
+
+            VerticalLayout {
+                padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+                spacing: ThemeTokens.sp-md;
 
                 HorizontalLayout {
                     spacing: ThemeTokens.sp-sm;
 
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: ShellState.close-confirm-tone == "error"
+                                ? ThemeTokens.bad-border
+                                : ThemeTokens.warn-border;
+                            background: ShellState.close-confirm-tone == "error"
+                                ? ThemeTokens.bad-soft
+                                : ThemeTokens.warn-soft;
+                            Text {
+                                text: "!";
+                                font-family: ThemeTokens.font-display;
+                                font-size: ThemeTokens.font-body;
+                                font-weight: 800;
+                                color: ShellState.close-confirm-tone == "error"
+                                    ? ThemeTokens.bad-ink
+                                    : ThemeTokens.warn-ink;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
                     Text {
-                        text: "AGENT FLEET";
-                        font-family: "Segoe UI";
-                        font-size: ThemeTokens.font-body;
-                        font-weight: 800;
-                        letter-spacing: 0.8px;
+                        text: ShellState.close-confirm-title != ""
+                            ? ShellState.close-confirm-title
+                            : ThemeTokens.tr("Confirm exit?", "Xác nhận thoát?");
+                        font-family: ThemeTokens.font-display;
+                        font-size: ThemeTokens.font-h2;
+                        font-weight: 700;
                         color: ThemeTokens.ink;
                         vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
                     }
 
-                    if !ThemeTokens.is-compact: Rectangle {
-                        width: 1px;
-                        height: 18px;
-                        background: ThemeTokens.border;
-                    }
-
-                    if !ThemeTokens.is-compact: HorizontalLayout {
-                        spacing: ThemeTokens.sp-xs;
-
-                        ChipOption {
-                            label: root.active-jobs-count > 0
-                                ? ThemeTokens.tr("Jobs · \{root.active-jobs-count}", "Công việc · \{root.active-jobs-count}")
-                                : ThemeTokens.tr("Jobs", "Công việc");
-                            active: root.active-page == "jobs";
+                    VerticalLayout {
+                        alignment: center;
+                        CircleCloseButton {
+                            size: 28px;
+                            accessible-text: ThemeTokens.tr("Cancel", "Hủy");
                             clicked => {
-                                root.active-page = "jobs";
-                                root.show-terminal = false;
-                                root.switch-page("jobs");
-                            }
-                        }
-                        ChipOption {
-                            label: root.terminal-tab-count > 0
-                                ? ThemeTokens.tr("Terminal · \{root.terminal-tab-count}", "Terminal · \{root.terminal-tab-count}")
-                                : "Terminal";
-                            active: root.active-page == "terminal";
-                            clicked => {
-                                root.active-page = "terminal";
-                                root.show-terminal = true;
-                                root.switch-page("terminal");
-                            }
-                        }
-                        ChipOption {
-                            label: ThemeTokens.tr("Settings", "Cài đặt");
-                            active: root.active-page == "settings";
-                            clicked => {
-                                root.active-page = "settings";
-                                root.show-terminal = false;
-                                root.switch-page("settings");
+                                if (!ShellState.close-confirm-busy) {
+                                    ShellState.close-confirm-cancel();
+                                }
                             }
                         }
                     }
+                }
+
+                Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: ShellState.close-confirm-tone == "error"
+                        ? ThemeTokens.bad-border
+                        : ThemeTokens.warn-border;
+                    background: ShellState.close-confirm-tone == "error"
+                        ? ThemeTokens.bad-soft
+                        : ThemeTokens.warn-soft;
+
+                    VerticalLayout {
+                        padding: ThemeTokens.sp-md;
+                        spacing: 6px;
+
+                        Text {
+                            text: ShellState.close-confirm-detail;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            color: ThemeTokens.ink;
+                            wrap: word-wrap;
+                        }
+
+                        if ShellState.core-mode-label != "" || (ShellState.instance-id != "" && ShellState.instance-id != "—"): Text {
+                            text: (ShellState.core-mode-label != "" ? ShellState.core-mode-label : "ATTACHED")
+                                + ((ShellState.instance-id != "" && ShellState.instance-id != "—")
+                                    ? " · instance " + ShellState.instance-id
+                                    : "");
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
 
                     Rectangle { horizontal-stretch: 1; }
 
-                    StatusPill {
-                        label: root.connection-label;
-                        tone: root.connection-tone;
-                        glyph: root.connection-tone == "ok" ? "●" : (root.connection-tone == "warn" ? "◦" : "!");
-                    }
-
-                    if !ThemeTokens.is-compact: FleetButton {
-                        label: ThemeTokens.english ? "EN" : "VI";
-                        variant: "ghost";
-                        compact: true;
-                        clicked => { root.toggle-quick-language(); }
+                    FleetButton {
+                        label: ThemeTokens.tr("Cancel", "Hủy");
+                        variant: "secondary";
+                        enabled: !ShellState.close-confirm-busy;
+                        clicked => { ShellState.close-confirm-cancel(); }
                     }
 
                     FleetButton {
-                        label: root.dark ? ThemeTokens.tr("Dark", "Tối") : ThemeTokens.tr("Light", "Sáng");
-                        variant: "ghost";
-                        compact: true;
-                        clicked => { root.toggle-quick-theme(); }
-                    }
-
-                    if !ThemeTokens.is-compact: FleetButton {
-                        label: "v0.2";
-                        variant: "ghost";
-                        compact: true;
-                        clicked => { root.about-open = !root.about-open; }
+                        label: ShellState.close-confirm-action-label != ""
+                            ? ShellState.close-confirm-action-label
+                            : ThemeTokens.tr("Confirm Exit", "Xác nhận thoát");
+                        variant: "danger";
+                        enabled: !ShellState.close-confirm-busy;
+                        clicked => { ShellState.close-confirm-proceed(); }
                     }
                 }
-
-                // Thanh chuyển trang hàng 2 cho màn hình hẹp (<= 640px) tránh tràn ngang.
-                if ThemeTokens.is-compact: HorizontalLayout {
-                    spacing: ThemeTokens.sp-xs;
-
-                    ChipOption {
-                        horizontal-stretch: 1;
-                        label: root.active-jobs-count > 0
-                            ? ThemeTokens.tr("Jobs (\{root.active-jobs-count})", "Việc (\{root.active-jobs-count})")
-                            : ThemeTokens.tr("Jobs", "Công việc");
-                        active: root.active-page == "jobs";
-                        clicked => {
-                            root.active-page = "jobs";
-                            root.show-terminal = false;
-                            root.switch-page("jobs");
-                        }
-                    }
-                    ChipOption {
-                        horizontal-stretch: 1;
-                        label: root.terminal-tab-count > 0
-                            ? "Term (\{root.terminal-tab-count})"
-                            : "Terminal";
-                        active: root.active-page == "terminal";
-                        clicked => {
-                            root.active-page = "terminal";
-                            root.show-terminal = true;
-                            root.switch-page("terminal");
-                        }
-                    }
-                    ChipOption {
-                        horizontal-stretch: 1;
-                        label: ThemeTokens.tr("Settings", "Cài đặt");
-                        active: root.active-page == "settings";
-                        clicked => {
-                            root.active-page = "settings";
-                            root.show-terminal = false;
-                            root.switch-page("settings");
-                        }
-                    }
-                    ChipOption {
-                        label: ThemeTokens.english ? "EN" : "VI";
-                        active: false;
-                        clicked => { root.toggle-quick-language(); }
-                    }
-                }
-            }
-        }
-
-        // Đường viền đáy thanh header
-        Rectangle {
-            height: 1px;
-            background: ThemeTokens.border;
-        }
-
-        // Card thông tin phiên bản nhẹ (bật/tắt từ nút v0.2)
-        if root.about-open: Rectangle {
-            background: ThemeTokens.surface-2;
-            height: 36px;
-
-            HorizontalLayout {
-                padding-left: 18px;
-                padding-right: 18px;
-                spacing: ThemeTokens.sp-sm;
-
-                Text {
-                    text: ThemeTokens.tr(
-                        "AgentFleetSlint 0.2.0 (Alpha) · Native Slint UI connected to local Fleet HTTP/WS backend",
-                        "AgentFleetSlint 0.2.0 (Thử nghiệm) · Giao diện Slint kết nối trực tiếp server Fleet HTTP/WS");
-                    font-family: "Segoe UI";
-                    font-size: ThemeTokens.font-xs;
-                    color: ThemeTokens.muted;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                FleetButton {
-                    label: ThemeTokens.tr("Close", "Đóng");
-                    variant: "ghost";
-                    compact: true;
-                    clicked => { root.about-open = false; }
-                }
-            }
-        }
-
-        // ============================================================ main body
-        Rectangle {
-            vertical-stretch: 1;
-            background: ThemeTokens.bg;
-
-            // ---------------- PAGE 1: JOBS & DETAILS ----------------
-            if root.active-page == "jobs" && root.split-jobs: HorizontalLayout {
-                padding: ThemeTokens.sp-md;
-                spacing: ThemeTokens.sp-md;
-
-                JobsPanel {
-                    width: 430px;
-                    plans: root.plans;
-                    selected-plan-idx <=> root.selected-plan-idx;
-                    create-plan-open <=> root.create-plan-open;
-                    draft-plan-name <=> root.draft-plan-name;
-                    draft-repo-path <=> root.draft-repo-path;
-                    draft-base-branch <=> root.draft-base-branch;
-                    plan-error: root.plan-error;
-                    plan-submitting: root.plan-submitting;
-                    composer-expanded <=> root.composer-expanded;
-                    agents: root.agents;
-                    selected-agent-idx <=> root.selected-agent-idx;
-                    models: root.models;
-                    selected-model-idx <=> root.selected-model-idx;
-                    models-loading: root.models-loading;
-                    models-error: root.models-error;
-                    thinkings: root.thinkings;
-                    selected-thinking-idx <=> root.selected-thinking-idx;
-                    thinking-note: root.thinking-note;
-                    command-policy <=> root.command-policy;
-                    compose-title <=> root.compose-title;
-                    compose-brief <=> root.compose-brief;
-                    compose-check-cmd <=> root.compose-check-cmd;
-                    compose-submitting: root.compose-submitting;
-                    compose-error: root.compose-error;
-                    search-query <=> root.search-query;
-                    status-filter <=> root.status-filter;
-                    jobs: root.jobs;
-                    selected-job-idx <=> root.selected-job-idx;
-                    selected-job-id <=> root.selected-job-id;
-                    loading: root.loading;
-                    list-error: root.list-error;
-                    offline-notice: root.offline-notice;
-
-                    select-plan(i) => { root.select-plan(i); }
-                    create-plan(n, r, b) => { root.create-plan(n, r, b); }
-                    select-agent(i) => { root.select-agent(i); }
-                    select-model(i) => { root.select-model(i); }
-                    refresh-models() => { root.refresh-models(); }
-                    select-thinking(i) => { root.select-thinking(i); }
-                    select-policy(p) => { root.select-policy(p); }
-                    submit-task(t, b, c) => { root.submit-task(t, b, c); }
-                    search-changed(q) => { root.search-changed(q); }
-                    filter-changed(f) => { root.filter-changed(f); }
-                    refresh-jobs() => { root.refresh-jobs(); }
-                    select-job(id) => { root.select-job(id); }
-                }
-
-                JobDetailPanel {
-                    horizontal-stretch: 1;
-                    has-selection: root.has-selection;
-                    job: root.selected-job;
-                    runs: root.runs;
-                    selected-run-idx <=> root.selected-run-idx;
-                    logs-text: root.logs-text;
-                    logs-loading: root.logs-loading;
-                    detail-error: root.detail-error;
-                    diff-files: root.diff-files;
-                    diff-patch: root.diff-patch;
-                    diff-loading: root.diff-loading;
-                    diff-error: root.diff-error;
-                    reviews: root.reviews;
-                    reviews-loading: root.reviews-loading;
-                    reviews-error: root.reviews-error;
-                    action-busy: root.action-busy;
-                    action-error: root.action-error;
-                    merge-conflict-files: root.merge-conflict-files;
-                    force-merge-prompt: root.force-merge-prompt;
-                    detail-tab <=> root.detail-tab;
-                    retry-note <=> root.retry-note;
-
-                    select-run(i) => { root.select-run(i); }
-                    reload-logs() => { root.reload-logs(); }
-                    reload-diff() => { root.reload-diff(); }
-                    select-tab(t) => { root.select-detail-tab(t); }
-                    stop-job() => { root.stop-job(); }
-                    takeover-job() => { root.takeover-job(); }
-                    mark-done-job() => { root.mark-done-job(); }
-                    retry-job(n, c) => { root.retry-job(n, c); }
-                    merge-job(f) => { root.merge-job(f); }
-                    cancel-force-merge() => { root.cancel-force-merge(); }
-                    discard-job() => { root.discard-job(); }
-                    submit-review(v, s, d, c, n) => { root.submit-review(v, s, d, c, n); }
-                    delete-review(id) => { root.delete-review(id); }
-                }
-            }
-
-            if root.active-page == "jobs" && !root.split-jobs: VerticalLayout {
-                padding: ThemeTokens.is-compact ? ThemeTokens.sp-sm : ThemeTokens.sp-md;
-                spacing: ThemeTokens.sp-sm;
-
-                if !root.compact-detail-open || !root.has-selection: JobsPanel {
-                    vertical-stretch: 1;
-                    plans: root.plans;
-                    selected-plan-idx <=> root.selected-plan-idx;
-                    create-plan-open <=> root.create-plan-open;
-                    draft-plan-name <=> root.draft-plan-name;
-                    draft-repo-path <=> root.draft-repo-path;
-                    draft-base-branch <=> root.draft-base-branch;
-                    plan-error: root.plan-error;
-                    plan-submitting: root.plan-submitting;
-                    composer-expanded <=> root.composer-expanded;
-                    agents: root.agents;
-                    selected-agent-idx <=> root.selected-agent-idx;
-                    models: root.models;
-                    selected-model-idx <=> root.selected-model-idx;
-                    models-loading: root.models-loading;
-                    models-error: root.models-error;
-                    thinkings: root.thinkings;
-                    selected-thinking-idx <=> root.selected-thinking-idx;
-                    thinking-note: root.thinking-note;
-                    command-policy <=> root.command-policy;
-                    compose-title <=> root.compose-title;
-                    compose-brief <=> root.compose-brief;
-                    compose-check-cmd <=> root.compose-check-cmd;
-                    compose-submitting: root.compose-submitting;
-                    compose-error: root.compose-error;
-                    search-query <=> root.search-query;
-                    status-filter <=> root.status-filter;
-                    jobs: root.jobs;
-                    selected-job-idx <=> root.selected-job-idx;
-                    selected-job-id <=> root.selected-job-id;
-                    loading: root.loading;
-                    list-error: root.list-error;
-                    offline-notice: root.offline-notice;
-
-                    select-plan(i) => { root.select-plan(i); }
-                    create-plan(n, r, b) => { root.create-plan(n, r, b); }
-                    select-agent(i) => { root.select-agent(i); }
-                    select-model(i) => { root.select-model(i); }
-                    refresh-models() => { root.refresh-models(); }
-                    select-thinking(i) => { root.select-thinking(i); }
-                    select-policy(p) => { root.select-policy(p); }
-                    submit-task(t, b, c) => { root.submit-task(t, b, c); }
-                    search-changed(q) => { root.search-changed(q); }
-                    filter-changed(f) => { root.filter-changed(f); }
-                    refresh-jobs() => { root.refresh-jobs(); }
-                    select-job(id) => {
-                        root.compact-detail-open = true;
-                        root.select-job(id);
-                    }
-                }
-
-                if root.compact-detail-open && root.has-selection: VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: ThemeTokens.sp-sm;
-
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        FleetButton {
-                            label: ThemeTokens.tr("← Back to jobs", "← Danh sách công việc");
-                            variant: "ghost";
-                            compact: true;
-                            clicked => { root.compact-detail-open = false; }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    JobDetailPanel {
-                        vertical-stretch: 1;
-                        has-selection: root.has-selection;
-                        job: root.selected-job;
-                        runs: root.runs;
-                        selected-run-idx <=> root.selected-run-idx;
-                        logs-text: root.logs-text;
-                        logs-loading: root.logs-loading;
-                        detail-error: root.detail-error;
-                        diff-files: root.diff-files;
-                        diff-patch: root.diff-patch;
-                        diff-loading: root.diff-loading;
-                        diff-error: root.diff-error;
-                        reviews: root.reviews;
-                        reviews-loading: root.reviews-loading;
-                        reviews-error: root.reviews-error;
-                        action-busy: root.action-busy;
-                        action-error: root.action-error;
-                        merge-conflict-files: root.merge-conflict-files;
-                        force-merge-prompt: root.force-merge-prompt;
-                        detail-tab <=> root.detail-tab;
-                        retry-note <=> root.retry-note;
-
-                        select-run(i) => { root.select-run(i); }
-                        reload-logs() => { root.reload-logs(); }
-                        reload-diff() => { root.reload-diff(); }
-                        select-tab(t) => { root.select-detail-tab(t); }
-                        stop-job() => { root.stop-job(); }
-                        takeover-job() => { root.takeover-job(); }
-                        mark-done-job() => { root.mark-done-job(); }
-                        retry-job(n, c) => { root.retry-job(n, c); }
-                        merge-job(f) => { root.merge-job(f); }
-                        cancel-force-merge() => { root.cancel-force-merge(); }
-                        discard-job() => { root.discard-job(); }
-                        submit-review(v, s, d, c, n) => { root.submit-review(v, s, d, c, n); }
-                        delete-review(id) => { root.delete-review(id); }
-                    }
-                }
-            }
-
-            // ---------------- PAGE 2: TERMINAL (giữ sống khi đổi trang) ----------------
-            term-panel := TerminalPanel {
-                visible: root.active-page == "terminal";
-                width: 100%;
-                height: 100%;
-                tabs: root.term-tabs;
-                has-active-tab: root.term-has-active-tab;
-                terminal-active: root.terminal-active;
-                terminal-status: root.terminal-status;
-                agents: root.agents;
-                selected-agent-idx <=> root.term-agent-idx;
-                plans: root.plans;
-                selected-plan-idx <=> root.term-plan-idx;
-                terminal-rows: root.terminal-rows;
-                cursor-row: root.cursor-row;
-                cursor-col: root.cursor-col;
-                cursor-visible: root.cursor-visible;
-                columns <=> root.columns;
-                rows <=> root.rows;
-                search-status: root.search-status;
-                screen-text: root.screen-text;
-                show-screen-text <=> root.show-screen-text;
-
-                select-tab(id) => { root.term-select-tab(id); }
-                close-tab(id) => { root.term-close-tab(id); }
-                open-tab() => { root.term-open-tab(); }
-                select-agent(i) => { root.term-select-agent(i); }
-                select-plan(i) => { root.term-select-plan(i); }
-                terminal-key(t, c, a, s) => { root.terminal-key(t, c, a, s); }
-                send-paste(t) => { root.send-paste(t); }
-                send-ctrl-c() => { root.send-ctrl-c(); }
-                send-enter() => { root.send-enter(); }
-                copy-selection() => { root.copy-selection(); }
-                scroll-terminal(d) => { root.scroll-terminal(d); }
-                search-changed(q) => { root.term-search-changed(q); }
-                search-next() => { root.term-search-next(); }
-                search-prev() => { root.term-search-prev(); }
-            }
-
-            // ---------------- PAGE 3: SETTINGS ----------------
-            if root.active-page == "settings": SettingsPanel {
-                width: 100%;
-                height: 100%;
-                prefs: root.prefs;
-                save-ok-notice: root.save-ok-notice;
-                server-url: root.server-url;
-                instance-id: root.instance-id;
-                ws-status: root.ws-status;
-                data-dir: root.data-dir;
-
-                set-theme(v) => { root.set-theme(v); }
-                set-style(v) => { root.set-style(v); }
-                set-language(v) => { root.set-language(v); }
-                set-size(v) => { root.set-size(v); }
-                set-motion(v) => { root.set-motion(v); }
-                set-font(v) => { root.set-font(v); }
-                retry-save() => { root.retry-save(); }
-                reconnect-clicked() => { root.reconnect-clicked(); }
             }
         }
     }

@@ -1,0 +1,56 @@
+// Evaluate (model ranking, prices, bench scores) global state.
+import { EvalModelRow, BenchScoreRow, EvalSpeedBarRow } from "../types.slint";
+
+export global EvalState {
+    in-out property <string> active-tab: "ranking"; // "ranking" | "prices" | "bench"
+    in-out property <int> days: 30;                 // 7 | 30 | 90
+    in-out property <bool> show-all: false;
+
+    in-out property <bool> loading: false;
+    in-out property <bool> saving: false;
+    in-out property <string> error-message: "";
+    in-out property <string> save-message: "";
+    in-out property <string> save-error: "";
+
+    in-out property <[EvalModelRow]> eval-rows;
+    in-out property <[EvalModelRow]> unbenched-rows;
+    in-out property <string> selected-eval-id: "";
+    in-out property <int> selected-eval-idx: -1;
+    in-out property <string> sort-by: "rank"; // "rank" | "model" | "score" | "defects" | "success" | "speed" | "tokens" | "cost" | "equiv"
+    in-out property <bool> sort-desc: false;
+
+    in-out property <string> weight-review: "0.5";
+    in-out property <string> weight-success: "0.25";
+    in-out property <string> weight-speed: "0.15";
+    in-out property <string> weight-cost: "0.1";
+
+    in-out property <string> edit-price-model;
+    in-out property <string> edit-price-input;
+    in-out property <string> edit-price-cached;
+    in-out property <string> edit-price-output;
+    in-out property <string> edit-price-billing: "api"; // "api" | "free" | "included"
+
+    in-out property <string> bench-model;
+    in-out property <string> bench-name;
+    in-out property <string> bench-score;
+    in-out property <string> bench-scale: "%";
+    in-out property <string> bench-source: "local"; // "local" | "web"
+    in-out property <string> bench-url;
+    in-out property <[BenchScoreRow]> bench-rows;
+
+    in-out property <[EvalSpeedBarRow]> speed-bars;
+    in-out property <bool> price-editor-open: false;
+    in-out property <bool> bench-editor-open: false;
+    in-out property <string> category-filter: "all";
+    in-out property <bool> table-expanded: false;
+
+    callback select-tab(string);
+    callback filters-changed(int, bool);
+    callback refresh();
+    callback select-eval-row(string);
+    callback toggle-sort(string);
+    callback save-weights(string, string, string, string);
+    callback save-price(string, string, string, string, string);
+    callback add-bench(string, string, string, string, string, string);
+    callback delete-bench(string);
+}

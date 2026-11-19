@@ -1,0 +1,98 @@
+{
+  "formatVersion": 1,
+  "checkedAt": "2026-11-17T05:18:32.661Z",
+  "distDir": "dist\\AgentFleetSlint-0.6.0",
+  "version": "0.6.0",
+  "status": "passed",
+  "cargoAudit": {
+    "status": "passed",
+    "cargoToml": "native-slint\\Cargo.toml",
+    "slintFeatures": [
+      "std",
+      "backend-winit",
+      "renderer-software",
+      "accessibility",
+      "compat-1-2"
+    ],
+    "requiredFeaturesPresent": [
+      "std",
+      "backend-winit",
+      "renderer-software",
+      "accessibility"
+    ],
+    "forbiddenInCargoToml": [],
+    "lockTotalPackages": 585,
+    "lockMcpOrForbiddenPackages": [],
+    "lockHasUnlinkedTestingOptionalEdge": true,
+    "builtForbiddenPackages": []
+  },
+  "packageAudit": {
+    "status": "passed",
+    "distDir": "dist\\AgentFleetSlint-0.6.0",
+    "fileCount": 506,
+    "unpackedBytes": 59491605,
+    "unpackedMiB": 56.74,
+    "within80MiBTarget": true,
+    "dependenciesCount": 283,
+    "slintVersion": "1.18.1",
+    "slintLicense": "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0",
+    "slintNoticeFiles": 3,
+    "nonEmptyNoticeDirs": 271,
+    "scannedTextFiles": 63
+  },
+  "cleanRoom": {
+    "status": "passed",
+    "isolatedDirOutsideRepo": "C:\\Users\\diang_w\\AppData\\Local\\Temp\\fleet-g3-cleanroom-yY9BPI",
+    "coreReadyMs": 478.3,
+    "fleetConnectionAuthenticated": true,
+    "uiSmokeOutput": "SMOKE OK: 0 jobs; selected log 0 bytes",
+    "demoCapture768Bytes": 70477,
+    "coreShutdownExitCode": 0,
+    "dbCheckOk": true
+  },
+  "uiaProbe": {
+    "status": "passed",
+    "hwnd": 1181800,
+    "windowName": "Agent Fleet · 0.6.0",
+    "windowControlType": "ControlType.Window",
+    "descendantCount": 210,
+    "controlTypes": {
+      "ControlType.Text": 192,
+      "ControlType.Button": 18
+    },
+    "namedControlsSample": [
+      "AF",
+      "Agent Fleet",
+      "Bảng điều khiển",
+      "Agent CLI",
+      "Terminal",
+      "1",
+      "Công việc",
+      "Đánh giá",
+      "Tài nguyên & Sử dụng",
+      "Công cụ kết nối",
+      "Hướng dẫn Leader",
+      "PHẦN CỨNG",
+      "CPU",
+      "6.4%",
+      "RAM",
+      "44%",
+      "14.00 GB / 32.00 GB",
+      "GPU",
+      "2%",
+      "SLINT · v0.6.0",
+      "DEMO",
+      "SLINT v0.6.0 · DEMO · Đã kết nối (WS)",
+      "BẢNG ĐIỀU KHIỂN",
+      "●",
+      "Đã kết nối (WS)",
+      "VI",
+      "Sáng",
+      "Cài đặt",
+      "KHÔNG GIAN AI",
+      "Tổng quan Fleet · Hạn mức agent · Việc đang chạy · Xu hướng token"
+    ],
+    "cleanCloseExitCode": 0
+  },
+  "failures": []
+}

@@ -1,0 +1,336 @@
+{
+  "formatVersion": 1,
+  "measuredAt": "2026-11-17T05:20:51.407Z",
+  "durationRequestedMin": 2,
+  "durationActualMin": 2.07,
+  "coreExe": "dist\\AgentFleetSlint-0.6.0\\agent-fleet-core.exe",
+  "cliExe": "dist\\AgentFleetSlint-0.6.0\\fleet.exe",
+  "profileDir": ".tmp\\renew soak LKo007\\profile",
+  "status": "passed",
+  "counts": {
+    "cyclesCompleted": 24,
+    "retriesExecuted": 12,
+    "continuesExecuted": 12,
+    "terminalsExecuted": 24,
+    "restartsExecuted": 4,
+    "dbChecksPassed": 5,
+    "dbChecksTotal": 5
+  },
+  "bounds": {
+    "maxQueueDepthSeen": 0,
+    "maxActiveChildCountSeen": 0,
+    "maxHistoryEntriesSeen": 5,
+    "historyCap": 200
+  },
+  "memory": {
+    "samplesCount": 24,
+    "minCorePrivateMiB": 2.59,
+    "maxCorePrivateMiB": 3.68,
+    "firstSteadyMiB": 2.99,
+    "lastSteadyMiB": 3.68,
+    "postWarmupDeltaMiB": 0.69,
+    "overallSlopeMiBPerHour": 9.19,
+    "steadyStateSlopeMiBPerHour": 9.59,
+    "memoryLeakDetected": false,
+    "samples": [
+      {
+        "cycle": 1,
+        "elapsedMin": 0.086,
+        "corePid": 28316,
+        "corePrivateBytes": 3153920,
+        "coreWorkingSetBytes": 11321344,
+        "treePrivateBytes": 4489216,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 2,
+        "elapsedMin": 0.157,
+        "corePid": 28316,
+        "corePrivateBytes": 3301376,
+        "coreWorkingSetBytes": 11481088,
+        "treePrivateBytes": 4636672,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 3,
+        "elapsedMin": 0.237,
+        "corePid": 28316,
+        "corePrivateBytes": 3137536,
+        "coreWorkingSetBytes": 11489280,
+        "treePrivateBytes": 4472832,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 4,
+        "elapsedMin": 0.304,
+        "corePid": 28316,
+        "corePrivateBytes": 3182592,
+        "coreWorkingSetBytes": 11530240,
+        "treePrivateBytes": 4517888,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 5,
+        "elapsedMin": 0.379,
+        "corePid": 28316,
+        "corePrivateBytes": 3321856,
+        "coreWorkingSetBytes": 11718656,
+        "treePrivateBytes": 4657152,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 6,
+        "elapsedMin": 0.518,
+        "corePid": 8100,
+        "corePrivateBytes": 2830336,
+        "coreWorkingSetBytes": 10862592,
+        "treePrivateBytes": 4157440,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 7,
+        "elapsedMin": 0.598,
+        "corePid": 8100,
+        "corePrivateBytes": 3817472,
+        "coreWorkingSetBytes": 11833344,
+        "treePrivateBytes": 5144576,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 8,
+        "elapsedMin": 0.672,
+        "corePid": 8100,
+        "corePrivateBytes": 3452928,
+        "coreWorkingSetBytes": 11317248,
+        "treePrivateBytes": 4780032,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 9,
+        "elapsedMin": 0.741,
+        "corePid": 8100,
+        "corePrivateBytes": 3461120,
+        "coreWorkingSetBytes": 11436032,
+        "treePrivateBytes": 4788224,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 10,
+        "elapsedMin": 0.81,
+        "corePid": 8100,
+        "corePrivateBytes": 3555328,
+        "coreWorkingSetBytes": 11501568,
+        "treePrivateBytes": 4882432,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 11,
+        "elapsedMin": 0.953,
+        "corePid": 62016,
+        "corePrivateBytes": 2715648,
+        "coreWorkingSetBytes": 10715136,
+        "treePrivateBytes": 4038656,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 12,
+        "elapsedMin": 1.023,
+        "corePid": 62016,
+        "corePrivateBytes": 3186688,
+        "coreWorkingSetBytes": 11116544,
+        "treePrivateBytes": 4509696,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 13,
+        "elapsedMin": 1.092,
+        "corePid": 62016,
+        "corePrivateBytes": 3334144,
+        "coreWorkingSetBytes": 11227136,
+        "treePrivateBytes": 4657152,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 14,
+        "elapsedMin": 1.161,
+        "corePid": 62016,
+        "corePrivateBytes": 3518464,
+        "coreWorkingSetBytes": 11378688,
+        "treePrivateBytes": 4841472,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 15,
+        "elapsedMin": 1.236,
+        "corePid": 62016,
+        "corePrivateBytes": 3588096,
+        "coreWorkingSetBytes": 11444224,
+        "treePrivateBytes": 4911104,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 16,
+        "elapsedMin": 1.372,
+        "corePid": 38060,
+        "corePrivateBytes": 3153920,
+        "coreWorkingSetBytes": 11038720,
+        "treePrivateBytes": 4485120,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 17,
+        "elapsedMin": 1.442,
+        "corePid": 38060,
+        "corePrivateBytes": 3244032,
+        "coreWorkingSetBytes": 11198464,
+        "treePrivateBytes": 4575232,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 18,
+        "elapsedMin": 1.514,
+        "corePid": 38060,
+        "corePrivateBytes": 3379200,
+        "coreWorkingSetBytes": 11350016,
+        "treePrivateBytes": 4710400,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 19,
+        "elapsedMin": 1.597,
+        "corePid": 38060,
+        "corePrivateBytes": 3493888,
+        "coreWorkingSetBytes": 11399168,
+        "treePrivateBytes": 4825088,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 20,
+        "elapsedMin": 1.667,
+        "corePid": 38060,
+        "corePrivateBytes": 3768320,
+        "coreWorkingSetBytes": 11603968,
+        "treePrivateBytes": 5099520,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 21,
+        "elapsedMin": 1.811,
+        "corePid": 57104,
+        "corePrivateBytes": 2957312,
+        "coreWorkingSetBytes": 10924032,
+        "treePrivateBytes": 4276224,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 22,
+        "elapsedMin": 1.872,
+        "corePid": 57104,
+        "corePrivateBytes": 3371008,
+        "coreWorkingSetBytes": 11272192,
+        "treePrivateBytes": 4689920,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 23,
+        "elapsedMin": 1.943,
+        "corePid": 57104,
+        "corePrivateBytes": 3657728,
+        "coreWorkingSetBytes": 11481088,
+        "treePrivateBytes": 4976640,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      },
+      {
+        "cycle": 24,
+        "elapsedMin": 2.008,
+        "corePid": 57104,
+        "corePrivateBytes": 3854336,
+        "coreWorkingSetBytes": 11665408,
+        "treePrivateBytes": 5173248,
+        "treeProcessCount": 2,
+        "activeChildCount": 0,
+        "obsCoreMemoryBytes": null
+      }
+    ]
+  },
+  "redactionAudit": {
+    "logFilesScanned": 48,
+    "redactionMarkersSeen": 48,
+    "leaksFound": 0,
+    "leaks": []
+  },
+  "dbChecks": [
+    {
+      "afterCycle": 5,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "afterCycle": 10,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "afterCycle": 15,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "afterCycle": 20,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "afterCycle": 24,
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "failures": []
+}

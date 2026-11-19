@@ -1,209 +1,1058 @@
-// P2 · Terminal đa tab — Calm Workspace.
-//
-// Hợp đồng công khai (giữ nguyên 100% chữ ký mà `ui/app.slint` / `src/main.rs` dùng) cộng thêm
-// các property hiển thị nội bộ (`search-query`, `paste-text`) và các `out property` mô tả vùng
-// chọn (`sel-has-range`, `sel-start-row`, `sel-start-col`, `sel-end-row`, `sel-end-col`) để
-// `main.rs` đọc được vùng chọn khi gọi `copy-selection()`.
-//
-// Ghi chú thiết kế:
-// - `TerminalCell` (types.slint) không có cờ `selected`/`search_hit`, nên highlight được suy ra
-//   ngay trong Slint: vùng kéo chuột (`cell-selected`) và kết quả tìm (`cell-search-hit`).
-//   Màu chọn/hit giữ tương phản cao trên nền terminal tối (canvas luôn tối ở cả light/dark).
-// - Canvas chỉ đọc `tabs`/`terminal-rows`, không đổi `states` hay dựng lại cây phần tử, nên
-//   scrollback, con trỏ và vùng chọn không bị reset khi đổi tab.
+// Calm Workspace · CLI Terminal Panel (Header + Launcher + Multi-tab ConPTY + Session/Commands Sidebar).
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
-import { AgentOption, PlanOption, TerminalTabRow, TerminalRow } from "types.slint";
-import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+import { AgentOption, PlanOption } from "types.slint";
+import { TerminalUiState } from "state/terminal_state.slint";
+import { SurfaceCard, FleetButton, StatusPill, BannerAlert, AgentLogoBadge } from "widgets.slint";
+import { NavVectorIcon, CircleCloseButton } from "sidebar.slint";
 
-component TerminalAgentChips inherits ScrollView {
-    in property <[AgentOption]> agents;
-    in property <int> selected-agent-idx;
-    callback select-agent(int);
+component TerminalVectorIcon inherits Rectangle {
+    in property <string> icon-id: "folder";
+    in property <color> icon-color: ThemeTokens.muted;
+    in property <length> icon-size: 14px;
 
-    height: 40px;
-    content-width: chips-row.preferred-width;
-    chips-row := HorizontalLayout {
-        padding: 2px;
-        spacing: 6px;
-        alignment: start;
+    pure function icon-commands(id: string) -> string {
+        if (id == "panel-right") { return "M3 4 H21 V20 H3 Z M15 4 V20"; }
+        if (id == "folder") { return "M3 6 H9 L11 8 H21 V19 H3 Z"; }
+        if (id == "chevron-down") { return "M6 9 L12 15 L18 9"; }
+        if (id == "chevron-up") { return "M6 15 L12 9 L18 15"; }
+        return "M3 4 H21 V20 H3 Z";
+    }
 
-        for agent[i] in root.agents: ChipOption {
-            scrollable: true;
-            label: agent.available
-                ? agent.label
-                : agent.label + " · " + ThemeTokens.tr("unavailable", "không sẵn sàng");
-            active: root.selected-agent-idx == i;
-            enabled: agent.available;
-            clicked => { root.select-agent(i); }
-        }
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 1.75px;
+        fill: transparent;
+        commands: root.icon-commands(root.icon-id);
     }
 }
 
-component TerminalPlanChips inherits ScrollView {
-    in property <[PlanOption]> plans;
-    in property <int> selected-plan-idx;
-    callback select-plan(int);
+component HeaderGhostAction inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
 
-    height: 40px;
-    content-width: plan-row.preferred-width;
-    plan-row := HorizontalLayout {
-        padding: 2px;
-        spacing: 6px;
-        alignment: start;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 30px;
+    min-width: max(36px, action-row.preferred-width);
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : (root.active ? 1px : 0px);
+    border-color: (focus.has-focus || root.active) ? ThemeTokens.accent : transparent;
+    background: root.active
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-2 : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
 
-        ChipOption {
-            scrollable: true;
-            label: ThemeTokens.tr("No run", "Không dùng đợt");
-            active: root.selected-plan-idx < 0;
-            clicked => { root.select-plan(-1); }
+    action-row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: "plus";
+                icon-size: 13px;
+                icon-color: root.active ? ThemeTokens.accent : ThemeTokens.muted;
+            }
         }
-        for plan[i] in root.plans: ChipOption {
-            scrollable: true;
-            label: plan.name;
-            active: root.selected-plan-idx == i;
-            clicked => { root.select-plan(i); }
-        }
-    }
-}
-
-component TerminalPasteBar inherits HorizontalLayout {
-    in-out property <string> paste-text;
-    in property <bool> can-type;
-    callback send-paste(string);
-
-    spacing: 6px;
-    LineEdit {
-        text: root.paste-text;
-        placeholder-text: ThemeTokens.tr("Paste text here", "Gửi văn bản tại đây");
-        horizontal-stretch: 1;
-        enabled: root.can-type;
-        edited(text) => { root.paste-text = text; }
-        accepted(text) => {
-            root.paste-text = text;
-            root.send-paste(text);
-            root.paste-text = "";
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: 600;
+            color: root.active ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
         }
     }
-    FleetButton {
-        label: ThemeTokens.tr("Send", "Gửi");
-        compact: true;
-        enabled: root.can-type && root.paste-text != "";
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-checked: root.active;
+        accessible-action-default => { root.clicked(); }
         clicked => {
-            root.send-paste(root.paste-text);
-            root.paste-text = "";
+            focus.focus();
+            root.clicked();
         }
     }
 }
 
-component TerminalActionButtons inherits HorizontalLayout {
-    in property <bool> has-active-tab;
-    in property <bool> can-type;
-    in property <bool> has-selection;
-    in-out property <bool> show-screen-text;
-    callback copy-selection();
-    callback send-ctrl-c();
-    callback send-enter();
+component HeaderPanelToggle inherits Rectangle {
+    in property <bool> collapsed: false;
+    in property <string> accessible-text;
+    callback clicked();
 
-    spacing: 6px;
-    alignment: start;
-    FleetButton {
-        label: ThemeTokens.is-compact ? "Copy" : ThemeTokens.tr("Copy selection", "Copy chọn");
-        variant: "secondary";
-        compact: true;
-        enabled: root.has-active-tab && root.has-selection;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus
+        ? ThemeTokens.accent
+        : (root.collapsed ? ThemeTokens.accent : (touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border));
+    background: root.collapsed
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface);
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    TerminalVectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-id: "panel-right";
+        icon-size: 14px;
+        icon-color: root.collapsed ? ThemeTokens.accent : ThemeTokens.muted;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
         accessible-role: button;
-        accessible-label: ThemeTokens.tr("Copy selected terminal text", "Copy phần chữ đang chọn");
-        clicked => { root.copy-selection(); }
-    }
-    FleetButton {
-        label: "Ctrl+C";
-        compact: true;
-        enabled: root.can-type;
-        accessible-role: button;
-        accessible-label: ThemeTokens.tr("Send interrupt to terminal", "Ngắt tiến trình đang chạy");
-        clicked => { root.send-ctrl-c(); }
-    }
-    FleetButton {
-        label: "Enter";
-        compact: true;
-        enabled: root.can-type;
-        clicked => { root.send-enter(); }
-    }
-    FleetButton {
-        label: ThemeTokens.is-compact
-            ? ThemeTokens.tr("Screen", "Màn hình")
-            : ThemeTokens.tr("Screen text", "Nội dung màn hình");
-        variant: root.show-screen-text ? "primary" : "secondary";
-        compact: true;
-        enabled: root.has-active-tab;
-        clicked => { root.show-screen-text = !root.show-screen-text; }
+        accessible-label: root.accessible-text;
+        accessible-checked: root.collapsed;
+        accessible-action-default => { root.clicked(); }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
     }
 }
 
-export component TerminalPanel inherits Rectangle {
-    // ---------------------------------------------------------------- hợp đồng
-    in property <[TerminalTabRow]> tabs;
-    in property <bool> has-active-tab: false;
-    in property <bool> terminal-active: false;
-    in property <string> terminal-status: "Chưa mở phiên";
-    in property <[AgentOption]> agents;
-    in-out property <int> selected-agent-idx: 0;
-    in property <[PlanOption]> plans;
-    in-out property <int> selected-plan-idx: -1;
-    in property <[TerminalRow]> terminal-rows;
-    in property <int> cursor-row: 0;
-    in property <int> cursor-col: 0;
-    in property <bool> cursor-visible: false;
-    in-out property <int> columns: 80;
-    in-out property <int> rows: 24;
-    in property <string> search-status;
-    in property <string> screen-text;
-    in-out property <bool> show-screen-text: false;
+component SessionTabChip inherits Rectangle {
+    in property <string> title;
+    in property <bool> active: false;
+    in property <bool> is-takeover: false;
+    in property <color> dot-color: ThemeTokens.ok-ink;
+    callback selected();
+    callback closed();
 
-    callback select-tab(int);
-    callback close-tab(int);
-    callback open-tab();
-    callback select-agent(int);
-    callback select-plan(int);
-    callback terminal-key(string, bool, bool, bool);
-    callback send-paste(string);
-    callback send-ctrl-c();
-    callback send-enter();
-    callback copy-selection();
-    callback scroll-terminal(int);
-    callback search-changed(string);
-    callback search-next();
-    callback search-prev();
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 30px;
+    min-width: max(84px, tab-row.preferred-width);
+    border-radius: 7px;
+    border-width: root.active ? 1px : 0px;
+    border-color: ThemeTokens.border;
+    background: root.active
+        ? ThemeTokens.surface
+        : (tab-touch.has-hover ? ThemeTokens.surface-2 : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
 
-    // --------------------------------------------------- trạng thái / vùng chọn
+    tab-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: tab;
+        accessible-label: root.title;
+        clicked => { root.selected(); }
+    }
+
+    if root.active: Rectangle {
+        x: 8px;
+        y: parent.height - 2px;
+        width: parent.width - 16px;
+        height: 2px;
+        border-radius: 1px;
+        background: ThemeTokens.accent;
+    }
+
+    tab-row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: root.dot-color;
+            }
+        }
+        Text {
+            text: root.title;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? ThemeTokens.ink : ThemeTokens.muted;
+            max-width: 170px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.is-takeover: VerticalLayout {
+            alignment: center;
+            StatusPill {
+                glyph: "⤴";
+                label: "PTY";
+                tone: "warn";
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                background: close-touch.has-hover ? ThemeTokens.bad-soft : transparent;
+
+                NavVectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    icon-id: "close";
+                    icon-size: 11px;
+                    icon-color: close-touch.has-hover ? ThemeTokens.bad-ink : ThemeTokens.muted;
+                }
+
+                close-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: ThemeTokens.tr("Close tab", "Đóng tab");
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+    }
+}
+
+component HeaderEmptyHintPill inherits Rectangle {
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-width: 0px;
+    height: 30px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    background: ThemeTokens.surface-2;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: ThemeTokens.tr(
+                "READY · PICK AN AGENT BELOW TO LAUNCH",
+                "SẴN SÀNG · CHỌN CÔNG CỤ BÊN DƯỚI ĐỂ MỞ");
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+}
+
+component TerminalHeaderStrip inherits VerticalLayout {
+    callback tab-activated(int);
+
+    pure function contains-text(haystack: string, needle: string) -> bool {
+        if (haystack == "" || needle == "") { return false; }
+        return haystack.replace-all(needle, "") != haystack;
+    }
+
+    pure function tab-dot(status: string) -> color {
+        if (status == "ok" || status == "live" || status == "running" || status == "connected"
+            || status == "Demo PTY" || status == "Terminal minh họa"
+            || root.contains-text(status, "Đã kết nối")
+            || root.contains-text(status, "Đã nối lại")) {
+            return ThemeTokens.ok-ink;
+        }
+        if (status == "warn" || status == "takeover" || status == "reconnecting"
+            || root.contains-text(status, "Đang mở phiên")) {
+            return ThemeTokens.warn-ink;
+        }
+        if (status == "bad" || status == "error" || status == "exited" || status == "stopped"
+            || root.contains-text(status, "Đã dừng")
+            || root.contains-text(status, "kết thúc")
+            || root.contains-text(status, "Mất")
+            || root.contains-text(status, "Không kết nối")) {
+            return ThemeTokens.bad-ink;
+        }
+        return ThemeTokens.muted;
+    }
+
+    pure function session-count-label(n: int) -> string {
+        if (ThemeTokens.english) {
+            return n == 1 ? "1 SESSION" : "\{n} SESSIONS";
+        }
+        return "\{n} PHIÊN";
+    }
+
+    vertical-stretch: 0;
+    spacing: 10px;
+
+    if ThemeTokens.viewport-width >= 800px: HorizontalLayout {
+        spacing: 14px;
+        vertical-stretch: 0;
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: end;
+            spacing: 2px;
+            Text {
+                text: ThemeTokens.tr("INTERACTIVE SHELL", "PHIÊN DÒNG LỆNH");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.45px;
+                color: ThemeTokens.accent;
+            }
+            Text {
+                text: ThemeTokens.tr("CLI TERMINAL", "TERMINAL CLI");
+                font-family: ThemeTokens.font-display;
+                font-size: ThemeTokens.font-h1;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: end;
+
+            if TerminalUiState.tabs.length == 0: HorizontalLayout {
+                alignment: start;
+                HeaderEmptyHintPill {}
+            }
+
+            if TerminalUiState.tabs.length > 0: ScrollView {
+                height: 32px;
+                min-width: 0px;
+                content-width: tabs-strip-desktop.preferred-width;
+
+                tabs-strip-desktop := HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+
+                    for tabrow[i] in TerminalUiState.tabs: SessionTabChip {
+                        title: tabrow.title;
+                        active: tabrow.active;
+                        is-takeover: tabrow.is-takeover;
+                        dot-color: root.tab-dot(tabrow.status);
+                        init => { if (self.active) { root.tab-activated(i); } }
+                        changed active => { if (self.active) { root.tab-activated(i); } }
+                        selected => { TerminalUiState.select-tab(tabrow.tab-id); }
+                        closed => { TerminalUiState.close-tab(tabrow.tab-id); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: end;
+            HorizontalLayout {
+                spacing: 10px;
+                height: 30px;
+
+                HeaderGhostAction {
+                    label: ThemeTokens.tr("New session", "Phiên mới");
+                    active: TerminalUiState.picker-open;
+                    clicked => { TerminalUiState.picker-open = !TerminalUiState.picker-open; }
+                }
+
+                Text {
+                    text: root.session-count-label(TerminalUiState.tabs.length);
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    letter-spacing: 0.35px;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+
+                HeaderPanelToggle {
+                    collapsed: TerminalUiState.side-collapsed;
+                    accessible-text: TerminalUiState.side-collapsed
+                        ? ThemeTokens.tr("Show info column", "Hiện cột thông tin")
+                        : ThemeTokens.tr("Hide info column", "Ẩn cột thông tin");
+                    clicked => { TerminalUiState.side-collapsed = !TerminalUiState.side-collapsed; }
+                }
+            }
+        }
+    }
+
+    if ThemeTokens.viewport-width < 800px: VerticalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                Text {
+                    text: ThemeTokens.tr("INTERACTIVE SHELL", "PHIÊN DÒNG LỆNH");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.45px;
+                    color: ThemeTokens.accent;
+                    overflow: elide;
+                }
+                Text {
+                    text: ThemeTokens.tr("CLI TERMINAL", "TERMINAL CLI");
+                    font-family: ThemeTokens.font-display;
+                    font-size: ThemeTokens.is-compact ? ThemeTokens.font-h2 : ThemeTokens.font-h1;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: end;
+                HorizontalLayout {
+                    spacing: 6px;
+                    height: 30px;
+
+                    HeaderGhostAction {
+                        label: ThemeTokens.tr("New session", "Phiên mới");
+                        active: TerminalUiState.picker-open;
+                        clicked => { TerminalUiState.picker-open = !TerminalUiState.picker-open; }
+                    }
+
+                    if !ThemeTokens.is-compact: Text {
+                        text: root.session-count-label(TerminalUiState.tabs.length);
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 600;
+                        color: ThemeTokens.muted;
+                        vertical-alignment: center;
+                    }
+
+                    HeaderPanelToggle {
+                        collapsed: TerminalUiState.side-collapsed;
+                        accessible-text: TerminalUiState.side-collapsed
+                            ? ThemeTokens.tr("Show info column", "Hiện cột thông tin")
+                            : ThemeTokens.tr("Hide info column", "Ẩn cột thông tin");
+                        clicked => { TerminalUiState.side-collapsed = !TerminalUiState.side-collapsed; }
+                    }
+                }
+            }
+        }
+
+        if TerminalUiState.tabs.length == 0: HorizontalLayout {
+            spacing: 8px;
+            HeaderEmptyHintPill { horizontal-stretch: 1; }
+            if ThemeTokens.is-compact: Text {
+                text: root.session-count-label(TerminalUiState.tabs.length);
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 600;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        if TerminalUiState.tabs.length > 0: ScrollView {
+            height: 32px;
+            content-width: tabs-strip-narrow.preferred-width;
+
+            tabs-strip-narrow := HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+
+                for tabrow[i] in TerminalUiState.tabs: SessionTabChip {
+                    title: tabrow.title;
+                    active: tabrow.active;
+                    is-takeover: tabrow.is-takeover;
+                    dot-color: root.tab-dot(tabrow.status);
+                    init => { if (self.active) { root.tab-activated(i); } }
+                    changed active => { if (self.active) { root.tab-activated(i); } }
+                    selected => { TerminalUiState.select-tab(tabrow.tab-id); }
+                    closed => { TerminalUiState.close-tab(tabrow.tab-id); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+}
+
+component AgentLaunchButton inherits Rectangle {
+    in property <string> agent-id;
+    in property <string> label;
+    in property <bool> available: true;
+    in property <bool> fill-width: false;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: root.fill-width ? 1 : 0;
+    height: 34px;
+    min-width: root.fill-width ? 0px : max(84px, btn-row.preferred-width);
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus
+        ? ThemeTokens.accent
+        : (touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    opacity: root.available ? 1.0 : 0.72;
+    animate background { duration: ThemeTokens.anim-duration; }
+    animate border-color { duration: ThemeTokens.anim-duration; }
+
+    btn-row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        alignment: root.fill-width ? start : center;
+
+        VerticalLayout {
+            alignment: center;
+            AgentLogoBadge {
+                agent: root.agent-id;
+                small: true;
+            }
+        }
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: 600;
+            color: ThemeTokens.ink;
+            vertical-alignment: center;
+            horizontal-stretch: root.fill-width ? 1 : 0;
+            min-width: 0px;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: "plus";
+                icon-size: 12px;
+                icon-color: ThemeTokens.muted;
+            }
+        }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: ThemeTokens.tr("Open ", "Mở ") + root.label;
+        accessible-action-default => { root.clicked(); }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component WorkspaceDirectoryOption inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> is-plan: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    vertical-stretch: 0;
+    min-height: 44px;
+    border-radius: 8px;
+    background: root.selected
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-2 : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: root.selected ? ThemeTokens.surface : ThemeTokens.surface-2;
+
+                if root.is-plan: TerminalVectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    icon-id: "folder";
+                    icon-size: 13px;
+                    icon-color: root.selected ? ThemeTokens.accent : ThemeTokens.muted;
+                }
+                if !root.is-plan: NavVectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    icon-id: "terminal";
+                    icon-size: 13px;
+                    icon-color: root.selected ? ThemeTokens.accent : ThemeTokens.muted;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 1px;
+
+            Text {
+                text: root.title;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 600;
+                color: root.selected ? ThemeTokens.accent : ThemeTokens.ink;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                overflow: elide;
+            }
+        }
+
+        if root.selected: VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: "check";
+                icon-size: 14px;
+                icon-color: ThemeTokens.accent;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.title;
+        accessible-checked: root.selected;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WorkspaceDirectoryPicker inherits VerticalLayout {
+    in-out property <bool> open: false;
+
+    pure function has-valid-plan() -> bool {
+        return TerminalUiState.selected-plan-idx >= 0
+            && TerminalUiState.selected-plan-idx < TerminalUiState.plans.length;
+    }
+
+    pure function current-dir-title() -> string {
+        if (root.has-valid-plan()) {
+            return TerminalUiState.plans[TerminalUiState.selected-plan-idx].name;
+        }
+        if (TerminalUiState.workspace-title != "") {
+            return TerminalUiState.workspace-title;
+        }
+        return ThemeTokens.tr("Tool workspace", "Không gian riêng của công cụ");
+    }
+
+    pure function current-dir-subtitle() -> string {
+        if (root.has-valid-plan()) {
+            return TerminalUiState.plans[TerminalUiState.selected-plan-idx].repo-path;
+        }
+        if (TerminalUiState.workspace-subtitle != "") {
+            return TerminalUiState.workspace-subtitle;
+        }
+        return ThemeTokens.tr("The tool's own home directory", "Thư mục riêng của công cụ");
+    }
+
+    function choose-plan(idx: int) {
+        TerminalUiState.selected-plan-idx = idx;
+        TerminalUiState.select-plan(idx);
+        root.open = false;
+    }
+
+    spacing: 6px;
+
+    Rectangle {
+        min-height: 44px;
+        border-radius: 10px;
+        border-width: selector-focus.has-focus ? 2px : 1px;
+        border-color: (selector-focus.has-focus || root.open)
+            ? ThemeTokens.accent
+            : (selector-touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+        background: ThemeTokens.surface;
+        animate border-color { duration: ThemeTokens.anim-duration; }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.info-border;
+                    background: ThemeTokens.accent-soft;
+
+                    TerminalVectorIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon-id: "folder";
+                        icon-size: 14px;
+                        icon-color: ThemeTokens.accent;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: 1px;
+
+                Text {
+                    text: root.current-dir-title();
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: 600;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.current-dir-subtitle();
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                TerminalVectorIcon {
+                    icon-id: root.open ? "chevron-up" : "chevron-down";
+                    icon-size: 14px;
+                    icon-color: ThemeTokens.muted;
+                }
+            }
+        }
+
+        selector-focus := FocusScope {
+            key-pressed(event) => {
+                if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                    root.open = !root.open;
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        selector-touch := TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: ThemeTokens.tr("Working directory", "Vị trí mở CLI") + ": " + root.current-dir-title();
+            accessible-checked: root.open;
+            clicked => {
+                selector-focus.focus();
+                root.open = !root.open;
+            }
+        }
+    }
+
+    if root.open: Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        background: ThemeTokens.surface;
+        clip: true;
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            Text {
+                text: ThemeTokens.tr("DEFAULT", "MẶC ĐỊNH");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: ThemeTokens.muted;
+            }
+
+            WorkspaceDirectoryOption {
+                title: ThemeTokens.tr("Tool workspace", "Không gian riêng của công cụ");
+                subtitle: ThemeTokens.tr("The tool's own home directory", "Thư mục riêng của công cụ");
+                is-plan: false;
+                selected: TerminalUiState.selected-plan-idx < 0;
+                clicked => { root.choose-plan(-1); }
+            }
+
+            if TerminalUiState.plans.length > 0: Rectangle {
+                height: 1px;
+                background: ThemeTokens.border;
+            }
+
+            if TerminalUiState.plans.length > 0: Text {
+                text: ThemeTokens.tr("PLANS", "KẾ HOẠCH") + " · \{TerminalUiState.plans.length}";
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: ThemeTokens.muted;
+            }
+
+            if TerminalUiState.plans.length > 0: plans-scroll := ScrollView {
+                height: min(176px, TerminalUiState.plans.length * 46px);
+                VerticalLayout {
+                    width: plans-scroll.visible-width > 0px ? plans-scroll.visible-width : 300px;
+                    spacing: 2px;
+                    for plan[i] in TerminalUiState.plans: WorkspaceDirectoryOption {
+                        title: plan.name;
+                        subtitle: plan.repo-path;
+                        is-plan: true;
+                        selected: TerminalUiState.selected-plan-idx == i;
+                        clicked => { root.choose-plan(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component SessionLauncherCard inherits SurfaceCard {
+    in property <length> available-width: 860px;
+    in property <bool> show-close: false;
+    in-out property <bool> dir-picker-open: false;
+    callback close-clicked();
+
+    pure function agent-display-name(id: string, fallback: string) -> string {
+        if (id == "codex") { return "Codex"; }
+        if (id == "qodercli") { return "Qoder"; }
+        if (id == "agy") { return "Antigravity CLI"; }
+        if (id == "opencode") { return "OpenCode"; }
+        if (id == "dsh") { return "DeepSeek Harness"; }
+        if (id == "fake") { return ThemeTokens.tr("Test agent", "Agent thử"); }
+        return fallback != "" ? fallback : id;
+    }
+
+    function launch-agent(id: string) {
+        root.dir-picker-open = false;
+        TerminalUiState.picker-open = false;
+        TerminalUiState.open-terminal(id);
+    }
+
+    vertical-stretch: 0;
+
+    // Absorb pointer clicks when rendered as an overlay card
+    TouchArea {}
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: ThemeTokens.tr("START A CLI SESSION", "MỞ PHIÊN CLI");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.45px;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if root.show-close: CircleCloseButton {
+                size: 26px;
+                accessible-text: ThemeTokens.tr("Close launcher", "Đóng bộ mở phiên");
+                clicked => { root.close-clicked(); }
+            }
+        }
+
+        if root.available-width >= 540px: HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 13px;
+                Text {
+                    text: ThemeTokens.tr("Working directory", "Vị trí mở CLI");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                }
+            }
+
+            WorkspaceDirectoryPicker {
+                horizontal-stretch: 1;
+                max-width: 440px;
+                min-width: 240px;
+                open <=> root.dir-picker-open;
+            }
+        }
+
+        if root.available-width < 540px: VerticalLayout {
+            spacing: 6px;
+
+            Text {
+                text: ThemeTokens.tr("Working directory", "Vị trí mở CLI");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 600;
+                color: ThemeTokens.muted;
+            }
+
+            WorkspaceDirectoryPicker {
+                open <=> root.dir-picker-open;
+            }
+        }
+
+        // Row of 5 crisp white agent launch buttons (1 row wide, 2 rows tablet, stacked compact)
+        if root.available-width >= 730px: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            for agent in TerminalUiState.agents: AgentLaunchButton {
+                agent-id: agent.id;
+                label: root.agent-display-name(agent.id, agent.label);
+                available: agent.available;
+                clicked => { root.launch-agent(agent.id); }
+            }
+        }
+
+        if root.available-width < 730px && root.available-width >= 440px: VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if TerminalUiState.agents.length > 0: AgentLaunchButton {
+                    agent-id: TerminalUiState.agents[0].id;
+                    label: root.agent-display-name(TerminalUiState.agents[0].id, TerminalUiState.agents[0].label);
+                    available: TerminalUiState.agents[0].available;
+                    clicked => { root.launch-agent(TerminalUiState.agents[0].id); }
+                }
+                if TerminalUiState.agents.length > 1: AgentLaunchButton {
+                    agent-id: TerminalUiState.agents[1].id;
+                    label: root.agent-display-name(TerminalUiState.agents[1].id, TerminalUiState.agents[1].label);
+                    available: TerminalUiState.agents[1].available;
+                    clicked => { root.launch-agent(TerminalUiState.agents[1].id); }
+                }
+                if TerminalUiState.agents.length > 2: AgentLaunchButton {
+                    agent-id: TerminalUiState.agents[2].id;
+                    label: root.agent-display-name(TerminalUiState.agents[2].id, TerminalUiState.agents[2].label);
+                    available: TerminalUiState.agents[2].available;
+                    clicked => { root.launch-agent(TerminalUiState.agents[2].id); }
+                }
+            }
+
+            if TerminalUiState.agents.length > 3: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AgentLaunchButton {
+                    agent-id: TerminalUiState.agents[3].id;
+                    label: root.agent-display-name(TerminalUiState.agents[3].id, TerminalUiState.agents[3].label);
+                    available: TerminalUiState.agents[3].available;
+                    clicked => { root.launch-agent(TerminalUiState.agents[3].id); }
+                }
+                if TerminalUiState.agents.length > 4: AgentLaunchButton {
+                    agent-id: TerminalUiState.agents[4].id;
+                    label: root.agent-display-name(TerminalUiState.agents[4].id, TerminalUiState.agents[4].label);
+                    available: TerminalUiState.agents[4].available;
+                    clicked => { root.launch-agent(TerminalUiState.agents[4].id); }
+                }
+            }
+        }
+
+        if root.available-width < 440px: VerticalLayout {
+            spacing: 6px;
+            for agent in TerminalUiState.agents: AgentLaunchButton {
+                agent-id: agent.id;
+                label: root.agent-display-name(agent.id, agent.label);
+                available: agent.available;
+                fill-width: true;
+                clicked => { root.launch-agent(agent.id); }
+            }
+        }
+    }
+}
+
+component TerminalCanvasSection inherits VerticalLayout {
+    in property <length> available-width: 860px;
     in-out property <string> search-query;
     in-out property <string> paste-text;
+    in-out property <int> sel-row: -1;
+    in-out property <int> sel-col: -1;
+    in-out property <int> head-row: -1;
+    in-out property <int> head-col: -1;
+    in-out property <bool> dragging: false;
+    in property <bool> stretch-canvas: true;
 
-    // `main.rs` đọc các property này ngay trước khi gọi `copy-selection()`.
-    out property <bool> sel-has-range: root.has-selection();
-    out property <int> sel-start-row: root.selection-start-row();
-    out property <int> sel-start-col: root.selection-start-col();
-    out property <int> sel-end-row: root.selection-end-row();
-    out property <int> sel-end-col: root.selection-end-col();
-
-    private property <int> active-tab-index: -1;
-    private property <int> sel-row: -1;
-    private property <int> sel-col: -1;
-    private property <int> head-row: -1;
-    private property <int> head-col: -1;
-    private property <bool> dragging: false;
-
-    // Lưới ký tự monospace (Consolas 14px) — cùng hệ đo với bản preview cũ.
     private property <length> cell-w: 8.4px;
     private property <length> cell-h: 19px;
     private property <length> pad: 8px;
 
-    changed tabs => {
-        if (root.active-tab-index >= root.tabs.length) { root.active-tab-index = -1; }
+    function sync-sel() {
+        TerminalUiState.sel-has-range = root.has-selection();
+        TerminalUiState.sel-start-row = root.selection-start-row();
+        TerminalUiState.sel-start-col = root.selection-start-col();
+        TerminalUiState.sel-end-row = root.selection-end-row();
+        TerminalUiState.sel-end-col = root.selection-end-col();
     }
 
-    // ------------------------------------------------------------ pure helpers
+    changed sel-row => { root.sync-sel(); }
+    changed sel-col => { root.sync-sel(); }
+    changed head-row => { root.sync-sel(); }
+    changed head-col => { root.sync-sel(); }
+
     pure function row-at(y: length) -> int {
         return max(0, floor((y - root.pad) / root.cell-h));
     }
@@ -250,7 +1099,6 @@ export component TerminalPanel inherits Rectangle {
         return true;
     }
 
-    // `contains` không có trong Slint 1.18: replace-all với chuỗi rỗng cho kết quả tương đương.
     pure function cell-search-hit(text: string) -> bool {
         if (root.search-query == "" || text == "") { return false; }
         let needle: string = root.search-query.to-lowercase();
@@ -258,583 +1106,873 @@ export component TerminalPanel inherits Rectangle {
         return haystack.replace-all(needle, "") != haystack;
     }
 
-    // Nền ô: vùng chọn (xanh đậm) > kết quả tìm (hổ phách) > màu ANSI gốc.
     pure function cell-fill(row: int, col: int, text: string, base: color) -> color {
         if (root.cell-selected(row, col)) { return #2563EB; }
         if (root.cell-search-hit(text)) { return #FDE68A; }
         return base;
     }
 
-    // Chữ trong ô: đổi màu để giữ tương phản cao trên nền highlight.
     pure function cell-ink(row: int, col: int, text: string, base: color) -> color {
         if (root.cell-selected(row, col)) { return #FFFFFF; }
         if (root.cell-search-hit(text)) { return #1F1602; }
         return base;
     }
 
-    pure function tab-tone(status: string) -> string {
-        if (status == "ok" || status == "live" || status == "running" || status == "connected") { return "ok"; }
-        if (status == "warn" || status == "takeover" || status == "reconnecting") { return "warn"; }
-        if (status == "bad" || status == "error" || status == "exited" || status == "stopped") { return "bad"; }
-        return "plain";
+    pure function can-type() -> bool {
+        return TerminalUiState.has-active-tab && TerminalUiState.terminal-active;
     }
 
-    pure function tab-dot(status: string) -> color {
-        let tone: string = root.tab-tone(status);
-        if (tone == "ok") { return ThemeTokens.ok-ink; }
-        if (tone == "warn") { return ThemeTokens.warn-ink; }
-        if (tone == "bad") { return ThemeTokens.bad-ink; }
-        return ThemeTokens.muted;
+    spacing: 8px;
+
+    // Compact search + quick actions + paste/send toolbar
+    SurfaceCard {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    text: root.search-query;
+                    placeholder-text: ThemeTokens.tr("Find in scrollback", "Tìm trong scrollback");
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    enabled: TerminalUiState.has-active-tab;
+                    edited(text) => {
+                        root.search-query = text;
+                        TerminalUiState.search-changed(text);
+                    }
+                    accepted(text) => {
+                        root.search-query = text;
+                        TerminalUiState.search-changed(text);
+                        TerminalUiState.search-next();
+                    }
+                }
+                if TerminalUiState.search-status != "": Text {
+                    text: TerminalUiState.search-status;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                    max-width: 130px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    FleetButton {
+                        label: "<";
+                        compact: true;
+                        min-width: 28px;
+                        enabled: TerminalUiState.has-active-tab;
+                        clicked => { TerminalUiState.search-prev(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    FleetButton {
+                        label: ">";
+                        compact: true;
+                        min-width: 28px;
+                        enabled: TerminalUiState.has-active-tab;
+                        clicked => { TerminalUiState.search-next(); }
+                    }
+                }
+                if root.available-width >= 660px: HorizontalLayout {
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        FleetButton {
+                            label: root.has-selection()
+                                ? ThemeTokens.tr("Copy selection", "Chép vùng chọn")
+                                : ThemeTokens.tr("Copy", "Chép");
+                            compact: true;
+                            enabled: TerminalUiState.has-active-tab;
+                            clicked => {
+                                root.sync-sel();
+                                TerminalUiState.copy-selection();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        FleetButton {
+                            label: "Ctrl+C";
+                            compact: true;
+                            enabled: root.can-type();
+                            clicked => { TerminalUiState.send-ctrl-c(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        FleetButton {
+                            label: "Enter";
+                            compact: true;
+                            enabled: root.can-type();
+                            clicked => { TerminalUiState.send-enter(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        FleetButton {
+                            label: ThemeTokens.tr("Text", "Văn bản");
+                            variant: TerminalUiState.show-screen-text ? "primary" : "secondary";
+                            compact: true;
+                            enabled: TerminalUiState.has-active-tab;
+                            clicked => { TerminalUiState.show-screen-text = !TerminalUiState.show-screen-text; }
+                        }
+                    }
+                }
+            }
+
+            if root.available-width < 660px: HorizontalLayout {
+                spacing: 4px;
+                FleetButton {
+                    horizontal-stretch: 1;
+                    label: root.has-selection()
+                        ? ThemeTokens.tr("Copy sel", "Chép chọn")
+                        : ThemeTokens.tr("Copy", "Chép");
+                    compact: true;
+                    enabled: TerminalUiState.has-active-tab;
+                    clicked => {
+                        root.sync-sel();
+                        TerminalUiState.copy-selection();
+                    }
+                }
+                FleetButton {
+                    horizontal-stretch: 1;
+                    label: "Ctrl+C";
+                    compact: true;
+                    enabled: root.can-type();
+                    clicked => { TerminalUiState.send-ctrl-c(); }
+                }
+                FleetButton {
+                    horizontal-stretch: 1;
+                    label: "Enter";
+                    compact: true;
+                    enabled: root.can-type();
+                    clicked => { TerminalUiState.send-enter(); }
+                }
+                FleetButton {
+                    horizontal-stretch: 1;
+                    label: ThemeTokens.tr("Text", "Văn bản");
+                    variant: TerminalUiState.show-screen-text ? "primary" : "secondary";
+                    compact: true;
+                    enabled: TerminalUiState.has-active-tab;
+                    clicked => { TerminalUiState.show-screen-text = !TerminalUiState.show-screen-text; }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    text: root.paste-text;
+                    placeholder-text: ThemeTokens.tr("Paste or send text...", "Dán hoặc gửi văn bản...");
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    enabled: root.can-type();
+                    edited(text) => { root.paste-text = text; }
+                    accepted(text) => {
+                        root.paste-text = text;
+                        TerminalUiState.send-paste(text);
+                        root.paste-text = "";
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    FleetButton {
+                        label: ThemeTokens.tr("Send", "Gửi");
+                        compact: true;
+                        enabled: root.can-type() && root.paste-text != "";
+                        clicked => {
+                            TerminalUiState.send-paste(root.paste-text);
+                            root.paste-text = "";
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // Bảo vệ bounds: index có thể cũ sau khi đóng tab hoặc đổi danh sách tab.
+    // Dark ConPTY ANSI Terminal Canvas
+    Rectangle {
+        vertical-stretch: root.stretch-canvas ? 1 : 0;
+        min-height: root.stretch-canvas ? 220px : 340px;
+        background: ThemeTokens.term-bg;
+        border-radius: ThemeTokens.r-card;
+        border-width: 1px;
+        border-color: ThemeTokens.border-strong;
+        clip: true;
+
+        changed width => {
+            TerminalUiState.columns = max(20, floor((self.width - 16px) / root.cell-w));
+        }
+        changed height => {
+            TerminalUiState.rows = max(3, floor((self.height - 16px) / root.cell-h));
+        }
+
+        // Cells background
+        for terminal-row[ri] in TerminalUiState.terminal-rows: Rectangle {
+            x: root.pad;
+            y: root.pad + ri * root.cell-h;
+            width: parent.width - 16px;
+            height: root.cell-h;
+
+            for cell[ci] in terminal-row.cells: Rectangle {
+                visible: !cell.continuation;
+                x: ci * root.cell-w;
+                y: 0px;
+                width: cell.wide ? root.cell-w * 2 : root.cell-w;
+                height: root.cell-h;
+                background: root.cell-fill(ri, ci, cell.content, cell.background);
+            }
+        }
+
+        // Cells text
+        for terminal-row[ri] in TerminalUiState.terminal-rows: Rectangle {
+            x: root.pad;
+            y: root.pad + ri * root.cell-h;
+            width: parent.width - 16px;
+            height: root.cell-h;
+
+            for cell[ci] in terminal-row.cells: Text {
+                visible: !cell.continuation;
+                x: ci * root.cell-w;
+                y: 0px;
+                width: cell.wide ? root.cell-w * 2 : root.cell-w;
+                height: root.cell-h;
+                text: cell.content;
+                color: root.cell-ink(ri, ci, cell.content, cell.foreground);
+                font-family: ThemeTokens.font-mono;
+                font-size: 14px;
+                font-weight: cell.bold ? 700 : 400;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+            }
+        }
+
+        // Cursor
+        if TerminalUiState.cursor-visible: Rectangle {
+            x: root.pad + TerminalUiState.cursor-col * root.cell-w;
+            y: root.pad + TerminalUiState.cursor-row * root.cell-h;
+            width: root.cell-w;
+            height: root.cell-h;
+            background: ThemeTokens.term-cursor;
+            opacity: 0.65;
+        }
+
+        input := FocusScope {
+            enabled: TerminalUiState.terminal-active;
+            key-pressed(event) => {
+                TerminalUiState.terminal-key(
+                    event.text,
+                    event.modifiers.control,
+                    event.modifiers.alt,
+                    event.modifiers.shift);
+                return accept;
+            }
+        }
+
+        select-touch := TouchArea {
+            mouse-cursor: text;
+            accessible-role: text;
+            accessible-label: ThemeTokens.tr("Terminal screen", "Màn hình terminal");
+
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.left) {
+                    if (event.kind == PointerEventKind.down) {
+                        root.sel-row = root.row-at(self.mouse-y);
+                        root.sel-col = root.col-at(self.mouse-x);
+                        root.head-row = root.sel-row;
+                        root.head-col = root.sel-col;
+                        root.dragging = true;
+                        input.focus();
+                    } else if (event.kind == PointerEventKind.up) {
+                        root.dragging = false;
+                        if (root.sel-row == root.head-row && root.sel-col == root.head-col) {
+                            root.sel-row = -1;
+                            root.sel-col = -1;
+                            root.head-row = -1;
+                            root.head-col = -1;
+                        }
+                    }
+                }
+                return EventResult.accept;
+            }
+            moved => {
+                if (root.dragging) {
+                    root.head-row = root.row-at(self.mouse-y);
+                    root.head-col = root.col-at(self.mouse-x);
+                }
+            }
+            scroll-event(event) => {
+                TerminalUiState.scroll-terminal(event.delta-y > 0px ? 3 : -3);
+                return EventResult.accept;
+            }
+        }
+    }
+
+    if TerminalUiState.show-screen-text: Rectangle {
+        vertical-stretch: 0;
+        height: 112px;
+        background: ThemeTokens.surface-2;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        border-radius: ThemeTokens.r-card;
+        clip: true;
+
+        ScrollView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: TerminalUiState.screen-text;
+                    color: ThemeTokens.ink;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    Text {
+        text: ThemeTokens.tr(
+            "Click the terminal to type · wheel scrolls scrollback · drag to select and Copy.",
+            "Bấm vào terminal để gõ · lăn chuột xem lịch sử · kéo chọn rồi bấm Chép.");
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        color: ThemeTokens.muted;
+        wrap: word-wrap;
+    }
+}
+
+component SessionKvRow inherits VerticalLayout {
+    in property <string> key-label;
+    in property <string> value-label: "—";
+    in property <bool> show-copy: false;
+    in property <bool> show-divider: true;
+    callback copy-clicked();
+
+    vertical-stretch: 0;
+    spacing: 0px;
+
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 8px;
+
+        Text {
+            text: root.key-label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 4px;
+            alignment: end;
+
+            Text {
+                text: root.value-label != "" ? root.value-label : "—";
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 500;
+                color: ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+
+            if root.show-copy: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 5px;
+                    background: copy-touch.has-hover ? ThemeTokens.surface-3 : transparent;
+
+                    NavVectorIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon-id: "copy";
+                        icon-size: 12px;
+                        icon-color: copy-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                    }
+
+                    copy-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: ThemeTokens.tr("Copy working directory", "Sao chép thư mục làm việc");
+                        clicked => { root.copy-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-divider: Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+}
+
+component SessionInfoCard inherits SurfaceCard {
+    in property <string> agent-label: "—";
+    in property <string> headline-label: "—";
+    in property <string> status-label: "—";
+
+    vertical-stretch: 0;
+
+    // Absorb pointer clicks when rendered as an overlay card
+    TouchArea {}
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 8px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            padding-bottom: 4px;
+            spacing: 8px;
+
+            Text {
+                text: ThemeTokens.tr("SESSION", "PHIÊN LÀM VIỆC");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.headline-label;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.35px;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        SessionKvRow {
+            key-label: "AGENT";
+            value-label: TerminalUiState.has-active-tab ? root.agent-label : "—";
+        }
+
+        SessionKvRow {
+            key-label: ThemeTokens.tr("WORKING DIR", "THƯ MỤC LÀM VIỆC");
+            value-label: TerminalUiState.has-active-tab ? TerminalUiState.session-cwd-label : "—";
+            show-copy: TerminalUiState.has-active-tab
+                && TerminalUiState.session-cwd-label != ""
+                && TerminalUiState.session-cwd-label != "—";
+            copy-clicked => { TerminalUiState.copy-cwd(); }
+        }
+
+        SessionKvRow {
+            key-label: "MODEL";
+            value-label: TerminalUiState.has-active-tab ? TerminalUiState.session-model-label : "—";
+        }
+
+        SessionKvRow {
+            key-label: ThemeTokens.tr("STARTED", "BẮT ĐẦU");
+            value-label: TerminalUiState.has-active-tab ? TerminalUiState.session-started-label : "—";
+        }
+
+        SessionKvRow {
+            key-label: ThemeTokens.tr("STATUS", "TRẠNG THÁI");
+            value-label: TerminalUiState.has-active-tab ? root.status-label : "—";
+            show-divider: false;
+        }
+    }
+}
+
+component SessionCommandsCard inherits SurfaceCard {
+    private property <string> copied-cmd;
+
+    vertical-stretch: 0;
+
+    // Absorb pointer clicks when rendered as an overlay card
+    TouchArea {}
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        Text {
+            text: ThemeTokens.tr("COMMANDS", "LỆNH THƯỜNG DÙNG");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: ThemeTokens.muted;
+        }
+
+        if TerminalUiState.command-hints.length == 0 && !TerminalUiState.has-active-tab: Text {
+            text: ThemeTokens.tr(
+                "Open a session to see CLI commands.",
+                "Mở phiên để xem các lệnh CLI.");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            wrap: word-wrap;
+        }
+
+        if TerminalUiState.command-hints.length == 0 && TerminalUiState.has-active-tab: Text {
+            text: ThemeTokens.tr(
+                "No command hints available.",
+                "Chưa có gợi ý lệnh cho phiên này.");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            wrap: word-wrap;
+        }
+
+        if TerminalUiState.command-hints.length > 0: VerticalLayout {
+            spacing: 0px;
+
+            for cmd[i] in TerminalUiState.command-hints: VerticalLayout {
+                spacing: 0px;
+
+                HorizontalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+
+                    Text {
+                        text: cmd;
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        color: ThemeTokens.ink;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: cmd-touch.has-hover ? ThemeTokens.surface-3 : transparent;
+
+                            NavVectorIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-id: root.copied-cmd == cmd ? "check" : "copy";
+                                icon-size: 13px;
+                                icon-color: root.copied-cmd == cmd
+                                    ? ThemeTokens.ok-ink
+                                    : (cmd-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+                            }
+
+                            cmd-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: ThemeTokens.tr("Copy ", "Sao chép ") + cmd;
+                                clicked => {
+                                    root.copied-cmd = cmd;
+                                    TerminalUiState.copy-command(cmd);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if i + 1 < TerminalUiState.command-hints.length: Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+            }
+        }
+    }
+}
+
+export component TerminalPanel inherits Rectangle {
+    in-out property <string> search-query;
+    in-out property <string> paste-text;
+
+    private property <int> active-tab-index: -1;
+    private property <int> tabs-count: TerminalUiState.tabs.length;
+    private property <bool> dir-picker-open: false;
+    private property <int> sel-row: -1;
+    private property <int> sel-col: -1;
+    private property <int> head-row: -1;
+    private property <int> head-col: -1;
+    private property <bool> dragging: false;
+
+    changed tabs-count => {
+        if (root.tabs-count == 0) {
+            root.active-tab-index = -1;
+            root.sel-row = -1;
+            root.sel-col = -1;
+            root.head-row = -1;
+            root.head-col = -1;
+            TerminalUiState.sel-has-range = false;
+            TerminalUiState.sel-start-row = -1;
+            TerminalUiState.sel-start-col = -1;
+            TerminalUiState.sel-end-row = -1;
+            TerminalUiState.sel-end-col = -1;
+        } else if (root.active-tab-index >= root.tabs-count) {
+            root.active-tab-index = -1;
+        }
+    }
+
+    pure function contains-text(haystack: string, needle: string) -> bool {
+        if (haystack == "" || needle == "") { return false; }
+        return haystack.replace-all(needle, "") != haystack;
+    }
+
     pure function active-index-valid() -> bool {
-        return root.active-tab-index >= 0 && root.active-tab-index < root.tabs.length;
+        return root.active-tab-index >= 0 && root.active-tab-index < TerminalUiState.tabs.length;
     }
 
     pure function active-tab-takeover() -> bool {
         if (!root.active-index-valid()) { return false; }
-        return root.tabs[root.active-tab-index].is-takeover;
+        return TerminalUiState.tabs[root.active-tab-index].is-takeover;
     }
 
-    pure function active-tab-title() -> string {
-        if (!root.active-index-valid()) { return ""; }
-        return root.tabs[root.active-tab-index].title;
+    pure function agent-display-name(id: string) -> string {
+        if (id == "codex") { return "Codex"; }
+        if (id == "qodercli") { return "Qoder"; }
+        if (id == "agy") { return "Antigravity CLI"; }
+        if (id == "opencode") { return "OpenCode"; }
+        if (id == "dsh") { return "DeepSeek Harness"; }
+        if (id == "fake") { return ThemeTokens.tr("Test agent", "Agent thử"); }
+        return id != "" ? id : "—";
     }
 
-    pure function plan-detail() -> string {
-        if (root.selected-plan-idx < 0 || root.selected-plan-idx >= root.plans.length) { return ""; }
-        let plan: PlanOption = root.plans[root.selected-plan-idx];
-        return plan.name + " · " + plan.base-branch;
+    pure function active-tab-agent-label() -> string {
+        if (!TerminalUiState.has-active-tab) { return "—"; }
+        if (root.active-index-valid()) {
+            let ag: string = TerminalUiState.tabs[root.active-tab-index].agent;
+            if (ag != "") { return root.agent-display-name(ag); }
+        }
+        return "—";
     }
 
-    pure function agent-availability(idx: int) -> bool {
-        if (idx < 0 || idx >= root.agents.length) { return false; }
-        return root.agents[idx].available;
+    pure function session-headline() -> string {
+        if (!TerminalUiState.has-active-tab) { return "—"; }
+        if (TerminalUiState.terminal-active) { return ThemeTokens.tr("Running", "Đang chạy"); }
+        return ThemeTokens.tr("Ended", "Đã kết thúc");
     }
 
-    pure function can-type() -> bool {
-        return root.has-active-tab && root.terminal-active;
+    pure function session-status-label() -> string {
+        if (!TerminalUiState.has-active-tab) { return "—"; }
+        if (TerminalUiState.terminal-status == "Đang mở phiên...") {
+            return ThemeTokens.tr("Connecting", "Đang kết nối");
+        }
+        if (root.contains-text(TerminalUiState.terminal-status, "Đã kết nối")) {
+            return ThemeTokens.tr("Connected", "Đã kết nối");
+        }
+        if (TerminalUiState.terminal-status == "Đã dừng phiên"
+            || root.contains-text(TerminalUiState.terminal-status, "Phiên đã kết thúc")) {
+            return ThemeTokens.tr("Ended", "Đã kết thúc");
+        }
+        return TerminalUiState.terminal-status != "" ? TerminalUiState.terminal-status : "—";
     }
 
-    // ------------------------------------------------------------------ dựng UI
+    pure function left-col-width() -> length {
+        if (ThemeTokens.viewport-width < 800px) {
+            return ThemeTokens.viewport-width - (ThemeTokens.is-compact ? 24px : 32px);
+        }
+        return ThemeTokens.viewport-width
+            - (ThemeTokens.viewport-width >= 960px ? ThemeTokens.rail-width : 0px)
+            - (TerminalUiState.side-collapsed ? 0px : 294px)
+            - 40px;
+    }
+
     background: transparent;
-    VerticalLayout {
-        spacing: ThemeTokens.sp-md;
 
-        // 1 · Tiêu đề + trạng thái tab hiện tại
+    // --------------------------------------------------- Desktop (>= 800px)
+    if ThemeTokens.viewport-width >= 800px: VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 14px;
+        padding-bottom: 16px;
+        spacing: 14px;
+
+        TerminalHeaderStrip {
+            tab-activated(idx) => { root.active-tab-index = idx; }
+        }
+
         HorizontalLayout {
-            spacing: ThemeTokens.sp-sm;
-            Text {
-                text: "Terminal";
-                color: ThemeTokens.ink;
-                font-size: ThemeTokens.font-h2;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-            if root.active-tab-title() != "" && !ThemeTokens.is-compact: Text {
-                text: root.active-tab-title();
-                color: ThemeTokens.muted;
-                font-size: ThemeTokens.font-sm;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; }
-            StatusPill {
-                glyph: root.terminal-active ? "●" : "○";
-                label: root.terminal-status;
-                tone: root.terminal-active ? "ok" : "plain";
-            }
-        }
-
-        // 2 · Cảnh báo khi tab đang mở là phiên takeover
-        if root.active-tab-takeover(): BannerAlert {
-            tone: "warn";
-            title: ThemeTokens.tr("Takeover session", "Phiên đang được tiếp quản (takeover)");
-            detail: ThemeTokens.tr(
-                "This tab is driven by another operator. Input typed here is still forwarded.",
-                "Tab này do một phiên khác điều khiển. Nội dung bạn gõ vẫn được gửi đi.");
-        }
-
-        // 3 · Tab bar: chấm trạng thái + tên + badge Takeover + nút đóng
-        Rectangle {
-            height: root.tabs.length > 0 ? 48px : 44px;
-            vertical-stretch: 0;
-            background: ThemeTokens.surface-2;
-            border-width: 1px;
-            border-color: ThemeTokens.border;
-            border-radius: ThemeTokens.r-card;
-
-            if root.tabs.length == 0: Text {
-                text: ThemeTokens.tr("No terminal tabs yet — open one below.", "Chưa có tab terminal nào — mở một tab ở dưới.");
-                color: ThemeTokens.muted;
-                font-size: ThemeTokens.font-sm;
-                vertical-alignment: center;
-                horizontal-alignment: center;
-            }
-
-            if root.tabs.length > 0: ScrollView {
-                x: 1px;
-                y: 1px;
-                width: parent.width - 2px;
-                height: parent.height - 2px;
-
-                HorizontalLayout {
-                    padding: 6px;
-                    spacing: 6px;
-                    alignment: start;
-
-                    for tabrow[i] in root.tabs: Rectangle {
-                        width: 208px;
-                        height: 32px;
-                        border-radius: ThemeTokens.r-control;
-                        border-width: tabrow.active ? 2px : 1px;
-                        border-color: tabrow.active
-                            ? ThemeTokens.accent
-                            : (tab-touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
-                        background: tabrow.active
-                            ? ThemeTokens.accent-soft
-                            : (tab-touch.has-hover ? ThemeTokens.surface-3 : ThemeTokens.surface);
-
-                        // Đồng bộ tab đang chọn để banner takeover biết tab nào đang mở.
-                        property <bool> is-active: tabrow.active;
-                        init => { if (self.is-active) { root.active-tab-index = i; } }
-                        changed is-active => { if (self.is-active) { root.active-tab-index = i; } }
-
-                        tab-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            accessible-role: tab;
-                            accessible-label: tabrow.title;
-                            accessible-action-default => { root.select-tab(tabrow.tab-id); }
-                            clicked => { root.select-tab(tabrow.tab-id); }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 4px;
-                            spacing: 6px;
-                            alignment: start;
-
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: root.tab-dot(tabrow.status);
-                            }
-                            Text {
-                                text: tabrow.title;
-                                color: ThemeTokens.ink;
-                                font-size: ThemeTokens.font-sm;
-                                font-weight: tabrow.active ? 600 : 500;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                            }
-                            if tabrow.is-takeover: StatusPill {
-                                glyph: "⤴";
-                                label: "Takeover";
-                                tone: "warn";
-                            }
-                            Rectangle {
-                                width: 22px;
-                                height: 22px;
-                                border-radius: 4px;
-                                background: close-touch.has-hover ? ThemeTokens.bad-soft : transparent;
-
-                                Text {
-                                    text: "×";
-                                    color: close-touch.has-hover ? ThemeTokens.bad-ink : ThemeTokens.muted;
-                                    font-size: ThemeTokens.font-sm;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-
-                                close-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    accessible-role: button;
-                                    accessible-label: ThemeTokens.tr("Close tab", "Đóng tab");
-                                    accessible-action-default => { root.close-tab(tabrow.tab-id); }
-                                    clicked => { root.close-tab(tabrow.tab-id); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4 · Launcher: chọn agent + đợt ngữ cảnh (tuỳ chọn) rồi mở tab mới
-        SurfaceCard {
-            VerticalLayout {
-                padding: ThemeTokens.is-compact ? 10px : 12px;
-                spacing: 8px;
-
-                if !ThemeTokens.is-compact: HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Agent";
-                        color: ThemeTokens.muted;
-                        font-size: ThemeTokens.font-xs;
-                        font-weight: 600;
-                        min-width: 84px;
-                        max-width: 84px;
-                        vertical-alignment: center;
-                    }
-                    TerminalAgentChips {
-                        horizontal-stretch: 1;
-                        agents: root.agents;
-                        selected-agent-idx: root.selected-agent-idx;
-                        select-agent(idx) => { root.select-agent(idx); }
-                    }
-                    FleetButton {
-                        label: ThemeTokens.tr("Open terminal tab", "Mở tab terminal");
-                        variant: "primary";
-                        enabled: root.agents.length > 0 && root.agent-availability(root.selected-agent-idx);
-                        clicked => { root.open-tab(); }
-                    }
-                }
-
-                if ThemeTokens.is-compact: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: "Agent";
-                            color: ThemeTokens.muted;
-                            font-size: ThemeTokens.font-xs;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        FleetButton {
-                            label: ThemeTokens.tr("Open tab", "Mở tab terminal");
-                            variant: "primary";
-                            compact: true;
-                            enabled: root.agents.length > 0 && root.agent-availability(root.selected-agent-idx);
-                            clicked => { root.open-tab(); }
-                        }
-                    }
-                    TerminalAgentChips {
-                        agents: root.agents;
-                        selected-agent-idx: root.selected-agent-idx;
-                        select-agent(idx) => { root.select-agent(idx); }
-                    }
-                }
-
-                if !ThemeTokens.is-compact: HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: ThemeTokens.tr("Context run", "Đợt ngữ cảnh");
-                        color: ThemeTokens.muted;
-                        font-size: ThemeTokens.font-xs;
-                        font-weight: 600;
-                        min-width: 84px;
-                        max-width: 84px;
-                        vertical-alignment: center;
-                    }
-                    TerminalPlanChips {
-                        horizontal-stretch: 1;
-                        plans: root.plans;
-                        selected-plan-idx: root.selected-plan-idx;
-                        select-plan(idx) => { root.select-plan(idx); }
-                    }
-                    if root.plan-detail() != "": Text {
-                        text: root.plan-detail();
-                        color: ThemeTokens.muted;
-                        font-size: ThemeTokens.font-xs;
-                        overflow: elide;
-                        min-width: 120px;
-                        max-width: 260px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if ThemeTokens.is-compact: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: ThemeTokens.tr("Context run", "Đợt ngữ cảnh");
-                            color: ThemeTokens.muted;
-                            font-size: ThemeTokens.font-xs;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        if root.plan-detail() != "": Text {
-                            text: root.plan-detail();
-                            color: ThemeTokens.muted;
-                            font-size: ThemeTokens.font-xs;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
-                    }
-                    TerminalPlanChips {
-                        plans: root.plans;
-                        selected-plan-idx: root.selected-plan-idx;
-                        select-plan(idx) => { root.select-plan(idx); }
-                    }
-                }
-            }
-        }
-
-        // 5 · Tìm kiếm scrollback
-        HorizontalLayout {
-            spacing: 6px;
-            search-line := LineEdit {
-                text: root.search-query;
-                placeholder-text: ThemeTokens.tr("Search scrollback", "Tìm trong scrollback");
-                horizontal-stretch: 1;
-                enabled: root.has-active-tab;
-                edited(text) => {
-                    root.search-query = text;
-                    root.search-changed(text);
-                }
-                accepted(text) => {
-                    root.search-query = text;
-                    root.search-changed(text);
-                    root.search-next();
-                }
-            }
-            if root.search-status != "": Text {
-                text: root.search-status;
-                color: ThemeTokens.muted;
-                font-size: ThemeTokens.font-xs;
-                overflow: elide;
-                max-width: ThemeTokens.is-compact ? 88px : 140px;
-                vertical-alignment: center;
-            }
-            FleetButton {
-                label: "‹";
-                compact: true;
-                enabled: root.has-active-tab;
-                accessible-role: button;
-                accessible-label: ThemeTokens.tr("Previous match", "Kết quả trước");
-                clicked => { root.search-prev(); }
-            }
-            FleetButton {
-                label: "›";
-                compact: true;
-                enabled: root.has-active-tab;
-                accessible-role: button;
-                accessible-label: ThemeTokens.tr("Next match", "Kết quả tiếp theo");
-                clicked => { root.search-next(); }
-            }
-        }
-
-        // 6 · Copy / paste / phím tắt / nội dung màn hình
-        if !ThemeTokens.is-compact: HorizontalLayout {
-            spacing: 6px;
-            TerminalPasteBar {
-                horizontal-stretch: 1;
-                paste-text <=> root.paste-text;
-                can-type: root.can-type();
-                send-paste(text) => { root.send-paste(text); }
-            }
-            TerminalActionButtons {
-                has-active-tab: root.has-active-tab;
-                can-type: root.can-type();
-                has-selection: root.has-selection();
-                show-screen-text <=> root.show-screen-text;
-                copy-selection => { root.copy-selection(); }
-                send-ctrl-c => { root.send-ctrl-c(); }
-                send-enter => { root.send-enter(); }
-            }
-        }
-
-        if ThemeTokens.is-compact: VerticalLayout {
-            spacing: 6px;
-            TerminalPasteBar {
-                paste-text <=> root.paste-text;
-                can-type: root.can-type();
-                send-paste(text) => { root.send-paste(text); }
-            }
-            TerminalActionButtons {
-                has-active-tab: root.has-active-tab;
-                can-type: root.can-type();
-                has-selection: root.has-selection();
-                show-screen-text <=> root.show-screen-text;
-                copy-selection => { root.copy-selection(); }
-                send-ctrl-c => { root.send-ctrl-c(); }
-                send-enter => { root.send-enter(); }
-            }
-        }
-
-        // 7 · Canvas tương tác (không có tab: empty state rõ ràng)
-        if !root.has-active-tab: Rectangle {
             vertical-stretch: 1;
-            min-height: 210px;
-            background: ThemeTokens.term-bg;
-            border-radius: ThemeTokens.r-card;
-            border-width: 1px;
-            border-color: ThemeTokens.border;
+            spacing: 14px;
 
-            EmptyState {
-                x: 16px;
-                y: 16px;
-                width: parent.width - 32px;
-                height: parent.height - 32px;
-                title: ThemeTokens.tr("No terminal session", "Chưa mở phiên terminal");
-                detail: root.terminal-status + ". " + ThemeTokens.tr(
-                    "Pick an agent above, or open the default session to start a CLI in the isolated workspace.",
-                    "Chọn agent ở trên, hoặc mở phiên mặc định để chạy CLI trong workspace riêng.");
-                action-label: ThemeTokens.tr("Open default session", "Mở phiên mặc định");
-                action-clicked => { root.open-tab(); }
-            }
-        }
-
-        if root.has-active-tab: Rectangle {
-            vertical-stretch: 1;
-            min-height: 210px;
-            background: ThemeTokens.term-bg;
-            border-radius: ThemeTokens.r-card;
-            border-width: 1px;
-            border-color: ThemeTokens.border-strong;
-            clip: true;
-
-            changed width => {
-                root.columns = max(20, floor((self.width - 16px) / root.cell-w));
-            }
-            changed height => {
-                root.rows = max(3, floor((self.height - 16px) / root.cell-h));
-            }
-
-            // 7a · Lớp nền từng ô (giữ ô continuation để vùng chọn phủ trọn ký tự rộng)
-            for terminal-row[ri] in root.terminal-rows: Rectangle {
-                x: root.pad;
-                y: root.pad + ri * root.cell-h;
-                width: parent.width - 16px;
-                height: root.cell-h;
-
-                for cell[ci] in terminal-row.cells: Rectangle {
-                    visible: !cell.continuation;
-                    x: ci * root.cell-w;
-                    y: 0px;
-                    width: cell.wide ? root.cell-w * 2 : root.cell-w;
-                    height: root.cell-h;
-                    background: root.cell-fill(ri, ci, cell.content, cell.background);
-                }
-            }
-
-            // 7b · Lớp chữ (monospace, giữ đúng màu ANSI khi ô không bị highlight)
-            for terminal-row[ri] in root.terminal-rows: Rectangle {
-                x: root.pad;
-                y: root.pad + ri * root.cell-h;
-                width: parent.width - 16px;
-                height: root.cell-h;
-
-                for cell[ci] in terminal-row.cells: Text {
-                    visible: !cell.continuation;
-                    x: ci * root.cell-w;
-                    y: 0px;
-                    width: cell.wide ? root.cell-w * 2 : root.cell-w;
-                    height: root.cell-h;
-                    text: cell.content;
-                    color: root.cell-ink(ri, ci, cell.content, cell.foreground);
-                    font-family: "Consolas";
-                    font-size: 14px;
-                    font-weight: cell.bold ? 700 : 400;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                }
-            }
-
-            // 7c · Con trỏ
-            if root.cursor-visible: Rectangle {
-                x: root.pad + root.cursor-col * root.cell-w;
-                y: root.pad + root.cursor-row * root.cell-h;
-                width: root.cell-w;
-                height: root.cell-h;
-                background: ThemeTokens.term-cursor;
-                opacity: 0.65;
-            }
-
-            input := FocusScope {
-                enabled: root.terminal-active;
-                key-pressed(event) => {
-                    root.terminal-key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
-                    return accept;
-                }
-            }
-
-            select-touch := TouchArea {
-                mouse-cursor: text;
-                accessible-role: text;
-                accessible-label: ThemeTokens.tr("Terminal screen", "Màn hình terminal");
-
-                pointer-event(event) => {
-                    if (event.button == PointerEventButton.left) {
-                        if (event.kind == PointerEventKind.down) {
-                            root.sel-row = root.row-at(self.mouse-y);
-                            root.sel-col = root.col-at(self.mouse-x);
-                            root.head-row = root.sel-row;
-                            root.head-col = root.sel-col;
-                            root.dragging = true;
-                            input.focus();
-                        } else if (event.kind == PointerEventKind.up) {
-                            root.dragging = false;
-                            if (root.sel-row == root.head-row && root.sel-col == root.head-col) {
-                                root.sel-row = -1;
-                                root.sel-col = -1;
-                                root.head-row = -1;
-                                root.head-col = -1;
-                            }
-                        }
-                    }
-                    return EventResult.accept;
-                }
-                moved => {
-                    if (root.dragging) {
-                        root.head-row = root.row-at(self.mouse-y);
-                        root.head-col = root.col-at(self.mouse-x);
-                    }
-                }
-                scroll-event(event) => {
-                    root.scroll-terminal(event.delta-y > 0px ? 3 : -3);
-                    return EventResult.accept;
-                }
-            }
-        }
-
-        // 8 · Bảng "nội dung màn hình" (đối chiếu / copy nhanh)
-        if root.show-screen-text && root.has-active-tab: Rectangle {
-            height: 132px;
-            background: ThemeTokens.surface-2;
-            border-width: 1px;
-            border-color: ThemeTokens.border;
-            border-radius: ThemeTokens.r-card;
-            clip: true;
-
-            ScrollView {
-                x: 1px;
-                y: 1px;
-                width: parent.width - 2px;
-                height: parent.height - 2px;
+            // Left column (`1fr`)
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                background: transparent;
 
                 VerticalLayout {
-                    padding: 8px;
-                    Text {
-                        text: root.screen-text;
-                        color: ThemeTokens.ink;
-                        font-family: "Consolas";
-                        font-size: ThemeTokens.font-xs;
-                        wrap: word-wrap;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 12px;
+
+                    if root.active-tab-takeover(): BannerAlert {
+                        tone: "warn";
+                        title: ThemeTokens.tr("Takeover session", "Phiên đang được tiếp quản (takeover)");
+                        detail: ThemeTokens.tr(
+                            "This tab is driven by another operator. Input typed here is still forwarded.",
+                            "Tab này do một phiên khác điều khiển. Nội dung bạn gõ vẫn được gửi đi.");
+                    }
+
+                    if TerminalUiState.tabs.length == 0: SessionLauncherCard {
+                        available-width: root.left-col-width();
+                        dir-picker-open <=> root.dir-picker-open;
+                    }
+
+                    if TerminalUiState.tabs.length == 0: Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+                    }
+
+                    if TerminalUiState.tabs.length > 0: TerminalCanvasSection {
+                        available-width: root.left-col-width();
+                        vertical-stretch: 1;
+                        stretch-canvas: true;
+                        search-query <=> root.search-query;
+                        paste-text <=> root.paste-text;
+                        sel-row <=> root.sel-row;
+                        sel-col <=> root.sel-col;
+                        head-row <=> root.head-row;
+                        head-col <=> root.head-col;
+                        dragging <=> root.dragging;
+                    }
+                }
+
+                // Dismissible session launcher overlay when tabs already exist (does not squeeze terminal row count)
+                if TerminalUiState.tabs.length > 0 && TerminalUiState.picker-open: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    background: #0F172A4D;
+                    border-radius: ThemeTokens.r-card;
+
+                    TouchArea {
+                        clicked => {
+                            root.dir-picker-open = false;
+                            TerminalUiState.picker-open = false;
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding: 12px;
+                        alignment: start;
+
+                        SessionLauncherCard {
+                            available-width: root.left-col-width() - 24px;
+                            show-close: true;
+                            dir-picker-open <=> root.dir-picker-open;
+                            close-clicked => {
+                                root.dir-picker-open = false;
+                                TerminalUiState.picker-open = false;
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // 9 · Gợi ý phím tắt
-        Text {
-            text: ThemeTokens.tr(
-                "Click the screen to type · wheel scrolls history · Ctrl+C interrupts · selection is copied with “Copy selection”.",
-                "Bấm vào màn hình để gõ · lăn chuột xem lịch sử · Ctrl+C ngắt tiến trình · vùng chọn được copy bằng “Copy chọn”.");
-            color: ThemeTokens.muted;
-            font-size: ThemeTokens.font-xs;
-            wrap: word-wrap;
+            // Right column (`280px`, collapsible)
+            if !TerminalUiState.side-collapsed: side-scroll := ScrollView {
+                width: 280px;
+                horizontal-stretch: 0;
+
+                VerticalLayout {
+                    width: side-scroll.visible-width > 0px ? side-scroll.visible-width : 280px;
+                    alignment: start;
+                    spacing: 12px;
+
+                    SessionInfoCard {
+                        agent-label: root.active-tab-agent-label();
+                        headline-label: root.session-headline();
+                        status-label: root.session-status-label();
+                    }
+
+                    SessionCommandsCard {}
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------- Narrow (< 800px)
+    if ThemeTokens.viewport-width < 800px: narrow-scroll := ScrollView {
+        VerticalLayout {
+            width: narrow-scroll.visible-width > 0px ? narrow-scroll.visible-width : root.width;
+            alignment: start;
+            padding: ThemeTokens.is-compact ? 12px : 16px;
+            spacing: 12px;
+
+            TerminalHeaderStrip {
+                tab-activated(idx) => { root.active-tab-index = idx; }
+            }
+
+            if root.active-tab-takeover(): BannerAlert {
+                tone: "warn";
+                title: ThemeTokens.tr("Takeover session", "Phiên đang được tiếp quản (takeover)");
+                detail: ThemeTokens.tr(
+                    "This tab is driven by another operator. Input typed here is still forwarded.",
+                    "Tab này do một phiên khác điều khiển. Nội dung bạn gõ vẫn được gửi đi.");
+            }
+
+            if TerminalUiState.tabs.length == 0 || TerminalUiState.picker-open: SessionLauncherCard {
+                available-width: root.left-col-width();
+                show-close: TerminalUiState.tabs.length > 0;
+                dir-picker-open <=> root.dir-picker-open;
+                close-clicked => {
+                    root.dir-picker-open = false;
+                    TerminalUiState.picker-open = false;
+                }
+            }
+
+            if TerminalUiState.tabs.length > 0: TerminalCanvasSection {
+                available-width: root.left-col-width();
+                vertical-stretch: 0;
+                stretch-canvas: false;
+                search-query <=> root.search-query;
+                paste-text <=> root.paste-text;
+                sel-row <=> root.sel-row;
+                sel-col <=> root.sel-col;
+                head-row <=> root.head-row;
+                head-col <=> root.head-col;
+                dragging <=> root.dragging;
+            }
+
+            if !TerminalUiState.side-collapsed: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 12px;
+
+                SessionInfoCard {
+                    agent-label: root.active-tab-agent-label();
+                    headline-label: root.session-headline();
+                    status-label: root.session-status-label();
+                }
+
+                SessionCommandsCard {}
+            }
         }
     }
 }

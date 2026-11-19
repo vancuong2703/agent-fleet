@@ -1,0 +1,2698 @@
+// Evaluate (model ranking, prices, bench scores & speed) — Calm Workspace layout.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { EvalModelRow, BenchScoreRow, EvalSpeedBarRow } from "types.slint";
+import {
+    SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState,
+    AgentLogoBadge, CalmPageHeader, ExpandToggleButton,
+} from "widgets.slint";
+import { NavVectorIcon, CircleCloseButton } from "sidebar.slint";
+import { EvalState } from "state/eval_state.slint";
+import { ShellState } from "state/shell_state.slint";
+
+component FieldLabel inherits Text {
+    font-family: ThemeTokens.font-sans;
+    font-size: ThemeTokens.font-xs;
+    font-weight: 600;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component MetaText inherits Text {
+    font-family: ThemeTokens.font-sans;
+    font-size: ThemeTokens.font-xs;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component MetricCell inherits VerticalLayout {
+    in property <string> caption;
+    in property <string> value;
+    in property <bool> strong: false;
+
+    spacing: 2px;
+    FieldLabel {
+        text: root.caption;
+        font-size: ThemeTokens.font-xs;
+        overflow: elide;
+    }
+    Text {
+        text: root.value == "" ? "—" : root.value;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-sm;
+        font-weight: root.strong && root.value != "" && root.value != "—" ? 700 : 500;
+        color: root.value == "" || root.value == "—" ? ThemeTokens.muted : ThemeTokens.ink;
+        overflow: elide;
+    }
+}
+
+component LabeledInput inherits VerticalLayout {
+    in property <string> caption;
+    in property <string> text;
+    in property <string> placeholder;
+    callback edited(string);
+
+    min-width: 0px;
+    spacing: 2px;
+    FieldLabel {
+        text: root.caption;
+        overflow: elide;
+    }
+    LineEdit {
+        text: root.text;
+        placeholder-text: root.placeholder;
+        edited(v) => { root.edited(v); }
+    }
+}
+
+component EvalModelIdentityCell inherits HorizontalLayout {
+    in property <EvalModelRow> item;
+    in property <length> title-size: 14px;
+
+    pure function agent-display(agent: string) -> string {
+        if (agent == "codex") { return "Codex"; }
+        if (agent == "qodercli") { return "Qoder"; }
+        if (agent == "agy") { return "Antigravity"; }
+        if (agent == "opencode") { return "OpenCode"; }
+        if (agent == "dsh") { return "DSH"; }
+        if (agent == "claude") { return "Claude"; }
+        if (agent == "fake") { return ThemeTokens.tr("Test agent", "Agent thử"); }
+        if (agent == "") { return ThemeTokens.tr("Bench only", "Chỉ bench"); }
+        return agent;
+    }
+
+    pure function runs-text(n: int) -> string {
+        if (n <= 0) { return ""; }
+        if (ThemeTokens.english) {
+            return n == 1 ? "1 run" : "\{n} runs";
+        }
+        return "\{n} lượt";
+    }
+
+    property <string> meta-line: root.agent-display(root.item.agent)
+        + (root.item.provider != "" ? " · " + root.item.provider : "")
+        + (root.item.runs > 0 ? " · " + root.runs-text(root.item.runs) : "");
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    spacing: 8px;
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+
+        if root.item.agent != "": AgentLogoBadge {
+            agent: root.item.agent;
+            small: true;
+        }
+        if root.item.agent == "": StatusPill {
+            label: ThemeTokens.tr("Bench", "Bench");
+            tone: "plain";
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.item.model;
+            font-family: ThemeTokens.font-sans;
+            font-size: root.title-size;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+        Text {
+            text: root.meta-line;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+    }
+}
+
+component WindowPillSegment inherits Rectangle {
+    in property <int> days;
+    in property <bool> active;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 28px;
+    min-width: seg-txt.preferred-width + 22px;
+    border-radius: 999px;
+    border-width: root.active ? 1px : 0px;
+    border-color: ThemeTokens.border;
+    background: root.active
+        ? ThemeTokens.surface
+        : (seg-touch.has-hover ? ThemeTokens.surface-3 : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    seg-txt := Text {
+        text: ThemeTokens.tr("\{root.days} DAYS", "\{root.days} NGÀY");
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: root.active ? 700 : 600;
+        letter-spacing: 0.3px;
+        color: root.active
+            ? ThemeTokens.accent
+            : (seg-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    seg-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: seg-txt.text;
+        accessible-checked: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WindowSegmentedBar inherits Rectangle {
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 34px;
+    border-radius: 999px;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    background: ThemeTokens.surface-2;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+
+        WindowPillSegment {
+            days: 7;
+            active: EvalState.days == 7;
+            clicked => {
+                EvalState.days = 7;
+                EvalState.filters-changed(7, EvalState.show-all);
+            }
+        }
+        WindowPillSegment {
+            days: 30;
+            active: EvalState.days == 30;
+            clicked => {
+                EvalState.days = 30;
+                EvalState.filters-changed(30, EvalState.show-all);
+            }
+        }
+        WindowPillSegment {
+            days: 90;
+            active: EvalState.days == 90;
+            clicked => {
+                EvalState.days = 90;
+                EvalState.filters-changed(90, EvalState.show-all);
+            }
+        }
+    }
+}
+
+component CategoryFilterButton inherits Rectangle {
+    in property <bool> menu-open: false;
+    callback clicked();
+
+    property <string> current-label: (EvalState.category-filter == "" || EvalState.category-filter == "all")
+        ? ThemeTokens.tr("All categories", "Mọi danh mục")
+        : EvalState.category-filter;
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 34px;
+    min-width: cat-row.preferred-width;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.menu-open
+        ? ThemeTokens.accent
+        : (cat-touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+    background: root.menu-open
+        ? ThemeTokens.accent-soft
+        : (cat-touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface);
+    animate background { duration: ThemeTokens.anim-duration; }
+    animate border-color { duration: ThemeTokens.anim-duration; }
+
+    cat-row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: center;
+
+        Text {
+            text: root.current-label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            color: root.menu-open ? ThemeTokens.accent : ThemeTokens.ink;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: root.menu-open ? ThemeTokens.accent : ThemeTokens.muted;
+                stroke-width: 2px;
+                fill: transparent;
+                commands: "M6 9 L12 15 L18 9";
+            }
+        }
+    }
+
+    cat-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.current-label;
+        clicked => { root.clicked(); }
+    }
+}
+
+component RankBadgeCell inherits VerticalLayout {
+    in property <EvalModelRow> item;
+
+    width: 96px;
+    horizontal-stretch: 0;
+    alignment: center;
+
+    property <bool> is-official: !root.item.provisional && root.item.rank-label != "" && root.item.rank-label != "—";
+    property <string> rank-text: root.item.rank-label == "#1"
+        ? "1"
+        : (root.item.rank-label == "#2"
+            ? "2"
+            : (root.item.rank-label == "#3" ? "3" : root.item.rank-label));
+
+    if root.is-official: HorizontalLayout {
+        alignment: end;
+
+        Rectangle {
+            min-width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            border-width: 1px;
+            border-color: root.item.rank-label == "#1"
+                ? #F59E0B85
+                : (root.item.rank-label == "#2"
+                    ? #94A3B88C
+                    : (root.item.rank-label == "#3" ? #B453096B : ThemeTokens.border));
+            background: root.item.rank-label == "#1"
+                ? #F59E0B2E
+                : (root.item.rank-label == "#2"
+                    ? #94A3B833
+                    : (root.item.rank-label == "#3" ? #D9770624 : ThemeTokens.surface-2));
+
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                alignment: center;
+                Text {
+                    text: root.rank-text;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: root.item.rank-label == "#1"
+                        ? (ThemeTokens.dark ? #FBBF24 : #B45309)
+                        : (root.item.rank-label == "#2"
+                            ? ThemeTokens.ink
+                            : (root.item.rank-label == "#3"
+                                ? (ThemeTokens.dark ? #FDBA74 : #9A3412)
+                                : ThemeTokens.muted));
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if !root.is-official: HorizontalLayout {
+        alignment: end;
+
+        Rectangle {
+            height: 22px;
+            border-radius: 999px;
+            border-width: 1px;
+            border-color: ThemeTokens.warn-border;
+            background: ThemeTokens.warn-soft;
+
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                alignment: center;
+                Text {
+                    text: ThemeTokens.tr("PROVISIONAL", "TẠM THỜI");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.warn-ink;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component SortableColHeader inherits Rectangle {
+    in property <string> col-id;
+    in property <string> label;
+    in property <bool> align-right: true;
+    in property <bool> wrap-text: false;
+
+    property <bool> is-active: EvalState.sort-by == root.col-id;
+    property <string> arrow: root.is-active ? (EvalState.sort-desc ? " ↓" : " ↑") : "";
+
+    vertical-stretch: 0;
+    min-height: 24px;
+    border-radius: 5px;
+    background: sort-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+
+    Text {
+        width: 100%;
+        text: root.label + root.arrow;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: root.is-active ? 700 : 600;
+        color: root.is-active
+            ? ThemeTokens.accent
+            : (sort-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+        horizontal-alignment: root.align-right ? right : left;
+        vertical-alignment: center;
+        wrap: root.wrap-text ? word-wrap : no-wrap;
+        overflow: root.wrap-text ? clip : elide;
+    }
+
+    sort-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => { EvalState.toggle-sort(root.col-id); }
+    }
+}
+
+component EvalTableHeaderRow inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: 0px;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 2px;
+        padding-bottom: 6px;
+        spacing: 5px;
+
+        SortableColHeader {
+            width: 96px;
+            horizontal-stretch: 0;
+            col-id: "rank";
+            label: "#";
+        }
+        SortableColHeader {
+            horizontal-stretch: 1;
+            min-width: 150px;
+            align-right: false;
+            col-id: "model";
+            label: ThemeTokens.tr("Agent / model", "Agent / model");
+        }
+        SortableColHeader {
+            width: 50px;
+            horizontal-stretch: 0;
+            col-id: "score";
+            label: ThemeTokens.tr("Score", "Điểm");
+        }
+        SortableColHeader {
+            width: 50px;
+            horizontal-stretch: 0;
+            col-id: "defects";
+            label: ThemeTokens.tr("Defects", "Lỗi");
+        }
+        SortableColHeader {
+            width: 60px;
+            horizontal-stretch: 0;
+            col-id: "success";
+            label: ThemeTokens.tr("Success", "T.công");
+        }
+        SortableColHeader {
+            width: 78px;
+            horizontal-stretch: 0;
+            col-id: "speed";
+            label: "tok/s";
+        }
+        SortableColHeader {
+            width: 62px;
+            horizontal-stretch: 0;
+            col-id: "tokens";
+            label: ThemeTokens.tr("Tokens", "Token");
+        }
+        SortableColHeader {
+            width: 104px;
+            horizontal-stretch: 0;
+            col-id: "cost";
+            label: ThemeTokens.tr("Cost", "Chi phí");
+        }
+        SortableColHeader {
+            width: 92px;
+            horizontal-stretch: 0;
+            wrap-text: true;
+            col-id: "equiv";
+            label: ThemeTokens.tr("API equiv.", "TĐ API");
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+}
+
+component EvalTableDataRow inherits Rectangle {
+    in property <EvalModelRow> item;
+    in property <bool> selected: false;
+    callback row-clicked();
+    callback edit-price-clicked();
+
+    property <string> tps-val: root.item.out-tps-label != "" ? root.item.out-tps-label : root.item.speed-label;
+    property <bool> has-tps: root.tps-val != "" && root.tps-val != "—";
+    property <string> score-val: root.item.user-score-label != "" ? root.item.user-score-label : "—";
+    property <string> defects-val: root.item.defects-label != "" ? root.item.defects-label : "—";
+    property <string> success-val: root.item.success-label != "" ? root.item.success-label : "—";
+    property <string> tokens-val: root.item.tokens-label != "" ? root.item.tokens-label : "—";
+    property <string> cost-val: root.item.cost-label != "" ? root.item.cost-label : "—";
+    property <string> equiv-val: root.item.equiv-cost-label != "" ? root.item.equiv-cost-label : "—";
+
+    vertical-stretch: 0;
+    background: root.selected
+        ? ThemeTokens.accent-soft
+        : (row-touch.has-hover ? ThemeTokens.surface-2 : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    row-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.item.model;
+        clicked => { root.row-clicked(); }
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 5px;
+
+            // 1 · #
+            RankBadgeCell { item: root.item; }
+
+            // 2 · Agent / model
+            EvalModelIdentityCell {
+                min-width: 150px;
+                item: root.item;
+            }
+
+            // 3 · Score (self-rated userScore)
+            VerticalLayout {
+                width: 50px;
+                horizontal-stretch: 0;
+                alignment: center;
+                Text {
+                    text: root.score-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.score-val != "—" ? 700 : 500;
+                    color: root.score-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            // 4 · Defects
+            VerticalLayout {
+                width: 50px;
+                horizontal-stretch: 0;
+                alignment: center;
+                Text {
+                    text: root.defects-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.defects-val != "—" ? 700 : 500;
+                    color: root.defects-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            // 5 · Success
+            VerticalLayout {
+                width: 60px;
+                horizontal-stretch: 0;
+                alignment: center;
+                Text {
+                    text: root.success-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.success-val != "—" ? 600 : 500;
+                    color: root.success-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            // 6 · tok/s
+            VerticalLayout {
+                width: 78px;
+                horizontal-stretch: 0;
+                alignment: center;
+
+                if root.has-tps: HorizontalLayout {
+                    alignment: end;
+                    spacing: 2px;
+                    Text {
+                        text: root.tps-val;
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-sm;
+                        font-weight: root.item.provisional ? 500 : 700;
+                        color: root.item.provisional ? ThemeTokens.muted : ThemeTokens.ink;
+                        vertical-alignment: bottom;
+                    }
+                    Text {
+                        text: "tok/s";
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 500;
+                        color: ThemeTokens.muted;
+                        vertical-alignment: bottom;
+                    }
+                }
+                if !root.has-tps: Text {
+                    text: "—";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                }
+            }
+
+            // 7 · Tokens
+            VerticalLayout {
+                width: 62px;
+                horizontal-stretch: 0;
+                alignment: center;
+                Text {
+                    text: root.tokens-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.tokens-val != "—" ? 600 : 500;
+                    color: root.tokens-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            // 8 · Cost
+            VerticalLayout {
+                width: 104px;
+                horizontal-stretch: 0;
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: root.cost-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.cost-val != "—" ? 600 : 500;
+                    color: root.cost-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+                if root.item.coverage-label != "": Text {
+                    text: root.item.coverage-label;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+                if root.cost-val == "—": HorizontalLayout {
+                    alignment: end;
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 999px;
+                        border-width: 1px;
+                        border-color: price-touch.has-hover ? ThemeTokens.accent : ThemeTokens.border;
+                        background: price-touch.has-hover ? ThemeTokens.accent-soft : ThemeTokens.surface-2;
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: (root.item.input-price != "" || root.item.output-price != "")
+                                    ? ThemeTokens.tr("Edit price", "Sửa giá")
+                                    : ThemeTokens.tr("Set price", "Đặt giá");
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 600;
+                                color: ThemeTokens.accent;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        price-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: ThemeTokens.tr("Edit price", "Sửa giá");
+                            clicked => { root.edit-price-clicked(); }
+                        }
+                    }
+                }
+            }
+
+            // 9 · API equivalent
+            VerticalLayout {
+                width: 92px;
+                horizontal-stretch: 0;
+                alignment: center;
+                Text {
+                    text: root.equiv-val;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: root.equiv-val != "—" ? 600 : 500;
+                    color: root.equiv-val != "—" ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.border;
+        }
+    }
+}
+
+component EvalCompactRowCard inherits Rectangle {
+    in property <EvalModelRow> item;
+    in property <bool> selected: false;
+    callback row-clicked();
+    callback edit-price-clicked();
+
+    property <string> tps-val: root.item.out-tps-label != "" ? root.item.out-tps-label : root.item.speed-label;
+
+    vertical-stretch: 0;
+    background: root.selected ? ThemeTokens.accent-soft : transparent;
+
+    compact-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.row-clicked(); }
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        VerticalLayout {
+            padding-top: 10px;
+            padding-bottom: 10px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                EvalModelIdentityCell {
+                    title-size: ThemeTokens.font-body;
+                    item: root.item;
+                }
+
+                RankBadgeCell {
+                    item: root.item;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Score", "Điểm"); value: root.item.user-score-label; strong: true; }
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Defects", "Lỗi"); value: root.item.defects-label; strong: true; }
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Success", "T.công"); value: root.item.success-label; strong: true; }
+                MetricCell {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    caption: "tok/s";
+                    value: root.tps-val != "" && root.tps-val != "—" ? root.tps-val + " tok/s" : "—";
+                    strong: !root.item.provisional;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Tokens", "Token"); value: root.item.tokens-label; }
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Cost", "Chi phí"); value: root.item.cost-label; }
+                MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("API equiv.", "TĐ API"); value: root.item.equiv-cost-label; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: end;
+                    if root.item.cost-label == "—" || root.item.cost-label == "": FleetButton {
+                        label: ThemeTokens.tr("Set price", "Đặt giá");
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { root.edit-price-clicked(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.border;
+        }
+    }
+}
+
+component EvalRankingCard inherits SurfaceCard {
+    vertical-stretch: ThemeTokens.is-desktop-fit ? 1 : 0;
+    min-height: 0px;
+
+    in-out property <bool> expanded: ShellState.demo-expanded;
+    private property <bool> watch-demo-expanded: ShellState.demo-expanded;
+    changed watch-demo-expanded => {
+        root.expanded = root.watch-demo-expanded;
+    }
+
+    property <bool> fits-without-hscroll: (ThemeTokens.viewport-width >= 1320px)
+        || (ThemeTokens.viewport-width < 900px);
+
+    function select-or-toggle(item: EvalModelRow, idx: int) {
+        if (EvalState.selected-eval-id == item.id) {
+            EvalState.selected-eval-id = "";
+            EvalState.selected-eval-idx = -1;
+            EvalState.select-eval-row("");
+        } else {
+            EvalState.selected-eval-id = item.id;
+            EvalState.selected-eval-idx = idx;
+            EvalState.edit-price-model = item.price-key != "" ? item.price-key : item.model;
+            EvalState.edit-price-input = item.input-price;
+            EvalState.edit-price-cached = item.cached-price;
+            EvalState.edit-price-output = item.output-price;
+            EvalState.edit-price-billing = item.billing != "" ? item.billing : "api";
+            EvalState.select-eval-row(item.id);
+        }
+    }
+
+    function open-row-price(item: EvalModelRow, idx: int) {
+        EvalState.selected-eval-id = item.id;
+        EvalState.selected-eval-idx = idx;
+        EvalState.edit-price-model = item.price-key != "" ? item.price-key : item.model;
+        EvalState.edit-price-input = item.input-price;
+        EvalState.edit-price-cached = item.cached-price;
+        EvalState.edit-price-output = item.output-price;
+        EvalState.edit-price-billing = item.billing != "" ? item.billing : "api";
+        EvalState.price-editor-open = true;
+        EvalState.bench-editor-open = false;
+    }
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 10px;
+
+        // Card header: MODEL RANKING + N MODELS + ExpandToggleButton (when > 8 rows)
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 10px;
+
+            Text {
+                text: ThemeTokens.tr("MODEL RANKING", "BẢNG XẾP HẠNG MODEL");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                letter-spacing: 0.45px;
+                color: ThemeTokens.ink;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: EvalState.eval-rows.length + " " + ThemeTokens.tr("MODELS", "MODEL");
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 600;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+            }
+
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+
+            if EvalState.eval-rows.length > 8: ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr(
+                    "Show all (" + EvalState.eval-rows.length + ")",
+                    "Xem tất cả (" + EvalState.eval-rows.length + ")");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+
+        // Loading state
+        if EvalState.loading && EvalState.eval-rows.length == 0: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            for _ in [0, 1, 2]: Rectangle {
+                height: 42px;
+                border-radius: 8px;
+                background: ThemeTokens.surface-2;
+            }
+        }
+
+        // Empty state
+        if !EvalState.loading && EvalState.eval-rows.length == 0: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            Text {
+                text: ThemeTokens.tr("No evaluation data yet", "Chưa có dữ liệu đánh giá");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-body;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+            }
+            MetaText {
+                text: ThemeTokens.tr(
+                    "Run a job, review it, then score it as the leader. Bench scores can be added by hand or imported.",
+                    "Chạy một job, review rồi chấm điểm bằng leader. Điểm bench có thể thêm tay hoặc nhập hàng loạt.");
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                ChipOption {
+                    label: ThemeTokens.tr("Show unused models", "Hiện cả model chưa dùng");
+                    active: EvalState.show-all;
+                    clicked => {
+                        EvalState.show-all = !EvalState.show-all;
+                        EvalState.filters-changed(EvalState.days, EvalState.show-all);
+                    }
+                }
+                FleetButton {
+                    label: ThemeTokens.tr("Add score", "Thêm điểm");
+                    variant: "secondary";
+                    compact: true;
+                    clicked => {
+                        EvalState.bench-editor-open = true;
+                        EvalState.price-editor-open = false;
+                    }
+                }
+                FleetButton {
+                    label: ThemeTokens.tr("Edit prices", "Sửa giá");
+                    variant: "secondary";
+                    compact: true;
+                    clicked => {
+                        EvalState.price-editor-open = true;
+                        EvalState.bench-editor-open = false;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // Desktop 9-column table — Collapsed (<= 8 rows, zero vertical scroll)
+        if EvalState.eval-rows.length > 0 && ThemeTokens.viewport-width >= 900px && root.fits-without-hscroll && !root.expanded: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+
+            EvalTableHeaderRow {}
+
+            for item[i] in EvalState.eval-rows: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 0px;
+                if i < 8: EvalTableDataRow {
+                    item: item;
+                    selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                    row-clicked => { root.select-or-toggle(item, i); }
+                    edit-price-clicked => { root.open-row-price(item, i); }
+                }
+            }
+        }
+
+        // Desktop 9-column table — Expanded (bounded ScrollView inside card)
+        if EvalState.eval-rows.length > 0 && ThemeTokens.viewport-width >= 900px && root.fits-without-hscroll && root.expanded: VerticalLayout {
+            vertical-stretch: ThemeTokens.is-desktop-fit ? 1 : 0;
+            min-height: 0px;
+            spacing: 0px;
+
+            EvalTableHeaderRow {}
+
+            if ThemeTokens.is-desktop-fit: table-vscroll-fit := ScrollView {
+                vertical-stretch: 1;
+                min-height: 120px;
+
+                VerticalLayout {
+                    width: table-vscroll-fit.visible-width > 0px ? table-vscroll-fit.visible-width : 1px;
+                    spacing: 0px;
+
+                    for item[i] in EvalState.eval-rows: EvalTableDataRow {
+                        item: item;
+                        selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                        row-clicked => { root.select-or-toggle(item, i); }
+                        edit-price-clicked => { root.open-row-price(item, i); }
+                    }
+                }
+            }
+
+            if !ThemeTokens.is-desktop-fit: table-vscroll-flow := ScrollView {
+                vertical-stretch: 0;
+                height: Math.min(table-flow-inner.preferred-height + 4px, 460px);
+
+                table-flow-inner := VerticalLayout {
+                    width: table-vscroll-flow.visible-width > 0px ? table-vscroll-flow.visible-width : 1px;
+                    spacing: 0px;
+
+                    for item[i] in EvalState.eval-rows: EvalTableDataRow {
+                        item: item;
+                        selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                        row-clicked => { root.select-or-toggle(item, i); }
+                        edit-price-clicked => { root.open-row-price(item, i); }
+                    }
+                }
+            }
+        }
+
+        // Medium desktop (900px..1319px): horizontal ScrollView (capped 8 or bounded vertical ScrollView)
+        if EvalState.eval-rows.length > 0 && ThemeTokens.viewport-width >= 900px && !root.fits-without-hscroll && root.expanded && ThemeTokens.is-desktop-fit: table-hscroll-fit := ScrollView {
+            vertical-stretch: 1;
+            min-width: 0px;
+            min-height: 140px;
+            content-width: 790px;
+
+            VerticalLayout {
+                width: 790px;
+                spacing: 0px;
+
+                EvalTableHeaderRow {}
+
+                for item[i] in EvalState.eval-rows: EvalTableDataRow {
+                    item: item;
+                    selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                    row-clicked => { root.select-or-toggle(item, i); }
+                    edit-price-clicked => { root.open-row-price(item, i); }
+                }
+            }
+        }
+
+        if EvalState.eval-rows.length > 0 && ThemeTokens.viewport-width >= 900px && !root.fits-without-hscroll && !(root.expanded && ThemeTokens.is-desktop-fit): table-hscroll := ScrollView {
+            vertical-stretch: 0;
+            min-width: 0px;
+            content-width: 790px;
+            height: root.expanded ? Math.min(table-hinner.preferred-height + 14px, 480px) : table-hinner.preferred-height + 14px;
+
+            table-hinner := VerticalLayout {
+                width: 790px;
+                spacing: 0px;
+
+                EvalTableHeaderRow {}
+
+                for item[i] in EvalState.eval-rows: VerticalLayout {
+                    vertical-stretch: 0;
+                    spacing: 0px;
+                    if root.expanded || i < 8: EvalTableDataRow {
+                        item: item;
+                        selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                        row-clicked => { root.select-or-toggle(item, i); }
+                        edit-price-clicked => { root.open-row-price(item, i); }
+                    }
+                }
+            }
+        }
+
+        // Responsive mobile/tablet (< 900px): compact multi-line cards
+        if EvalState.eval-rows.length > 0 && ThemeTokens.viewport-width < 900px: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 0px;
+
+            for item[i] in EvalState.eval-rows: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 0px;
+                if root.expanded || i < 8: EvalCompactRowCard {
+                    item: item;
+                    selected: EvalState.selected-eval-id == item.id || (EvalState.selected-eval-id == "" && i == EvalState.selected-eval-idx);
+                    row-clicked => { root.select-or-toggle(item, i); }
+                    edit-price-clicked => { root.open-row-price(item, i); }
+                }
+            }
+        }
+
+        if ThemeTokens.is-desktop-fit && !root.expanded: Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+        }
+
+        // Footnote + weights summary
+        VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 4px;
+            padding-top: 2px;
+
+            Text {
+                text: ThemeTokens.tr(
+                    "An official rank needs >= 3 runs and a reviewed score; below that a row is \"provisional\". Missing components redistribute their weight.",
+                    "Xếp hạng chính thức cần >= 3 lượt chạy và có điểm đánh giá; dưới ngưỡng đó là \"tạm thời\". Thành phần thiếu được chia lại trọng số.");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: ThemeTokens.tr("Weights:", "Trọng số:")
+                        + " Review " + EvalState.weight-review
+                        + " · " + ThemeTokens.tr("Success", "T.công") + " " + EvalState.weight-success
+                        + " · " + ThemeTokens.tr("Speed", "Tốc độ") + " " + EvalState.weight-speed
+                        + " · " + ThemeTokens.tr("Cost", "Chi phí") + " " + EvalState.weight-cost;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    vertical-stretch: 0;
+                    horizontal-stretch: 0;
+                    height: 22px;
+                    min-width: wt-txt.preferred-width + 8px;
+                    border-radius: 4px;
+                    background: wt-touch.has-hover ? ThemeTokens.accent-soft : transparent;
+
+                    wt-txt := Text {
+                        text: ThemeTokens.tr("Configure weights", "Chỉnh trọng số");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 600;
+                        color: ThemeTokens.accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    wt-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            EvalState.price-editor-open = true;
+                            EvalState.bench-editor-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EvalBenchListContent inherits VerticalLayout {
+    in property <bool> show-all: true;
+
+    spacing: 0px;
+
+    // Recorded benchmark scores
+    for item[i] in EvalState.bench-rows: VerticalLayout {
+        vertical-stretch: 0;
+        min-width: 0px;
+        spacing: 0px;
+
+        if root.show-all || i < 4: VerticalLayout {
+            vertical-stretch: 0;
+            padding-bottom: 6px;
+
+            Rectangle {
+                vertical-stretch: 0;
+                min-width: 0px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                background: ThemeTokens.surface-2;
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        min-width: 0px;
+                        Text {
+                            text: item.model;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: item.score-label != "" ? item.score-label : "—";
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: del-touch.has-hover ? ThemeTokens.bad-soft : transparent;
+                            opacity: EvalState.saving ? 0.5 : 1.0;
+
+                            NavVectorIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-id: "close";
+                                icon-size: 11px;
+                                icon-color: del-touch.has-hover ? ThemeTokens.bad-ink : ThemeTokens.muted;
+                            }
+
+                            del-touch := TouchArea {
+                                enabled: !EvalState.saving;
+                                mouse-cursor: !EvalState.saving ? pointer : default;
+                                accessible-role: button;
+                                accessible-label: ThemeTokens.tr("Delete benchmark score", "Xoá điểm benchmark");
+                                clicked => { EvalState.delete-bench(item.id); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        min-width: 0px;
+                        Text {
+                            text: item.benchmark;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            vertical-alignment: center;
+                        }
+                        StatusPill {
+                            glyph: item.source == "web" ? "↗" : "●";
+                            label: item.source != "" ? item.source : "local";
+                            tone: item.source == "web" ? "plain" : "ok";
+                        }
+                        if item.measured-label != "" && item.measured-label != "—": Text {
+                            text: item.measured-label;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Models without a benchmark score yet
+    for item[j] in EvalState.unbenched-rows: VerticalLayout {
+        vertical-stretch: 0;
+        min-width: 0px;
+        spacing: 0px;
+
+        if root.show-all || (EvalState.bench-rows.length + j) < 4: VerticalLayout {
+            vertical-stretch: 0;
+            padding-bottom: 6px;
+
+            Rectangle {
+                vertical-stretch: 0;
+                min-width: 0px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: add-row-touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border;
+                background: ThemeTokens.surface-2;
+
+                add-row-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        EvalState.bench-model = item.model;
+                        EvalState.bench-editor-open = true;
+                        EvalState.price-editor-open = false;
+                    }
+                }
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 3px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        min-width: 0px;
+                        Text {
+                            text: item.model;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            vertical-alignment: center;
+                        }
+                        if item.runs == 0: StatusPill {
+                            label: ThemeTokens.tr("unused", "chưa dùng");
+                            tone: "plain";
+                        }
+                    }
+                    Text {
+                        text: ThemeTokens.tr("No score yet.", "Chưa có điểm.");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        color: ThemeTokens.muted;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EvalBenchCard inherits SurfaceCard {
+    vertical-stretch: ThemeTokens.is-desktop-fit ? 1 : 0;
+    min-height: 0px;
+    clip: true;
+
+    in-out property <bool> expanded: ShellState.demo-expanded;
+    private property <bool> watch-demo-expanded: ShellState.demo-expanded;
+    changed watch-demo-expanded => {
+        root.expanded = root.watch-demo-expanded;
+    }
+
+    property <int> total-items: EvalState.bench-rows.length + EvalState.unbenched-rows.length;
+    property <bool> has-more: root.total-items > 4;
+
+    VerticalLayout {
+        alignment: start;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+
+        // Top header row: BENCHMARKS + [ SHOW UNUSED MODELS ]
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            min-width: 0px;
+
+            Text {
+                text: ThemeTokens.tr("BENCHMARKS", "ĐIỂM BENCHMARK");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                letter-spacing: 0.45px;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                vertical-stretch: 0;
+                horizontal-stretch: 0;
+                height: 26px;
+                min-width: unused-txt.preferred-width + 14px;
+                border-radius: 7px;
+                border-width: 1px;
+                border-color: EvalState.show-all
+                    ? ThemeTokens.accent
+                    : (unused-touch.has-hover ? ThemeTokens.border-strong : ThemeTokens.border);
+                background: EvalState.show-all
+                    ? ThemeTokens.accent-soft
+                    : (unused-touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface);
+                animate background { duration: ThemeTokens.anim-duration; }
+
+                unused-txt := Text {
+                    text: ThemeTokens.tr("SHOW UNUSED MODELS", "HIỆN MODEL CHƯA DÙNG");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: EvalState.show-all ? ThemeTokens.accent : ThemeTokens.ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                unused-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: checkbox;
+                    accessible-checked: EvalState.show-all;
+                    accessible-label: unused-txt.text;
+                    clicked => {
+                        EvalState.show-all = !EvalState.show-all;
+                        EvalState.filters-changed(EvalState.days, EvalState.show-all);
+                    }
+                }
+            }
+        }
+
+        // Sub-actions row: Add score & Edit prices
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 14px;
+
+            Rectangle {
+                height: 24px;
+                min-width: add-sc-txt.preferred-width + 6px;
+                border-radius: 5px;
+                background: add-sc-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+                add-sc-txt := Text {
+                    text: ThemeTokens.tr("Add score", "Thêm điểm");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: add-sc-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                add-sc-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        EvalState.bench-editor-open = true;
+                        EvalState.price-editor-open = false;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 24px;
+                min-width: ed-pr-txt.preferred-width + 6px;
+                border-radius: 5px;
+                background: ed-pr-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+                ed-pr-txt := Text {
+                    text: ThemeTokens.tr("Edit prices", "Sửa giá");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ed-pr-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ed-pr-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        EvalState.price-editor-open = true;
+                        EvalState.bench-editor-open = false;
+                    }
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        if root.total-items == 0: MetaText {
+            text: ThemeTokens.tr("No benchmark scores recorded yet.", "Chưa có điểm benchmark nào.");
+            wrap: word-wrap;
+        }
+
+        if root.total-items > 0 && !root.expanded: EvalBenchListContent {
+            vertical-stretch: 0;
+            min-width: 0px;
+            show-all: false;
+        }
+
+        if root.total-items > 0 && root.expanded && ThemeTokens.is-desktop-fit: bench-scroll-fit := ScrollView {
+            vertical-stretch: 1;
+            min-height: 80px;
+            min-width: 0px;
+
+            EvalBenchListContent {
+                width: bench-scroll-fit.visible-width > 0px ? bench-scroll-fit.visible-width : 1px;
+                min-width: 0px;
+                show-all: true;
+            }
+        }
+
+        if root.total-items > 0 && root.expanded && !ThemeTokens.is-desktop-fit: bench-scroll-flow := ScrollView {
+            vertical-stretch: 0;
+            min-width: 0px;
+            height: Math.min(bench-list-flow.preferred-height, 290px);
+
+            bench-list-flow := EvalBenchListContent {
+                width: bench-scroll-flow.visible-width > 0px ? bench-scroll-flow.visible-width : 1px;
+                min-width: 0px;
+                show-all: true;
+            }
+        }
+
+        if ThemeTokens.is-desktop-fit && !root.expanded: Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+        }
+
+        if root.has-more: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: start;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr(
+                    "Show more (" + root.total-items + ")",
+                    "Xem thêm (" + root.total-items + ")");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}
+
+component EvalSpeedBarsContent inherits VerticalLayout {
+    in property <bool> show-all: true;
+
+    spacing: 7px;
+
+    for bar[i] in EvalState.speed-bars: VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 0px;
+
+        if root.show-all || i < 6: HorizontalLayout {
+            spacing: 8px;
+            height: 22px;
+
+            Text {
+                width: 116px;
+                horizontal-stretch: 0;
+                text: bar.model;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: bar.provisional ? 500 : 600;
+                color: bar.provisional ? ThemeTokens.muted : ThemeTokens.ink;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 40px;
+                alignment: center;
+
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: ThemeTokens.track-bg;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: 100%;
+                        width: Math.max(0px, parent.width * Math.max(0.0, Math.min(1.0, bar.ratio)));
+                        border-radius: 4px;
+                        background: bar.provisional ? ThemeTokens.border-strong : ThemeTokens.cache-bar;
+                        opacity: bar.provisional ? 0.45 : 1.0;
+                        animate width { duration: ThemeTokens.anim-duration; }
+                    }
+                }
+            }
+
+            Text {
+                min-width: 64px;
+                horizontal-stretch: 0;
+                text: bar.tps-label;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: bar.provisional ? 600 : 700;
+                color: bar.provisional ? ThemeTokens.muted : ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component EvalSpeedCard inherits SurfaceCard {
+    vertical-stretch: ThemeTokens.is-desktop-fit ? 1 : 0;
+    min-height: 0px;
+    clip: true;
+
+    in-out property <bool> expanded: ShellState.demo-expanded;
+    private property <bool> watch-demo-expanded: ShellState.demo-expanded;
+    changed watch-demo-expanded => {
+        root.expanded = root.watch-demo-expanded;
+    }
+
+    VerticalLayout {
+        alignment: start;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+
+        Text {
+            vertical-stretch: 0;
+            text: ThemeTokens.tr("SPEED (TOK/S)", "TỐC ĐỘ (TOK/S)");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: 700;
+            letter-spacing: 0.45px;
+            color: ThemeTokens.ink;
+            min-width: 0px;
+            overflow: elide;
+        }
+
+        if EvalState.speed-bars.length == 0: MetaText {
+            text: ThemeTokens.tr("No run of at least 5 seconds yet.", "Chưa có mẫu tối thiểu 5 giây.");
+            wrap: word-wrap;
+        }
+
+        if EvalState.speed-bars.length > 0 && !root.expanded: EvalSpeedBarsContent {
+            vertical-stretch: 0;
+            show-all: false;
+        }
+
+        if EvalState.speed-bars.length > 0 && root.expanded && ThemeTokens.is-desktop-fit: speed-scroll-fit := ScrollView {
+            vertical-stretch: 1;
+            min-height: 80px;
+            min-width: 0px;
+
+            EvalSpeedBarsContent {
+                width: speed-scroll-fit.visible-width > 0px ? speed-scroll-fit.visible-width : 1px;
+                show-all: true;
+            }
+        }
+
+        if EvalState.speed-bars.length > 0 && root.expanded && !ThemeTokens.is-desktop-fit: speed-scroll-flow := ScrollView {
+            vertical-stretch: 0;
+            min-width: 0px;
+            height: Math.min(speed-list-flow.preferred-height, 260px);
+
+            speed-list-flow := EvalSpeedBarsContent {
+                width: speed-scroll-flow.visible-width > 0px ? speed-scroll-flow.visible-width : 1px;
+                show-all: true;
+            }
+        }
+
+        if EvalState.speed-bars.length > 6: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: start;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr(
+                    "Show more (" + EvalState.speed-bars.length + ")",
+                    "Xem thêm (" + EvalState.speed-bars.length + ")");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+
+        if ThemeTokens.is-desktop-fit && !root.expanded: Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+        }
+
+        Text {
+            vertical-stretch: 0;
+            text: ThemeTokens.tr(
+                "Effective speed (output tokens/second), including tool time, network wait and retries — not pure generation speed. Input+output count once per run; cache and reasoning are not added again.",
+                "Tốc độ hiệu dụng (token ra/giây), tính cả thời gian chạy tool, chờ mạng và thử lại — không phải tốc độ sinh token thuần. Token vào+ra mỗi run chỉ tính một lần; cache và reasoning không cộng thêm.");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            min-width: 0px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component EvalDetailModal inherits Rectangle {
+    property <EvalModelRow> sel-item: EvalState.eval-rows[EvalState.selected-eval-idx];
+
+    function close-detail() {
+        EvalState.selected-eval-id = "";
+        EvalState.selected-eval-idx = -1;
+        EvalState.select-eval-row("");
+    }
+
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: ThemeTokens.dark ? #020617A6 : #0F172A6B;
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-detail();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.close-detail(); }
+    }
+
+    detail-card := SurfaceCard {
+        width: Math.min(640px, root.width - 28px);
+        height: Math.min(detail-inner.preferred-height + 8px, root.height - 28px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 16px;
+        clip: true;
+
+        TouchArea {}
+
+        detail-scroll := ScrollView {
+            width: 100%;
+            height: 100%;
+
+            detail-inner := VerticalLayout {
+                width: Math.max(260px, detail-card.width - 16px);
+                padding: 18px;
+                spacing: 12px;
+
+                // Header
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    if root.sel-item.agent != "": VerticalLayout {
+                        alignment: center;
+                        AgentLogoBadge {
+                            agent: root.sel-item.agent;
+                            small: false;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.sel-item.model;
+                            font-family: ThemeTokens.font-display;
+                            font-size: ThemeTokens.font-h2;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                        }
+                        MetaText {
+                            text: (root.sel-item.agent != "" ? root.sel-item.agent : ThemeTokens.tr("Bench only", "Chỉ bench"))
+                                + (root.sel-item.provider != "" ? " · " + root.sel-item.provider : "")
+                                + (root.sel-item.runs > 0
+                                    ? " · " + root.sel-item.runs + " " + ThemeTokens.tr("runs", "lượt")
+                                    : "");
+                            overflow: elide;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        StatusPill {
+                            label: root.sel-item.provisional
+                                ? ThemeTokens.tr("Provisional", "Tạm thời")
+                                : root.sel-item.rank-label;
+                            tone: root.sel-item.provisional ? "warn" : "ok";
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CircleCloseButton {
+                            accessible-text: ThemeTokens.tr("Close model detail", "Đóng chi tiết model");
+                            clicked => { root.close-detail(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                // Metrics grid
+                Rectangle {
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+                    background: ThemeTokens.surface-2;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Rank score", "Điểm XH"); value: root.sel-item.score-label; strong: true; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Self score", "Điểm tự chấm"); value: root.sel-item.user-score-label; strong: true; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Review", "Đánh giá"); value: root.sel-item.review-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Defects", "Lỗi"); value: root.sel-item.defects-label; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Success", "T.công"); value: root.sel-item.success-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Benchmark", "Bench"); value: root.sel-item.bench-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Avg time", "TB chạy"); value: root.sel-item.avg-duration-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Total tok/s", "Tổng tok/s"); value: root.sel-item.total-tps-label; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Tokens", "Token"); value: root.sel-item.tokens-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Cost", "Chi phí"); value: root.sel-item.cost-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("Cost / run", "Chi phí/lượt"); value: root.sel-item.per-run-cost-label; }
+                            MetricCell { horizontal-stretch: 1; min-width: 0px; caption: ThemeTokens.tr("API equiv.", "TĐ API"); value: root.sel-item.equiv-cost-label; }
+                        }
+                    }
+                }
+
+                if root.sel-item.coverage-label != "": MetaText {
+                    text: ThemeTokens.tr("Cost coverage: ", "Độ phủ chi phí: ") + root.sel-item.coverage-label;
+                    wrap: word-wrap;
+                }
+
+                if root.sel-item.warnings-text != "": BannerAlert {
+                    tone: "warn";
+                    title: ThemeTokens.tr("Evaluation notices", "Lưu ý đánh giá");
+                    detail: root.sel-item.warnings-text;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    FleetButton {
+                        label: ThemeTokens.tr("Edit price", "Sửa giá");
+                        variant: "secondary";
+                        compact: true;
+                        clicked => {
+                            EvalState.edit-price-model = root.sel-item.price-key != "" ? root.sel-item.price-key : root.sel-item.model;
+                            EvalState.edit-price-input = root.sel-item.input-price;
+                            EvalState.edit-price-cached = root.sel-item.cached-price;
+                            EvalState.edit-price-output = root.sel-item.output-price;
+                            EvalState.edit-price-billing = root.sel-item.billing != "" ? root.sel-item.billing : "api";
+                            EvalState.price-editor-open = true;
+                            EvalState.bench-editor-open = false;
+                        }
+                    }
+                    FleetButton {
+                        label: ThemeTokens.tr("+ Add score", "+ Thêm điểm bench");
+                        variant: "secondary";
+                        compact: true;
+                        clicked => {
+                            EvalState.bench-model = root.sel-item.model;
+                            EvalState.bench-editor-open = true;
+                            EvalState.price-editor-open = false;
+                        }
+                    }
+                    FleetButton {
+                        label: ThemeTokens.tr("Close", "Đóng");
+                        variant: "primary";
+                        compact: true;
+                        clicked => { root.close-detail(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EvalPriceModal inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: ThemeTokens.dark ? #020617A6 : #0F172A6B;
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                EvalState.price-editor-open = false;
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => { EvalState.price-editor-open = false; }
+    }
+
+    modal-card := SurfaceCard {
+        width: Math.min(680px, root.width - 24px);
+        height: Math.min(modal-inner.preferred-height + 4px, root.height - 24px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 16px;
+        clip: true;
+
+        TouchArea {}
+
+        modal-scroll := ScrollView {
+            width: 100%;
+            height: 100%;
+
+            modal-inner := VerticalLayout {
+                width: Math.max(260px, modal-card.width - 16px);
+                padding: 18px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 2px;
+                        Text {
+                            text: ThemeTokens.tr("Model Prices & Ranking Weights", "Bảng giá Model & Trọng số Xếp hạng");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-body;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                        }
+                        MetaText {
+                            text: ThemeTokens.tr("USD per 1M tokens · unified by model key across agents", "USD trên 1 triệu token · gộp theo khoá model");
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CircleCloseButton {
+                            accessible-text: ThemeTokens.tr("Close prices", "Đóng bảng giá");
+                            clicked => { EvalState.price-editor-open = false; }
+                        }
+                    }
+                }
+
+                if EvalState.save-error != "": BannerAlert {
+                    tone: "error";
+                    title: ThemeTokens.tr("Could not save changes", "Không lưu được thay đổi");
+                    detail: EvalState.save-error;
+                }
+
+                if EvalState.save-message != "": BannerAlert {
+                    tone: "ok";
+                    title: EvalState.save-message;
+                }
+
+                // Quick pick existing model
+                if EvalState.eval-rows.length > 0: VerticalLayout {
+                    spacing: 5px;
+                    FieldLabel { text: ThemeTokens.tr("Quick select model:", "Chọn nhanh model:"); }
+                    quick-models-scroll := ScrollView {
+                        vertical-stretch: 0;
+                        height: 36px;
+                        min-width: 0px;
+                        content-width: quick-models-row.preferred-width;
+
+                        quick-models-row := HorizontalLayout {
+                            padding: 2px;
+                            spacing: 6px;
+                            alignment: start;
+                            for item in EvalState.eval-rows: ChipOption {
+                                scrollable: true;
+                                label: item.price-key != "" ? item.price-key : item.model;
+                                active: EvalState.edit-price-model == (item.price-key != "" ? item.price-key : item.model);
+                                clicked => {
+                                    EvalState.edit-price-model = item.price-key != "" ? item.price-key : item.model;
+                                    EvalState.edit-price-input = item.input-price;
+                                    EvalState.edit-price-cached = item.cached-price;
+                                    EvalState.edit-price-output = item.output-price;
+                                    EvalState.edit-price-billing = item.billing != "" ? item.billing : "api";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Price editor section
+                Rectangle {
+                    vertical-stretch: 0;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+                    background: ThemeTokens.surface-2;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        Text {
+                            text: ThemeTokens.tr("EDIT PRICE (USD PER 1M TOKENS)", "CHỈNH GIÁ (USD / 1 TRIỆU TOKEN)");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.45px;
+                            color: ThemeTokens.muted;
+                        }
+
+                        if !ThemeTokens.is-compact: HorizontalLayout {
+                            spacing: 8px;
+                            LabeledInput {
+                                horizontal-stretch: 2;
+                                caption: ThemeTokens.tr("Model key", "Khoá model");
+                                text: EvalState.edit-price-model;
+                                placeholder: "gpt-5.4 / deepseek-chat";
+                                edited(v) => { EvalState.edit-price-model = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: "Input";
+                                text: EvalState.edit-price-input;
+                                placeholder: "2.50";
+                                edited(v) => { EvalState.edit-price-input = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: "Cached";
+                                text: EvalState.edit-price-cached;
+                                placeholder: "0.25";
+                                edited(v) => { EvalState.edit-price-cached = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: "Output";
+                                text: EvalState.edit-price-output;
+                                placeholder: "10.00";
+                                edited(v) => { EvalState.edit-price-output = v; }
+                            }
+                        }
+
+                        if ThemeTokens.is-compact: VerticalLayout {
+                            spacing: 8px;
+                            LabeledInput {
+                                caption: ThemeTokens.tr("Model key", "Khoá model");
+                                text: EvalState.edit-price-model;
+                                placeholder: "gpt-5.4 / deepseek-chat";
+                                edited(v) => { EvalState.edit-price-model = v; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: "Input";
+                                    text: EvalState.edit-price-input;
+                                    placeholder: "2.50";
+                                    edited(v) => { EvalState.edit-price-input = v; }
+                                }
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: "Cached";
+                                    text: EvalState.edit-price-cached;
+                                    placeholder: "0.25";
+                                    edited(v) => { EvalState.edit-price-cached = v; }
+                                }
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: "Output";
+                                    text: EvalState.edit-price-output;
+                                    placeholder: "10.00";
+                                    edited(v) => { EvalState.edit-price-output = v; }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FieldLabel { text: ThemeTokens.tr("Billing:", "Tính phí:"); }
+                            ChipOption {
+                                label: "API";
+                                active: EvalState.edit-price-billing == "api" || EvalState.edit-price-billing == "";
+                                clicked => { EvalState.edit-price-billing = "api"; }
+                            }
+                            ChipOption {
+                                label: ThemeTokens.tr("Free", "Miễn phí");
+                                active: EvalState.edit-price-billing == "free";
+                                clicked => { EvalState.edit-price-billing = "free"; }
+                            }
+                            ChipOption {
+                                label: ThemeTokens.tr("Included", "Trong gói");
+                                active: EvalState.edit-price-billing == "included";
+                                clicked => { EvalState.edit-price-billing = "included"; }
+                            }
+                            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                            if !ThemeTokens.is-compact: FleetButton {
+                                label: EvalState.saving ? ThemeTokens.tr("Saving...", "Đang lưu...") : ThemeTokens.tr("Save price", "Lưu giá");
+                                variant: "primary";
+                                compact: true;
+                                enabled: !EvalState.saving && EvalState.edit-price-model != "";
+                                clicked => {
+                                    EvalState.save-price(
+                                        EvalState.edit-price-model,
+                                        EvalState.edit-price-input,
+                                        EvalState.edit-price-cached,
+                                        EvalState.edit-price-output,
+                                        EvalState.edit-price-billing != "" ? EvalState.edit-price-billing : "api");
+                                }
+                            }
+                        }
+
+                        if ThemeTokens.is-compact: HorizontalLayout {
+                            FleetButton {
+                                label: EvalState.saving ? ThemeTokens.tr("Saving...", "Đang lưu...") : ThemeTokens.tr("Save price", "Lưu giá");
+                                variant: "primary";
+                                compact: true;
+                                enabled: !EvalState.saving && EvalState.edit-price-model != "";
+                                clicked => {
+                                    EvalState.save-price(
+                                        EvalState.edit-price-model,
+                                        EvalState.edit-price-input,
+                                        EvalState.edit-price-cached,
+                                        EvalState.edit-price-output,
+                                        EvalState.edit-price-billing != "" ? EvalState.edit-price-billing : "api");
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+
+                // Ranking weights section
+                Rectangle {
+                    vertical-stretch: 0;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+                    background: ThemeTokens.surface-2;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        Text {
+                            text: ThemeTokens.tr("RANKING WEIGHTS (SUM ~1.0)", "TRỌNG SỐ XẾP HẠNG (TỔNG ~1.0)");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.45px;
+                            color: ThemeTokens.muted;
+                        }
+
+                        if !ThemeTokens.is-compact: HorizontalLayout {
+                            spacing: 8px;
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Review", "Đánh giá");
+                                text: EvalState.weight-review;
+                                placeholder: "0.5";
+                                edited(v) => { EvalState.weight-review = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Success", "Thành công");
+                                text: EvalState.weight-success;
+                                placeholder: "0.25";
+                                edited(v) => { EvalState.weight-success = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Speed", "Tốc độ");
+                                text: EvalState.weight-speed;
+                                placeholder: "0.15";
+                                edited(v) => { EvalState.weight-speed = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Cost", "Chi phí");
+                                text: EvalState.weight-cost;
+                                placeholder: "0.1";
+                                edited(v) => { EvalState.weight-cost = v; }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                FleetButton {
+                                    label: EvalState.saving ? ThemeTokens.tr("Saving...", "Đang lưu...") : ThemeTokens.tr("Save weights", "Lưu trọng số");
+                                    variant: "secondary";
+                                    compact: true;
+                                    enabled: !EvalState.saving;
+                                    clicked => {
+                                        EvalState.save-weights(EvalState.weight-review, EvalState.weight-success, EvalState.weight-speed, EvalState.weight-cost);
+                                    }
+                                }
+                            }
+                        }
+
+                        if ThemeTokens.is-compact: VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: ThemeTokens.tr("Review", "Đánh giá");
+                                    text: EvalState.weight-review;
+                                    placeholder: "0.5";
+                                    edited(v) => { EvalState.weight-review = v; }
+                                }
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: ThemeTokens.tr("Success", "Thành công");
+                                    text: EvalState.weight-success;
+                                    placeholder: "0.25";
+                                    edited(v) => { EvalState.weight-success = v; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: ThemeTokens.tr("Speed", "Tốc độ");
+                                    text: EvalState.weight-speed;
+                                    placeholder: "0.15";
+                                    edited(v) => { EvalState.weight-speed = v; }
+                                }
+                                LabeledInput {
+                                    horizontal-stretch: 1;
+                                    caption: ThemeTokens.tr("Cost", "Chi phí");
+                                    text: EvalState.weight-cost;
+                                    placeholder: "0.1";
+                                    edited(v) => { EvalState.weight-cost = v; }
+                                }
+                            }
+                            HorizontalLayout {
+                                FleetButton {
+                                    label: EvalState.saving ? ThemeTokens.tr("Saving...", "Đang lưu...") : ThemeTokens.tr("Save weights", "Lưu trọng số");
+                                    variant: "secondary";
+                                    compact: true;
+                                    enabled: !EvalState.saving;
+                                    clicked => {
+                                        EvalState.save-weights(EvalState.weight-review, EvalState.weight-success, EvalState.weight-speed, EvalState.weight-cost);
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EvalBenchModal inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: ThemeTokens.dark ? #020617A6 : #0F172A6B;
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                EvalState.bench-editor-open = false;
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => { EvalState.bench-editor-open = false; }
+    }
+
+    modal-card := SurfaceCard {
+        width: Math.min(600px, root.width - 24px);
+        height: Math.min(modal-inner.preferred-height + 4px, root.height - 24px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 16px;
+        clip: true;
+
+        TouchArea {}
+
+        modal-scroll := ScrollView {
+            width: 100%;
+            height: 100%;
+
+            modal-inner := VerticalLayout {
+                width: Math.max(260px, modal-card.width - 16px);
+                padding: 18px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 2px;
+                        Text {
+                            text: ThemeTokens.tr("Add Benchmark Score", "Thêm Điểm Benchmark");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-body;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                        }
+                        MetaText {
+                            text: ThemeTokens.tr("Enter benchmark measurement for model evaluation", "Nhập điểm chuẩn benchmark cho model đánh giá");
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CircleCloseButton {
+                            accessible-text: ThemeTokens.tr("Close benchmark modal", "Đóng hộp thoại benchmark");
+                            clicked => { EvalState.bench-editor-open = false; }
+                        }
+                    }
+                }
+
+                if EvalState.save-error != "": BannerAlert {
+                    tone: "error";
+                    title: ThemeTokens.tr("Could not save changes", "Không lưu được thay đổi");
+                    detail: EvalState.save-error;
+                }
+
+                if EvalState.save-message != "": BannerAlert {
+                    tone: "ok";
+                    title: EvalState.save-message;
+                }
+
+                if EvalState.eval-rows.length > 0: VerticalLayout {
+                    spacing: 5px;
+                    FieldLabel { text: ThemeTokens.tr("Model:", "Model:"); }
+                    bench-models-scroll := ScrollView {
+                        vertical-stretch: 0;
+                        height: 36px;
+                        min-width: 0px;
+                        content-width: bench-models-row.preferred-width;
+
+                        bench-models-row := HorizontalLayout {
+                            padding: 2px;
+                            spacing: 6px;
+                            alignment: start;
+                            for item in EvalState.eval-rows: ChipOption {
+                                scrollable: true;
+                                label: item.model;
+                                active: EvalState.bench-model == item.model;
+                                clicked => { EvalState.bench-model = item.model; }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 0;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+                    background: ThemeTokens.surface-2;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Model name *", "Tên model *");
+                                text: EvalState.bench-model;
+                                placeholder: "gpt-5.4 / deepseek-chat";
+                                edited(v) => { EvalState.bench-model = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Benchmark *", "Tên bench *");
+                                text: EvalState.bench-name;
+                                placeholder: "SWE-bench Verified";
+                                edited(v) => { EvalState.bench-name = v; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Score *", "Điểm *");
+                                text: EvalState.bench-score;
+                                placeholder: "74.2";
+                                edited(v) => { EvalState.bench-score = v; }
+                            }
+                            LabeledInput {
+                                horizontal-stretch: 1;
+                                caption: ThemeTokens.tr("Scale", "Thang đo");
+                                text: EvalState.bench-scale;
+                                placeholder: "%";
+                                edited(v) => { EvalState.bench-scale = v; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FieldLabel { text: ThemeTokens.tr("Source:", "Nguồn:"); }
+                            ChipOption {
+                                label: "Local";
+                                active: EvalState.bench-source == "local" || EvalState.bench-source == "";
+                                clicked => { EvalState.bench-source = "local"; }
+                            }
+                            ChipOption {
+                                label: "Web";
+                                active: EvalState.bench-source == "web";
+                                clicked => { EvalState.bench-source = "web"; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        LabeledInput {
+                            caption: ThemeTokens.tr("Source URL", "Đường dẫn nguồn");
+                            text: EvalState.bench-url;
+                            placeholder: "https://...";
+                            edited(v) => { EvalState.bench-url = v; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    FleetButton {
+                        label: ThemeTokens.tr("Cancel", "Huỷ");
+                        variant: "ghost";
+                        compact: true;
+                        clicked => { EvalState.bench-editor-open = false; }
+                    }
+                    FleetButton {
+                        label: EvalState.saving ? ThemeTokens.tr("Saving...", "Đang lưu...") : ThemeTokens.tr("Save score", "Lưu điểm");
+                        variant: "primary";
+                        compact: true;
+                        enabled: !EvalState.saving && EvalState.bench-model != "" && EvalState.bench-name != "" && EvalState.bench-score != "";
+                        clicked => {
+                            EvalState.add-bench(
+                                EvalState.bench-model,
+                                EvalState.bench-name,
+                                EvalState.bench-score,
+                                EvalState.bench-scale,
+                                EvalState.bench-source != "" ? EvalState.bench-source : "local",
+                                EvalState.bench-url);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EvalHeaderSection inherits VerticalLayout {
+    in-out property <bool> cat-menu-open: false;
+
+    vertical-stretch: 0;
+    spacing: 10px;
+
+    if ThemeTokens.viewport-width >= 760px: CalmPageHeader {
+        eyebrow: ThemeTokens.tr("RANKED ON REAL RUN DATA", "XẾP HẠNG THEO DỮ LIỆU THẬT");
+        title: ThemeTokens.tr("EVALUATE", "ĐÁNH GIÁ");
+
+        WindowSegmentedBar {}
+        CategoryFilterButton {
+            menu-open: root.cat-menu-open;
+            clicked => { root.cat-menu-open = !root.cat-menu-open; }
+        }
+    }
+
+    if ThemeTokens.viewport-width < 760px: VerticalLayout {
+        spacing: 8px;
+        CalmPageHeader {
+            eyebrow: ThemeTokens.tr("RANKED ON REAL RUN DATA", "XẾP HẠNG THEO DỮ LIỆU THẬT");
+            title: ThemeTokens.tr("EVALUATE", "ĐÁNH GIÁ");
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            WindowSegmentedBar {}
+            CategoryFilterButton {
+                menu-open: root.cat-menu-open;
+                clicked => { root.cat-menu-open = !root.cat-menu-open; }
+            }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+}
+
+component EvalAlertsSection inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: 8px;
+
+    if EvalState.error-message != "": BannerAlert {
+        tone: "error";
+        title: ThemeTokens.tr("Could not load evaluation data", "Không tải được dữ liệu đánh giá");
+        detail: EvalState.error-message;
+        action-label: ThemeTokens.tr("Retry", "Thử lại");
+        action-clicked => { EvalState.refresh(); }
+    }
+
+    if EvalState.save-error != "" && !EvalState.price-editor-open && !EvalState.bench-editor-open: BannerAlert {
+        tone: "error";
+        title: ThemeTokens.tr("Could not save changes", "Không lưu được thay đổi");
+        detail: EvalState.save-error;
+    }
+
+    if EvalState.save-message != "" && !EvalState.price-editor-open && !EvalState.bench-editor-open: BannerAlert {
+        tone: "ok";
+        title: EvalState.save-message;
+    }
+}
+
+export component EvalPanel inherits Rectangle {
+    background: transparent;
+    property <bool> cat-menu-open: false;
+
+    // ------------------------------------------------ A · Desktop-Fit Zero-Page-Scroll Layout
+    if ThemeTokens.is-desktop-fit: VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 14px;
+        spacing: 12px;
+
+        EvalHeaderSection {
+            cat-menu-open <=> root.cat-menu-open;
+        }
+
+        if EvalState.error-message != "" || ((EvalState.save-error != "" || EvalState.save-message != "") && !EvalState.price-editor-open && !EvalState.bench-editor-open): EvalAlertsSection {}
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            min-height: 0px;
+            spacing: 14px;
+
+            EvalRankingCard {
+                preferred-width: 0px;
+                horizontal-stretch: 7;
+                min-width: 0px;
+            }
+
+            VerticalLayout {
+                preferred-width: 0px;
+                horizontal-stretch: 3;
+                min-width: 286px;
+                max-width: 440px;
+                vertical-stretch: 1;
+                min-height: 0px;
+                spacing: 14px;
+
+                EvalBenchCard {}
+                EvalSpeedCard {}
+            }
+        }
+    }
+
+    // ------------------------------------------------ B · Compact / Narrow ScrollView Fallback
+    if !ThemeTokens.is-desktop-fit: eval-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: eval-scroll.visible-width > 0px ? eval-scroll.visible-width : root.width;
+            padding-left: ThemeTokens.is-compact ? 12px : 18px;
+            padding-right: ThemeTokens.is-compact ? 12px : 18px;
+            padding-top: 12px;
+            padding-bottom: 18px;
+            spacing: 12px;
+
+            EvalHeaderSection {
+                cat-menu-open <=> root.cat-menu-open;
+            }
+
+            if EvalState.error-message != "" || ((EvalState.save-error != "" || EvalState.save-message != "") && !EvalState.price-editor-open && !EvalState.bench-editor-open): EvalAlertsSection {}
+
+            if ThemeTokens.viewport-width >= 1000px: HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: 14px;
+
+                EvalRankingCard {
+                    preferred-width: 0px;
+                    horizontal-stretch: 7;
+                    min-width: 0px;
+                }
+
+                VerticalLayout {
+                    preferred-width: 0px;
+                    horizontal-stretch: 3;
+                    min-width: 286px;
+                    max-width: 440px;
+                    vertical-stretch: 0;
+                    spacing: 14px;
+
+                    EvalBenchCard {}
+                    EvalSpeedCard {}
+                }
+            }
+
+            if ThemeTokens.viewport-width < 1000px: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 14px;
+
+                EvalRankingCard {}
+
+                if ThemeTokens.viewport-width >= 680px: HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 14px;
+
+                    VerticalLayout {
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: start;
+
+                        EvalBenchCard {}
+                    }
+                    VerticalLayout {
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: start;
+
+                        EvalSpeedCard {}
+                    }
+                }
+
+                if ThemeTokens.viewport-width < 680px: VerticalLayout {
+                    vertical-stretch: 0;
+                    spacing: 14px;
+
+                    EvalBenchCard {}
+                    EvalSpeedCard {}
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+
+    // ------------------------------------------------ 4 · Category Dropdown Popover
+    if root.cat-menu-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        TouchArea {
+            clicked => { root.cat-menu-open = false; }
+        }
+
+        SurfaceCard {
+            x: ThemeTokens.viewport-width >= 760px
+                ? Math.max(12px, root.width - self.width - 18px)
+                : Math.min(Math.max(12px, root.width - self.width - 12px), 220px);
+            y: ThemeTokens.viewport-width >= 760px ? 58px : 96px;
+            width: 196px;
+            border-radius: 10px;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+
+                for cat in ["all", "ui", "parity", "core", "cli"]: Rectangle {
+                    property <bool> is-active: cat == "all"
+                        ? (EvalState.category-filter == "" || EvalState.category-filter == "all")
+                        : EvalState.category-filter == cat;
+
+                    height: 30px;
+                    border-radius: 7px;
+                    background: is-active
+                        ? ThemeTokens.accent-soft
+                        : (opt-touch.has-hover ? ThemeTokens.surface-2 : transparent);
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+
+                        Text {
+                            text: cat == "all"
+                                ? ThemeTokens.tr("All categories", "Mọi danh mục")
+                                : cat;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: is-active ? 700 : 500;
+                            color: is-active ? ThemeTokens.accent : ThemeTokens.ink;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        if is-active: VerticalLayout {
+                            alignment: center;
+                            NavVectorIcon {
+                                icon-id: "check";
+                                icon-size: 13px;
+                                icon-color: ThemeTokens.accent;
+                            }
+                        }
+                    }
+
+                    opt-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            EvalState.category-filter = cat;
+                            root.cat-menu-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------ 5 · Selected Model Detail Modal
+    if EvalState.selected-eval-idx >= 0
+        && EvalState.selected-eval-idx < EvalState.eval-rows.length
+        && !EvalState.price-editor-open
+        && !EvalState.bench-editor-open: EvalDetailModal {}
+
+    // ------------------------------------------------ 6 · Price & Weights Modal
+    if EvalState.price-editor-open: EvalPriceModal {}
+
+    // ------------------------------------------------ 7 · Add Benchmark Score Modal
+    if EvalState.bench-editor-open: EvalBenchModal {}
+}

@@ -1,0 +1,57 @@
+// Resources & Usage page global state.
+import { UsageRow, ResourceProcessRow, DailyTokenBarRow } from "../types.slint";
+
+export global UsageState {
+    in-out property <string> active-tab: "tokens"; // "tokens" | "resources"
+    in-out property <int> days: 7;                  // 7 | 30 | 90
+    in-out property <string> vnd-rate: "25500";
+    in-out property <string> vnd-rate-error: "";
+    in-out property <string> vnd-rate-note: "";
+
+    in-out property <bool> loading: false;
+    in-out property <string> error-message: "";
+    in-out property <string> sampled-at-label: "";
+
+    in-out property <string> total-input: "—";
+    in-out property <string> total-cached: "—";
+    in-out property <string> total-output: "—";
+    in-out property <string> total-tokens: "—";
+    in-out property <string> total-tokens-sub: "";
+    in-out property <string> total-cost-usd: "—";
+    in-out property <string> total-cost-vnd: "—";
+    in-out property <string> total-runs-label: "—";
+    in-out property <string> total-runs-short: "—";
+    in-out property <string> total-runs-sub: "";
+    in-out property <string> cache-hit-label: "—";
+    in-out property <string> cache-hit-sub: "";
+    in-out property <[UsageRow]> by-model-rows;
+    in-out property <[UsageRow]> by-agent-rows;
+    in-out property <[UsageRow]> daily-rows;
+
+    in-out property <string> app-ram-label: "—";
+    in-out property <string> agent-ram-label: "—";
+    in-out property <string> total-ram-label: "—";
+    in-out property <string> cpu-label: "—";
+    in-out property <string> gpu-label: "—";
+    in-out property <string> system-ram-label: "—";
+    in-out property <[ResourceProcessRow]> process-rows;
+    in-out property <string> notes-text: "";
+
+    in-out property <[DailyTokenBarRow]> daily-bars;
+    in-out property <string> y-max-label: "";
+    in-out property <string> y-mid-label: "";
+    in-out property <string> qoder-credits-label: "—";
+    in-out property <string> qoder-credits-sub: "";
+    in-out property <string> avg-duration-label: "—";
+    in-out property <bool> model-split-expanded: false;
+    in-out property <bool> hardware-expanded: false;
+    in-out property <bool> agent-list-expanded: false;
+    in-out property <bool> process-list-expanded: false;
+    in-out property <string> export-notice: "";
+
+    callback select-tab(string);
+    callback days-changed(int);
+    callback vnd-rate-changed(string);
+    callback refresh();
+    callback export-report();
+}

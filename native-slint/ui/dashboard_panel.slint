@@ -1,0 +1,1911 @@
+// P2/P5 · Calm Workspace Dashboard Panel (Viewport-locked desktop-fit + Grouped Token Chart + Bounded Expand).
+import { ScrollView } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import {
+    DashboardToolRow,
+    DashboardJobItem,
+    DailyTokenBarRow,
+    AgentPerfRow,
+    AttentionItem,
+} from "types.slint";
+import {
+    SurfaceCard,
+    FleetButton,
+    StatusPill,
+    BannerAlert,
+    AgentLogoBadge,
+    MeterBar,
+    CalmPageHeader,
+    GroupedTokenBarsChart,
+    ExpandToggleButton,
+} from "widgets.slint";
+import { NavVectorIcon } from "sidebar.slint";
+import { DashboardState } from "state/dashboard_state.slint";
+import { ShellState } from "state/shell_state.slint";
+
+component DashMetaText inherits Text {
+    font-family: ThemeTokens.font-sans;
+    font-size: ThemeTokens.font-xs;
+    color: ThemeTokens.muted;
+    vertical-alignment: center;
+}
+
+component DashSectionTitle inherits Text {
+    font-family: ThemeTokens.font-sans;
+    font-size: ThemeTokens.font-body;
+    font-weight: 700;
+    color: ThemeTokens.ink;
+    vertical-alignment: center;
+}
+
+component DashFocusToggleButton inherits Rectangle {
+    in property <bool> focused: false;
+    in property <string> accessible-name: "Panel";
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 22px;
+    min-width: max(48px, lbl.preferred-width + 12px);
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: focus.has-focus || root.focused
+        ? ThemeTokens.accent
+        : (touch.has-hover ? ThemeTokens.border-strong : transparent);
+    background: root.focused
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-2 : transparent);
+    opacity: (root.focused || touch.has-hover || focus.has-focus) ? 1.0 : 0.55;
+    animate opacity { duration: ThemeTokens.anim-duration; }
+
+    lbl := Text {
+        text: root.focused
+            ? ThemeTokens.tr("UNFOCUS", "BỎ TẬP TRUNG")
+            : ThemeTokens.tr("FOCUS", "TẬP TRUNG");
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        color: root.focused ? ThemeTokens.accent : (touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: (root.focused ? "Unfocus " : "Focus ") + root.accessible-name;
+        accessible-checked: root.focused;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component DashPanelHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> meta;
+    in property <bool> has-focus-toggle: true;
+    in property <bool> card-focused: false;
+    callback toggle-focus();
+
+    spacing: ThemeTokens.sp-sm;
+    vertical-stretch: 0;
+
+    DashSectionTitle {
+        text: root.title;
+        horizontal-stretch: 0;
+        min-width: 0px;
+        overflow: elide;
+    }
+    if root.meta != "": DashMetaText {
+        text: root.meta;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        overflow: elide;
+    }
+    if root.meta == "": Rectangle {
+        horizontal-stretch: 1;
+    }
+    VerticalLayout {
+        alignment: center;
+        vertical-stretch: 0;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            @children
+            if root.has-focus-toggle: DashFocusToggleButton {
+                focused: root.card-focused;
+                accessible-name: root.title;
+                clicked => { root.toggle-focus(); }
+            }
+        }
+    }
+}
+
+component MiniKpiBox inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    in property <string> tone: "plain"; // "ok" | "warn" | "bad" | "plain"
+
+    border-radius: ThemeTokens.r-control;
+    background: ThemeTokens.surface-2;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-sm;
+        spacing: 2px;
+        alignment: center;
+        Text {
+            text: root.value;
+            font-family: ThemeTokens.font-mono;
+            font-size: 16px;
+            font-weight: 700;
+            color: root.tone == "ok"
+                ? ThemeTokens.ok-ink
+                : (root.tone == "warn"
+                    ? ThemeTokens.warn-ink
+                    : (root.tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.ink));
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component DashQuotaTile inherits SurfaceCard {
+    in property <DashboardToolRow> tool;
+    callback clicked();
+
+    pure function tone-ink(t: string) -> color {
+        if (t == "bad") { return ThemeTokens.bad-ink; }
+        if (t == "warn") { return ThemeTokens.warn-ink; }
+        if (t == "ok") { return ThemeTokens.ok-ink; }
+        return ThemeTokens.ink;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-xs;
+            vertical-stretch: 0;
+            min-width: 0px;
+
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                AgentLogoBadge {
+                    agent: root.tool.agent;
+                    small: true;
+                }
+            }
+            Text {
+                text: root.tool.short-name != "" ? root.tool.short-name : root.tool.agent;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-body;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.tool.status-tone == "ok"
+                        ? ThemeTokens.ok-ink
+                        : (root.tool.status-tone == "warn"
+                            ? ThemeTokens.warn-ink
+                            : (root.tool.status-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            vertical-stretch: 0;
+            Text {
+                text: root.tool.hero-value != "" ? root.tool.hero-value : "—";
+                font-family: ThemeTokens.font-mono;
+                font-size: 22px;
+                font-weight: 700;
+                color: root.tool.bar-tone == "bad"
+                    ? ThemeTokens.bad-ink
+                    : (root.tool.bar-tone == "warn" ? ThemeTokens.warn-ink : ThemeTokens.ink);
+                vertical-alignment: bottom;
+                min-width: 0px;
+                overflow: elide;
+            }
+            if root.tool.hero-unit != "": Text {
+                text: root.tool.hero-unit;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                vertical-alignment: bottom;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+
+        MeterBar {
+            pct: root.tool.quota-pct;
+            tone: root.tool.bar-tone != "" ? root.tool.bar-tone : "plain";
+            bar-height: 5px;
+        }
+
+        // Case A: Multi-model matrix (Antigravity CLI) — explicit 5 GIỜ / TUẦN columns
+        if root.tool.matrix-rows.length > 0: VerticalLayout {
+            spacing: 2px;
+            vertical-stretch: 0;
+            min-width: 0px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                min-width: 0px;
+                Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                Text {
+                    width: 46px;
+                    text: ThemeTokens.tr("5H", "5 GIỜ");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.2px;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+                Text {
+                    width: 46px;
+                    text: ThemeTokens.tr("WK", "TUẦN");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.2px;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            for mitem in root.tool.matrix-rows : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                min-width: 0px;
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                HorizontalLayout {
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    spacing: 4px;
+                    min-width: 0px;
+
+                    Text {
+                        text: mitem.group;
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 600;
+                        color: ThemeTokens.ink;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 46px;
+                        text: mitem.pct-5h >= 0.0 ? "\{Math.round(mitem.pct-5h)}%" : "—";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: mitem.pct-5h >= 0.0 ? root.tone-ink(mitem.tone-5h) : ThemeTokens.muted;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 46px;
+                        text: mitem.pct-week >= 0.0 ? "\{Math.round(mitem.pct-week)}%" : "—";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: mitem.pct-week >= 0.0 ? root.tone-ink(mitem.tone-week) : ThemeTokens.muted;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.tool.matrix-reset-5h != "" || root.tool.matrix-reset-week != "": HorizontalLayout {
+                spacing: 4px;
+                min-width: 0px;
+                VerticalLayout {
+                    alignment: center;
+                    vertical-stretch: 0;
+                    NavVectorIcon {
+                        icon-id: "refresh";
+                        icon-size: 11px;
+                        icon-color: ThemeTokens.muted;
+                    }
+                }
+                Text {
+                    text: (root.tool.matrix-reset-5h != "" ? "5h " + root.tool.matrix-reset-5h : "")
+                        + (root.tool.matrix-reset-5h != "" && root.tool.matrix-reset-week != "" ? " · " : "")
+                        + (root.tool.matrix-reset-week != "" ? ThemeTokens.tr("wk ", "tuần ") + root.tool.matrix-reset-week : "");
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    min-width: 0px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Case B: Multiple quota windows (e.g. Codex 5 HOURS & WEEK)
+        if root.tool.matrix-rows.length == 0 && root.tool.gauges.length > 1: VerticalLayout {
+            spacing: 2px;
+            vertical-stretch: 0;
+            min-width: 0px;
+
+            for g in root.tool.gauges : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                min-width: 0px;
+
+                Rectangle {
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                HorizontalLayout {
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 4px;
+                    min-width: 0px;
+
+                    Text {
+                        text: g.caption != "" ? g.caption : g.window;
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.2px;
+                        color: ThemeTokens.muted;
+                        horizontal-stretch: 0;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: g.pct >= 0.0 ? "\{Math.round(g.pct)}%" : "—";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: g.pct >= 0.0 ? root.tone-ink(g.tone) : ThemeTokens.muted;
+                        horizontal-stretch: 0;
+                        vertical-alignment: center;
+                    }
+                    if g.reset-label == "": Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    if g.reset-label != "": HorizontalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 3px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            vertical-stretch: 0;
+                            NavVectorIcon {
+                                icon-id: "refresh";
+                                icon-size: 11px;
+                                icon-color: ThemeTokens.muted;
+                            }
+                        }
+                        Text {
+                            text: g.reset-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            vertical-alignment: center;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Case C: Single window / Credits / Key pool / Empty
+        if root.tool.matrix-rows.length == 0 && root.tool.gauges.length <= 1: VerticalLayout {
+            spacing: 2px;
+            vertical-stretch: 0;
+            min-width: 0px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                vertical-stretch: 0;
+                min-width: 0px;
+                Text {
+                    text: root.tool.quota-sublabel != "" ? root.tool.quota-sublabel : ThemeTokens.tr("Plan quota", "Hạn mức");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.tool.reset-label != "": HorizontalLayout {
+                    spacing: 3px;
+                    min-width: 0px;
+                    VerticalLayout {
+                        alignment: center;
+                        vertical-stretch: 0;
+                        NavVectorIcon {
+                            icon-id: "refresh";
+                            icon-size: 11px;
+                            icon-color: ThemeTokens.muted;
+                        }
+                    }
+                    Text {
+                        text: root.tool.reset-label;
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        color: ThemeTokens.muted;
+                        min-width: 0px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            if root.tool.windows-summary != ""
+                && root.tool.windows-summary != root.tool.quota-sublabel
+                && root.tool.quota-mode != "credits"
+                && root.tool.quota-mode != "pool"
+                && root.tool.quota-mode != "empty"
+                && root.tool.quota-mode != "error": Text {
+                text: root.tool.windows-summary;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                overflow: elide;
+                min-width: 0px;
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.tool.short-name != "" ? root.tool.short-name : root.tool.agent;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DashTodayCard inherits SurfaceCard {
+    in property <string> projects-count-label;
+    in property <string> today-tasks-label;
+    in property <string> today-running-count;
+    in property <string> today-review-count;
+    in property <string> today-done-count;
+    in property <string> today-failed-count;
+    in property <string> today-tokens-label;
+    in property <string> today-files-label;
+    in property <string> today-caption-label;
+    in property <float> today-ok-ratio;
+    in property <float> today-warn-ratio;
+    in property <float> today-bad-ratio;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("TODAY", "HÔM NAY");
+            meta: root.projects-count-label + " " + ThemeTokens.tr("PROJECTS", "DỰ ÁN");
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            alignment: start;
+            vertical-stretch: 0;
+            Text {
+                text: root.today-tasks-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-hero;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+            }
+            Text {
+                text: ThemeTokens.tr("jobs assigned today", "việc đã giao hôm nay");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+
+        // Desktop / Tablet: 3x2 KPI grid
+        if !ThemeTokens.is-compact: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            HorizontalLayout {
+                spacing: 6px;
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-running-count; label: ThemeTokens.tr("running", "đang chạy"); tone: "ok"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-review-count; label: ThemeTokens.tr("to review", "chờ duyệt"); tone: "warn"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-done-count; label: ThemeTokens.tr("done / merged", "xong / đã merge"); tone: "ok"; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-failed-count; label: ThemeTokens.tr("failed / timeout", "lỗi / timeout"); tone: "bad"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-tokens-label; label: ThemeTokens.tr("tokens today", "token hôm nay"); tone: "plain"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-files-label; label: ThemeTokens.tr("files changed", "file đã sửa"); tone: "plain"; }
+            }
+        }
+
+        // Compact (375px): 2x3 KPI grid
+        if ThemeTokens.is-compact: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            HorizontalLayout {
+                spacing: 6px;
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-running-count; label: ThemeTokens.tr("running", "đang chạy"); tone: "ok"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-review-count; label: ThemeTokens.tr("to review", "chờ duyệt"); tone: "warn"; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-done-count; label: ThemeTokens.tr("done / merged", "xong / đã merge"); tone: "ok"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-failed-count; label: ThemeTokens.tr("failed / timeout", "lỗi / timeout"); tone: "bad"; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-tokens-label; label: ThemeTokens.tr("tokens today", "token hôm nay"); tone: "plain"; }
+                MiniKpiBox { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; value: root.today-files-label; label: ThemeTokens.tr("files changed", "file đã sửa"); tone: "plain"; }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Stacked proportion bar
+        Rectangle {
+            height: 6px;
+            vertical-stretch: 0;
+            border-radius: 3px;
+            background: ThemeTokens.track-bg;
+            clip: true;
+            HorizontalLayout {
+                spacing: 2px;
+                if root.today-ok-ratio > 0.0: Rectangle {
+                    horizontal-stretch: Math.max(0.01, root.today-ok-ratio);
+                    background: ThemeTokens.ok-ink;
+                }
+                if root.today-warn-ratio > 0.0: Rectangle {
+                    horizontal-stretch: Math.max(0.01, root.today-warn-ratio);
+                    background: ThemeTokens.warn-ink;
+                }
+                if root.today-bad-ratio > 0.0: Rectangle {
+                    horizontal-stretch: Math.max(0.01, root.today-bad-ratio);
+                    background: ThemeTokens.bad-ink;
+                }
+                if root.today-ok-ratio <= 0.0 && root.today-warn-ratio <= 0.0 && root.today-bad-ratio <= 0.0: Rectangle {
+                    horizontal-stretch: 1;
+                    background: ThemeTokens.muted;
+                    opacity: 0.3;
+                }
+            }
+        }
+
+        if root.today-caption-label != "": DashMetaText {
+            text: root.today-caption-label;
+            vertical-stretch: 0;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component DashJobListItemView inherits Rectangle {
+    in property <DashboardJobItem> item;
+    in property <bool> is-running: false;
+    callback clicked();
+
+    border-radius: ThemeTokens.r-control;
+    background: touch.has-hover ? ThemeTokens.surface-3 : ThemeTokens.surface-2;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    vertical-stretch: 0;
+
+    HorizontalLayout {
+        padding-left: ThemeTokens.sp-sm;
+        padding-right: ThemeTokens.sp-sm;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: ThemeTokens.sp-sm;
+
+        VerticalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+            AgentLogoBadge { agent: root.item.agent; small: true; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+
+            Text {
+                text: root.item.title;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 600;
+                color: ThemeTokens.ink;
+                min-width: 0px;
+                overflow: elide;
+            }
+
+            if root.is-running: DashMetaText {
+                text: root.item.meta-label;
+                min-width: 0px;
+                overflow: elide;
+            }
+
+            if !root.is-running: HorizontalLayout {
+                spacing: 4px;
+                DashMetaText {
+                    text: root.item.meta-label;
+                    horizontal-stretch: 0;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.item.diff-add-label != "": Text {
+                    text: "+" + root.item.diff-add-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.ok-ink;
+                    vertical-alignment: center;
+                }
+                if root.item.diff-del-label != "": Text {
+                    text: "−" + root.item.diff-del-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.bad-ink;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+            StatusPill {
+                glyph: root.is-running
+                    ? (root.item.status == "running" ? "▶" : "⏳")
+                    : (root.item.status == "done" ? "✓" : (root.item.status == "failed" ? "✕" : "•"));
+                label: root.item.status-label;
+                tone: root.item.status-tone;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DashRunningCard inherits SurfaceCard {
+    in property <[DashboardJobItem]> running-items;
+    in property <string> last-finished-label;
+    in property <bool> desktop-fit: false;
+    in-out property <bool> expanded: false;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback open-task(string);
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("RUNNING", "ĐANG CHẠY");
+            meta: "\{root.running-items.length}";
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+        }
+
+        if root.running-items.length > 0 && !(root.expanded && root.desktop-fit): VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for item[idx] in root.running-items : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                if root.expanded || idx < 4: VerticalLayout {
+                    padding-top: idx > 0 ? 5px : 0px;
+                    DashJobListItemView {
+                        item: item;
+                        is-running: true;
+                        clicked => { root.open-task(item.id); }
+                    }
+                }
+            }
+        }
+
+        if root.running-items.length > 0 && root.expanded && root.desktop-fit: running-scroll := ScrollView {
+            vertical-stretch: 1;
+            preferred-height: 0px;
+            min-height: 0px;
+            min-width: 0px;
+            VerticalLayout {
+                width: running-scroll.visible-width > 0px ? running-scroll.visible-width : Math.max(180px, running-scroll.width);
+                alignment: start;
+                spacing: 5px;
+                for item in root.running-items : DashJobListItemView {
+                    item: item;
+                    is-running: true;
+                    clicked => { root.open-task(item.id); }
+                }
+            }
+        }
+
+        if root.running-items.length > 0 && !(root.expanded && root.desktop-fit): Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if root.running-items.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: ThemeTokens.tr("Nothing running right now", "Không có việc nào đang chạy");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 600;
+                color: ThemeTokens.ink;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.last-finished-label != "": DashMetaText {
+                text: ThemeTokens.tr("Last run finished at ", "Lần chạy gần nhất kết thúc lúc ") + root.last-finished-label;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.running-items.length > 4: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr("Show all (\{root.running-items.length})", "Xem tất cả (\{root.running-items.length})");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}
+
+component DashTokensCard inherits SurfaceCard {
+    in property <string> tokens7d-total-label;
+    in property <string> tokens7d-today-label;
+    in property <string> tokens7d-coverage-label;
+    in property <string> chart-mid-label;
+    in property <string> chart-max-label;
+    in property <[DailyTokenBarRow]> daily-bars;
+    in property <int> default-active-index: -1;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback open-page(string);
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-xs;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("TOKENS PER DAY", "TOKEN THEO NGÀY");
+            meta: ThemeTokens.is-compact ? "" : ThemeTokens.tr("LAST 7 DAYS", "7 NGÀY GẦN NHẤT");
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+
+            FleetButton {
+                label: ThemeTokens.tr("VIEW DATA", "XEM DỮ LIỆU");
+                compact: true;
+                variant: "ghost";
+                vertical-stretch: 0;
+                clicked => { root.open-page("usage"); }
+            }
+        }
+
+        // Summary KPI (wide: horizontal left/right; compact: stacked cleanly)
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 0;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                DashMetaText { text: ThemeTokens.tr("7-DAY TOTAL", "TỔNG 7 NGÀY"); min-width: 0px; overflow: elide; }
+                Text {
+                    text: root.tokens7d-total-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+            }
+            if root.tokens7d-today-label != "": VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                DashMetaText {
+                    text: root.tokens7d-today-label;
+                    horizontal-alignment: right;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if ThemeTokens.is-compact: VerticalLayout {
+            spacing: 2px;
+            vertical-stretch: 0;
+            DashMetaText { text: ThemeTokens.tr("7-DAY TOTAL", "TỔNG 7 NGÀY"); }
+            Text {
+                text: root.tokens7d-total-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: 22px;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                min-width: 0px;
+                overflow: elide;
+            }
+            if root.tokens7d-today-label != "": DashMetaText {
+                text: root.tokens7d-today-label;
+                wrap: word-wrap;
+            }
+        }
+
+        GroupedTokenBarsChart {
+            bars: root.daily-bars;
+            default-active-index: root.default-active-index;
+            show-y-axis: false;
+            compact: ThemeTokens.is-compact;
+            plot-height: ThemeTokens.is-desktop-fit ? 148px : 132px;
+        }
+
+        if root.tokens7d-coverage-label != "": DashMetaText {
+            text: root.tokens7d-coverage-label;
+            vertical-stretch: 0;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component DashPerfWideRowView inherits VerticalLayout {
+    in property <AgentPerfRow> item;
+
+    spacing: 0px;
+    vertical-stretch: 0;
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            horizontal-stretch: 2;
+            min-width: 0px;
+            preferred-width: 0px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                AgentLogoBadge { agent: root.item.agent; small: true; }
+            }
+            Text {
+                text: root.item.title != "" ? root.item.title : root.item.agent;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 600;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.item.runs-label;
+            horizontal-stretch: 0.8;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-alignment: right;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.success-label;
+            horizontal-stretch: 1.2;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-alignment: right;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.ok-ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.avg-time-label;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-alignment: right;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.tokens-label;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-alignment: right;
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component DashPerfCompactRowView inherits Rectangle {
+    in property <AgentPerfRow> item;
+
+    border-radius: ThemeTokens.r-control;
+    background: ThemeTokens.surface-2;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-sm;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                AgentLogoBadge { agent: root.item.agent; small: true; }
+            }
+            Text {
+                text: root.item.title != "" ? root.item.title : root.item.agent;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.item.runs-label + " · " + root.item.success-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ok-ink;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: ThemeTokens.tr("Avg ", "TB ") + root.item.avg-time-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.tokens-label + " tok";
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ink;
+            }
+        }
+    }
+}
+
+component DashPerfCard inherits SurfaceCard {
+    in property <[AgentPerfRow]> perf-rows;
+    in property <bool> desktop-fit: false;
+    in-out property <bool> expanded: false;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("PERFORMANCE · 7 DAYS", "HIỆU SUẤT · 7 NGÀY");
+            meta: ThemeTokens.tr("BY AGENT", "THEO AGENT");
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+        }
+
+        // Wide / Tablet pinned column headers
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-bottom: 4px;
+            spacing: 4px;
+            vertical-stretch: 0;
+            DashMetaText { text: ThemeTokens.tr("AGENT", "AGENT"); horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; overflow: elide; }
+            DashMetaText { text: ThemeTokens.tr("JOBS", "VIỆC"); horizontal-stretch: 0.8; min-width: 0px; preferred-width: 0px; horizontal-alignment: right; overflow: elide; }
+            DashMetaText { text: ThemeTokens.tr("SUCCESS", "THÀNH CÔNG"); horizontal-stretch: 1.2; min-width: 0px; preferred-width: 0px; horizontal-alignment: right; overflow: elide; }
+            DashMetaText { text: ThemeTokens.tr("AVG TIME", "TG TB"); horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; horizontal-alignment: right; overflow: elide; }
+            DashMetaText { text: ThemeTokens.tr("TOKENS", "TOKEN"); horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; horizontal-alignment: right; overflow: elide; }
+        }
+
+        if !ThemeTokens.is-compact && root.perf-rows.length > 0 && !(root.expanded && root.desktop-fit): VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for item[idx] in root.perf-rows : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                if root.expanded || idx < 5: DashPerfWideRowView {
+                    item: item;
+                }
+            }
+        }
+
+        if !ThemeTokens.is-compact && root.perf-rows.length > 0 && root.expanded && root.desktop-fit: perf-scroll := ScrollView {
+            vertical-stretch: 1;
+            preferred-height: 0px;
+            min-height: 0px;
+            min-width: 0px;
+            VerticalLayout {
+                width: perf-scroll.visible-width > 0px ? perf-scroll.visible-width : Math.max(240px, perf-scroll.width);
+                alignment: start;
+                spacing: 0px;
+                for item in root.perf-rows : DashPerfWideRowView {
+                    item: item;
+                }
+            }
+        }
+
+        // Compact (375px) stacked card rows
+        if ThemeTokens.is-compact && root.perf-rows.length > 0: VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for item[idx] in root.perf-rows : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                if root.expanded || idx < 5: VerticalLayout {
+                    padding-top: idx > 0 ? 6px : 0px;
+                    DashPerfCompactRowView { item: item; }
+                }
+            }
+        }
+
+        if root.perf-rows.length > 0 && !(root.expanded && root.desktop-fit): Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if root.perf-rows.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            alignment: center;
+            DashMetaText {
+                text: ThemeTokens.tr("No runs in the last 7 days", "Chưa có lượt chạy trong 7 ngày qua");
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.perf-rows.length > 5: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr("Show all (\{root.perf-rows.length})", "Xem tất cả (\{root.perf-rows.length})");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}
+
+component DashRecentCard inherits SurfaceCard {
+    in property <[DashboardJobItem]> recent-items;
+    in property <bool> desktop-fit: false;
+    in-out property <bool> expanded: false;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback open-task(string);
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("RECENT JOBS", "VIỆC GẦN ĐÂY");
+            meta: "\{root.recent-items.length}";
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+        }
+
+        if root.recent-items.length > 0 && !(root.expanded && root.desktop-fit): VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for item[idx] in root.recent-items : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                if root.expanded || idx < 4: VerticalLayout {
+                    padding-top: idx > 0 ? 5px : 0px;
+                    DashJobListItemView {
+                        item: item;
+                        is-running: false;
+                        clicked => { root.open-task(item.id); }
+                    }
+                }
+            }
+        }
+
+        if root.recent-items.length > 0 && root.expanded && root.desktop-fit: recent-scroll := ScrollView {
+            vertical-stretch: 1;
+            preferred-height: 0px;
+            min-height: 0px;
+            min-width: 0px;
+            VerticalLayout {
+                width: recent-scroll.visible-width > 0px ? recent-scroll.visible-width : Math.max(180px, recent-scroll.width);
+                alignment: start;
+                spacing: 5px;
+                for item in root.recent-items : DashJobListItemView {
+                    item: item;
+                    is-running: false;
+                    clicked => { root.open-task(item.id); }
+                }
+            }
+        }
+
+        if root.recent-items.length > 0 && !(root.expanded && root.desktop-fit): Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if root.recent-items.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            alignment: center;
+            DashMetaText {
+                text: ThemeTokens.tr("No finished jobs yet", "Chưa có việc nào kết thúc");
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.recent-items.length > 4: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr("Show more (\{root.recent-items.length})", "Xem thêm (\{root.recent-items.length})");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}
+
+component DashAttentionItemView inherits VerticalLayout {
+    in property <AttentionItem> item;
+    in property <bool> show-divider: false;
+    callback open-agent-cli(string);
+    callback open-task(string);
+    callback open-page(string);
+
+    spacing: 0px;
+    vertical-stretch: 0;
+
+    if root.show-divider: Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+    }
+
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-left: 2px;
+        padding-right: 2px;
+        spacing: ThemeTokens.sp-sm;
+
+        VerticalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.item.tone == "bad"
+                    ? ThemeTokens.bad-ink
+                    : (root.item.tone == "warn" ? ThemeTokens.warn-ink : ThemeTokens.ok-ink);
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                min-width: 0px;
+                overflow: elide;
+            }
+            DashMetaText {
+                text: root.item.detail;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            vertical-stretch: 0;
+            FleetButton {
+                label: root.item.action-label != "" ? root.item.action-label : ThemeTokens.tr("Open", "Mở");
+                compact: true;
+                vertical-stretch: 0;
+                clicked => {
+                    if (root.item.target-kind == "agent") {
+                        root.open-agent-cli(root.item.target-id);
+                    } else if (root.item.target-kind == "task") {
+                        root.open-task(root.item.target-id);
+                    } else {
+                        root.open-page(root.item.target-id != "" ? root.item.target-id : "jobs");
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DashAttentionCard inherits SurfaceCard {
+    in property <[AttentionItem]> attention-items;
+    in property <bool> desktop-fit: false;
+    in-out property <bool> expanded: false;
+    in property <bool> focused: false;
+    in property <bool> dimmed: false;
+    callback open-agent-cli(string);
+    callback open-task(string);
+    callback open-page(string);
+    callback toggle-focus();
+
+    selected: root.focused;
+    background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+
+    VerticalLayout {
+        padding: ThemeTokens.sp-md;
+        spacing: ThemeTokens.sp-sm;
+
+        DashPanelHead {
+            title: ThemeTokens.tr("NEEDS ATTENTION", "CẦN CHÚ Ý");
+            meta: "\{root.attention-items.length}";
+            card-focused: root.focused;
+            toggle-focus => { root.toggle-focus(); }
+        }
+
+        if root.attention-items.length > 0 && !(root.expanded && root.desktop-fit): VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for item[idx] in root.attention-items : VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 0;
+                if root.expanded || idx < 4: DashAttentionItemView {
+                    item: item;
+                    show-divider: idx > 0;
+                    open-agent-cli(a) => { root.open-agent-cli(a); }
+                    open-task(id) => { root.open-task(id); }
+                    open-page(p) => { root.open-page(p); }
+                }
+            }
+        }
+
+        if root.attention-items.length > 0 && root.expanded && root.desktop-fit: attn-scroll := ScrollView {
+            vertical-stretch: 1;
+            preferred-height: 0px;
+            min-height: 0px;
+            min-width: 0px;
+            VerticalLayout {
+                width: attn-scroll.visible-width > 0px ? attn-scroll.visible-width : Math.max(180px, attn-scroll.width);
+                alignment: start;
+                spacing: 0px;
+                for item[idx] in root.attention-items : DashAttentionItemView {
+                    item: item;
+                    show-divider: idx > 0;
+                    open-agent-cli(a) => { root.open-agent-cli(a); }
+                    open-task(id) => { root.open-task(id); }
+                    open-page(p) => { root.open-page(p); }
+                }
+            }
+        }
+
+        if root.attention-items.length > 0 && !(root.expanded && root.desktop-fit): Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if root.attention-items.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: "✓";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: ThemeTokens.ok-ink;
+                }
+                Text {
+                    text: ThemeTokens.tr("All clear", "Mọi thứ ổn");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-body;
+                    font-weight: 600;
+                    color: ThemeTokens.ok-ink;
+                }
+            }
+        }
+
+        if root.attention-items.length > 4: HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            ExpandToggleButton {
+                expanded: root.expanded;
+                collapsed-text: ThemeTokens.tr("Show more (\{root.attention-items.length})", "Xem thêm (\{root.attention-items.length})");
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}
+
+component DashWorkspaceBody inherits VerticalLayout {
+    in property <bool> desktop-fit: false;
+    in-out property <string> focused-card: "";
+    in-out property <bool> running-expanded: false;
+    in-out property <bool> perf-expanded: false;
+    in-out property <bool> recent-expanded: false;
+    in-out property <bool> attention-expanded: false;
+
+    alignment: root.desktop-fit ? stretch : start;
+    padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : (root.desktop-fit ? ThemeTokens.sp-md : ThemeTokens.sp-lg);
+    spacing: ThemeTokens.is-compact ? ThemeTokens.sp-sm : ThemeTokens.sp-md;
+
+    // ============================================================== CALM HEADER
+    VerticalLayout {
+        spacing: root.desktop-fit ? 8px : 12px;
+        vertical-stretch: 0;
+
+        CalmPageHeader {
+            eyebrow: ThemeTokens.tr("AI WORKSPACE", "KHÔNG GIAN LÀM VIỆC AI");
+            title: ThemeTokens.tr("DASHBOARD", "BẢNG ĐIỀU KHIỂN");
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.border;
+        }
+    }
+
+    if DashboardState.error-message != "": BannerAlert {
+        tone: "error";
+        title: ThemeTokens.tr("Dashboard probe error", "Lỗi nạp dữ liệu bảng điều khiển");
+        detail: DashboardState.error-message;
+        action-label: ThemeTokens.tr("Retry", "Thử lại");
+        action-clicked => { DashboardState.refresh(); }
+    }
+
+    // ======================================================= ROW 1: 5 QUOTA TILES
+    if DashboardState.tools.length > 0: VerticalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 0;
+
+        // Desktop-fit or Wide (>= 1100px): 5 equal-height columns
+        if root.desktop-fit || (!ThemeTokens.is-compact && !ThemeTokens.is-tablet): quota-row := HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+            for tool in DashboardState.tools : DashQuotaTile {
+                tool: tool;
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                clicked => { DashboardState.open-agent-cli(tool.agent); }
+            }
+        }
+
+        // Tablet 680..1099px (non-desktop-fit fallback): 2-column grid
+        if !root.desktop-fit && ThemeTokens.is-tablet: VerticalLayout {
+            spacing: 0px;
+            vertical-stretch: 0;
+            for tile-row-idx in [0, 1, 2] : VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 0px;
+                padding-top: tile-row-idx > 0 && tile-row-idx * 2 < DashboardState.tools.length ? 12px : 0px;
+                if tile-row-idx * 2 < DashboardState.tools.length : HorizontalLayout {
+                    spacing: 12px;
+                    vertical-stretch: 0;
+                    DashQuotaTile {
+                        tool: DashboardState.tools[tile-row-idx * 2];
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        clicked => { DashboardState.open-agent-cli(DashboardState.tools[tile-row-idx * 2].agent); }
+                    }
+                    if tile-row-idx * 2 + 1 < DashboardState.tools.length : DashQuotaTile {
+                        tool: DashboardState.tools[tile-row-idx * 2 + 1];
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        clicked => { DashboardState.open-agent-cli(DashboardState.tools[tile-row-idx * 2 + 1].agent); }
+                    }
+                    if tile-row-idx * 2 + 1 >= DashboardState.tools.length : Rectangle {
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        // Mobile < 680px: 1-column stack
+        if !root.desktop-fit && ThemeTokens.is-compact: VerticalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 0;
+            for tool in DashboardState.tools : DashQuotaTile {
+                tool: tool;
+                vertical-stretch: 0;
+                clicked => { DashboardState.open-agent-cli(tool.agent); }
+            }
+        }
+    }
+
+    // ======================================================= ROW 2: TODAY / RUNNING / TOKENS
+    if root.desktop-fit || ThemeTokens.viewport-width >= 1200px: row2 := HorizontalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: root.desktop-fit ? 1 : 0;
+        min-height: 0px;
+
+        DashTodayCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 10;
+            vertical-stretch: 1;
+            focused: root.focused-card == "today";
+            dimmed: root.focused-card != "" && root.focused-card != "today";
+            toggle-focus => { root.focused-card = root.focused-card == "today" ? "" : "today"; }
+            projects-count-label: DashboardState.projects-count-label;
+            today-tasks-label: DashboardState.today-tasks-label;
+            today-running-count: "\{DashboardState.today-running-count}";
+            today-review-count: "\{DashboardState.today-review-count}";
+            today-done-count: "\{DashboardState.today-done-count}";
+            today-failed-count: "\{DashboardState.today-failed-count}";
+            today-tokens-label: DashboardState.today-tokens-label;
+            today-files-label: DashboardState.today-files-label;
+            today-caption-label: DashboardState.today-caption-label;
+            today-ok-ratio: DashboardState.today-ok-ratio;
+            today-warn-ratio: DashboardState.today-warn-ratio;
+            today-bad-ratio: DashboardState.today-bad-ratio;
+        }
+
+        DashRunningCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 10;
+            vertical-stretch: 1;
+            desktop-fit: root.desktop-fit;
+            expanded <=> root.running-expanded;
+            focused: root.focused-card == "running";
+            dimmed: root.focused-card != "" && root.focused-card != "running";
+            toggle-focus => { root.focused-card = root.focused-card == "running" ? "" : "running"; }
+            running-items: DashboardState.running-items;
+            last-finished-label: DashboardState.last-finished-label;
+            open-task(id) => { DashboardState.open-task(id); }
+        }
+
+        DashTokensCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 16;
+            vertical-stretch: 1;
+            focused: root.focused-card == "tokens";
+            dimmed: root.focused-card != "" && root.focused-card != "tokens";
+            toggle-focus => { root.focused-card = root.focused-card == "tokens" ? "" : "tokens"; }
+            tokens7d-total-label: DashboardState.tokens7d-total-label;
+            tokens7d-today-label: DashboardState.tokens7d-today-label;
+            tokens7d-coverage-label: DashboardState.tokens7d-coverage-label;
+            chart-mid-label: DashboardState.chart-mid-label;
+            chart-max-label: DashboardState.chart-max-label;
+            daily-bars: DashboardState.daily-token-bars;
+            default-active-index: DashboardState.default-active-day-index;
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+
+    if !root.desktop-fit && ThemeTokens.viewport-width >= 680px && ThemeTokens.viewport-width < 1200px: VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-md;
+            vertical-stretch: 0;
+
+            DashTodayCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                focused: root.focused-card == "today";
+                dimmed: root.focused-card != "" && root.focused-card != "today";
+                toggle-focus => { root.focused-card = root.focused-card == "today" ? "" : "today"; }
+                projects-count-label: DashboardState.projects-count-label;
+                today-tasks-label: DashboardState.today-tasks-label;
+                today-running-count: "\{DashboardState.today-running-count}";
+                today-review-count: "\{DashboardState.today-review-count}";
+                today-done-count: "\{DashboardState.today-done-count}";
+                today-failed-count: "\{DashboardState.today-failed-count}";
+                today-tokens-label: DashboardState.today-tokens-label;
+                today-files-label: DashboardState.today-files-label;
+                today-caption-label: DashboardState.today-caption-label;
+                today-ok-ratio: DashboardState.today-ok-ratio;
+                today-warn-ratio: DashboardState.today-warn-ratio;
+                today-bad-ratio: DashboardState.today-bad-ratio;
+            }
+
+            DashRunningCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                desktop-fit: false;
+                expanded <=> root.running-expanded;
+                focused: root.focused-card == "running";
+                dimmed: root.focused-card != "" && root.focused-card != "running";
+                toggle-focus => { root.focused-card = root.focused-card == "running" ? "" : "running"; }
+                running-items: DashboardState.running-items;
+                last-finished-label: DashboardState.last-finished-label;
+                open-task(id) => { DashboardState.open-task(id); }
+            }
+        }
+
+        DashTokensCard {
+            vertical-stretch: 0;
+            focused: root.focused-card == "tokens";
+            dimmed: root.focused-card != "" && root.focused-card != "tokens";
+            toggle-focus => { root.focused-card = root.focused-card == "tokens" ? "" : "tokens"; }
+            tokens7d-total-label: DashboardState.tokens7d-total-label;
+            tokens7d-today-label: DashboardState.tokens7d-today-label;
+            tokens7d-coverage-label: DashboardState.tokens7d-coverage-label;
+            chart-mid-label: DashboardState.chart-mid-label;
+            chart-max-label: DashboardState.chart-max-label;
+            daily-bars: DashboardState.daily-token-bars;
+            default-active-index: DashboardState.default-active-day-index;
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+
+    if !root.desktop-fit && ThemeTokens.is-compact: VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        DashTodayCard {
+            vertical-stretch: 0;
+            focused: root.focused-card == "today";
+            dimmed: root.focused-card != "" && root.focused-card != "today";
+            toggle-focus => { root.focused-card = root.focused-card == "today" ? "" : "today"; }
+            projects-count-label: DashboardState.projects-count-label;
+            today-tasks-label: DashboardState.today-tasks-label;
+            today-running-count: "\{DashboardState.today-running-count}";
+            today-review-count: "\{DashboardState.today-review-count}";
+            today-done-count: "\{DashboardState.today-done-count}";
+            today-failed-count: "\{DashboardState.today-failed-count}";
+            today-tokens-label: DashboardState.today-tokens-label;
+            today-files-label: DashboardState.today-files-label;
+            today-caption-label: DashboardState.today-caption-label;
+            today-ok-ratio: DashboardState.today-ok-ratio;
+            today-warn-ratio: DashboardState.today-warn-ratio;
+            today-bad-ratio: DashboardState.today-bad-ratio;
+        }
+
+        DashRunningCard {
+            vertical-stretch: 0;
+            desktop-fit: false;
+            expanded <=> root.running-expanded;
+            focused: root.focused-card == "running";
+            dimmed: root.focused-card != "" && root.focused-card != "running";
+            toggle-focus => { root.focused-card = root.focused-card == "running" ? "" : "running"; }
+            running-items: DashboardState.running-items;
+            last-finished-label: DashboardState.last-finished-label;
+            open-task(id) => { DashboardState.open-task(id); }
+        }
+
+        DashTokensCard {
+            vertical-stretch: 0;
+            focused: root.focused-card == "tokens";
+            dimmed: root.focused-card != "" && root.focused-card != "tokens";
+            toggle-focus => { root.focused-card = root.focused-card == "tokens" ? "" : "tokens"; }
+            tokens7d-total-label: DashboardState.tokens7d-total-label;
+            tokens7d-today-label: DashboardState.tokens7d-today-label;
+            tokens7d-coverage-label: DashboardState.tokens7d-coverage-label;
+            chart-mid-label: DashboardState.chart-mid-label;
+            chart-max-label: DashboardState.chart-max-label;
+            daily-bars: DashboardState.daily-token-bars;
+            default-active-index: DashboardState.default-active-day-index;
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+
+    // ======================================================= ROW 3: PERF / RECENT / ATTENTION
+    if root.desktop-fit || ThemeTokens.viewport-width >= 1200px: row3 := HorizontalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: root.desktop-fit ? 1 : 0;
+        min-height: 0px;
+
+        DashPerfCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 16;
+            vertical-stretch: 1;
+            desktop-fit: root.desktop-fit;
+            expanded <=> root.perf-expanded;
+            focused: root.focused-card == "perf";
+            dimmed: root.focused-card != "" && root.focused-card != "perf";
+            toggle-focus => { root.focused-card = root.focused-card == "perf" ? "" : "perf"; }
+            perf-rows: DashboardState.perf-rows;
+        }
+
+        DashRecentCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 10;
+            vertical-stretch: 1;
+            desktop-fit: root.desktop-fit;
+            expanded <=> root.recent-expanded;
+            focused: root.focused-card == "recent";
+            dimmed: root.focused-card != "" && root.focused-card != "recent";
+            toggle-focus => { root.focused-card = root.focused-card == "recent" ? "" : "recent"; }
+            recent-items: DashboardState.recent-items;
+            open-task(id) => { DashboardState.open-task(id); }
+        }
+
+        DashAttentionCard {
+            min-width: 0px;
+            preferred-width: 0px;
+            min-height: 0px;
+            horizontal-stretch: 10;
+            vertical-stretch: 1;
+            desktop-fit: root.desktop-fit;
+            expanded <=> root.attention-expanded;
+            focused: root.focused-card == "attention";
+            dimmed: root.focused-card != "" && root.focused-card != "attention";
+            toggle-focus => { root.focused-card = root.focused-card == "attention" ? "" : "attention"; }
+            attention-items: DashboardState.attention-items;
+            open-agent-cli(a) => { DashboardState.open-agent-cli(a); }
+            open-task(id) => { DashboardState.open-task(id); }
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+
+    if !root.desktop-fit && ThemeTokens.viewport-width >= 680px && ThemeTokens.viewport-width < 1200px: VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-md;
+            vertical-stretch: 0;
+
+            DashPerfCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                desktop-fit: false;
+                expanded <=> root.perf-expanded;
+                focused: root.focused-card == "perf";
+                dimmed: root.focused-card != "" && root.focused-card != "perf";
+                toggle-focus => { root.focused-card = root.focused-card == "perf" ? "" : "perf"; }
+                perf-rows: DashboardState.perf-rows;
+            }
+
+            DashRecentCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                desktop-fit: false;
+                expanded <=> root.recent-expanded;
+                focused: root.focused-card == "recent";
+                dimmed: root.focused-card != "" && root.focused-card != "recent";
+                toggle-focus => { root.focused-card = root.focused-card == "recent" ? "" : "recent"; }
+                recent-items: DashboardState.recent-items;
+                open-task(id) => { DashboardState.open-task(id); }
+            }
+        }
+
+        DashAttentionCard {
+            vertical-stretch: 0;
+            desktop-fit: false;
+            expanded <=> root.attention-expanded;
+            focused: root.focused-card == "attention";
+            dimmed: root.focused-card != "" && root.focused-card != "attention";
+            toggle-focus => { root.focused-card = root.focused-card == "attention" ? "" : "attention"; }
+            attention-items: DashboardState.attention-items;
+            open-agent-cli(a) => { DashboardState.open-agent-cli(a); }
+            open-task(id) => { DashboardState.open-task(id); }
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+
+    if !root.desktop-fit && ThemeTokens.is-compact: VerticalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        DashPerfCard {
+            vertical-stretch: 0;
+            desktop-fit: false;
+            expanded <=> root.perf-expanded;
+            focused: root.focused-card == "perf";
+            dimmed: root.focused-card != "" && root.focused-card != "perf";
+            toggle-focus => { root.focused-card = root.focused-card == "perf" ? "" : "perf"; }
+            perf-rows: DashboardState.perf-rows;
+        }
+
+        DashRecentCard {
+            vertical-stretch: 0;
+            desktop-fit: false;
+            expanded <=> root.recent-expanded;
+            focused: root.focused-card == "recent";
+            dimmed: root.focused-card != "" && root.focused-card != "recent";
+            toggle-focus => { root.focused-card = root.focused-card == "recent" ? "" : "recent"; }
+            recent-items: DashboardState.recent-items;
+            open-task(id) => { DashboardState.open-task(id); }
+        }
+
+        DashAttentionCard {
+            vertical-stretch: 0;
+            desktop-fit: false;
+            expanded <=> root.attention-expanded;
+            focused: root.focused-card == "attention";
+            dimmed: root.focused-card != "" && root.focused-card != "attention";
+            toggle-focus => { root.focused-card = root.focused-card == "attention" ? "" : "attention"; }
+            attention-items: DashboardState.attention-items;
+            open-agent-cli(a) => { DashboardState.open-agent-cli(a); }
+            open-task(id) => { DashboardState.open-task(id); }
+            open-page(p) => { DashboardState.open-page(p); }
+        }
+    }
+}
+
+export component DashboardPanel inherits Rectangle {
+    in-out property <string> focused-card: "";
+    in-out property <bool> running-expanded: ShellState.demo-expanded;
+    in-out property <bool> perf-expanded: ShellState.demo-expanded;
+    in-out property <bool> recent-expanded: ShellState.demo-expanded;
+    in-out property <bool> attention-expanded: ShellState.demo-expanded;
+
+    background: transparent;
+
+    if ThemeTokens.is-desktop-fit: DashWorkspaceBody {
+        width: parent.width;
+        height: parent.height;
+        desktop-fit: true;
+        focused-card <=> root.focused-card;
+        running-expanded <=> root.running-expanded;
+        perf-expanded <=> root.perf-expanded;
+        recent-expanded <=> root.recent-expanded;
+        attention-expanded <=> root.attention-expanded;
+    }
+
+    if !ThemeTokens.is-desktop-fit: scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+        DashWorkspaceBody {
+            width: scroll.visible-width > 0px ? scroll.visible-width : root.width;
+            desktop-fit: false;
+            focused-card <=> root.focused-card;
+            running-expanded <=> root.running-expanded;
+            perf-expanded <=> root.perf-expanded;
+            recent-expanded <=> root.recent-expanded;
+            attention-expanded <=> root.attention-expanded;
+        }
+    }
+}

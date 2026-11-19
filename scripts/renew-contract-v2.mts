@@ -1,7 +1,8 @@
 /** P0-B expanded reference capture: lifecycle, recovery, AGY policy, eval/review, model prefs, terminal WS, DB maintenance. */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { closeSync, existsSync, openSync, writeSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import type { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -19,7 +20,7 @@ import { PtyManager, type PtySession, type PtyTarget } from '../server/pty.js';
 import { TaskService } from '../server/service.js';
 import { Store } from '../server/store.js';
 import type { AgentId, Plan, Run, Task } from '../shared/types.js';
-import { normalizer, startRustCoreProcess, type ContractBackend } from './renew-contract.mjs';
+import { normalizer, resolveRustCoreBin, startRustCoreProcess, type ContractBackend } from './renew-contract.mjs';
 import { prepareRustV2Fixtures, readAgySeenArgs } from './renew-contract-v2-rust.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -109,6 +110,63 @@ function corruptRunsIndexDropEntries(dbPath: string): void {
   } finally {
     closeSync(fd);
   }
+}
+
+async function resolveRustCliBin(): Promise<string> {
+  const override = process.env.FLEET_RUST_CLI_BIN?.trim();
+  if (override) {
+    assert(existsSync(override), `FLEET_RUST_CLI_BIN points to missing binary: ${override}`);
+    return override;
+  }
+  const candidates: string[] = [];
+  const coreOverride = process.env.FLEET_RUST_CORE_BIN?.trim();
+  if (coreOverride) {
+    candidates.push(path.join(path.dirname(coreOverride), 'fleet.exe'));
+  }
+  try {
+    const coreBin = await resolveRustCoreBin();
+    candidates.push(path.join(path.dirname(coreBin), 'fleet.exe'));
+  } catch {
+    // Fall back to standard target directories below.
+  }
+  candidates.push(
+    path.join(root, '.tmp/rust-target/debug/fleet.exe'),
+    path.join(root, '.tmp/rust-target/release/fleet.exe'),
+    path.join(root, 'native-slint/target/debug/fleet.exe'),
+    path.join(root, 'native-slint/target/release/fleet.exe'),
+  );
+  let best: { file: string; mtimeMs: number } | null = null;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const info = await stat(candidate);
+    if (!best || info.mtimeMs > best.mtimeMs) best = { file: candidate, mtimeMs: info.mtimeMs };
+  }
+  assert(
+    best,
+    `Rust fleet.exe not found (${candidates.join(', ')}). Build it with: $env:CARGO_TARGET_DIR=".tmp\\rust-target"; cargo build --manifest-path native-slint/Cargo.toml --locked --offline --bin fleet`,
+  );
+  return best.file;
+}
+
+async function runRustFleetDb(
+  bin: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Promise<{ code: number; json: any; stdout: string; stderr: string }> {
+  return await new Promise((resolve, reject) => {
+    execFile(bin, args, { env, cwd, shell: false, windowsHide: true, encoding: 'utf8', timeout: 15_000 }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') return reject(error);
+      const out = String(stdout ?? '');
+      const err = String(stderr ?? '');
+      const code = typeof error?.code === 'number' ? error.code : 0;
+      try {
+        resolve({ code, json: JSON.parse(out), stdout: out, stderr: err });
+      } catch (parseErr) {
+        reject(new Error(`fleet.exe ${args.join(' ')} exited ${code} with non-JSON output: ${(parseErr as Error).message}\nstdout:\n${out}\nstderr:\n${err}`));
+      }
+    });
+  });
 }
 
 async function waitForOutput(
@@ -535,29 +593,61 @@ export async function captureContractV2(backend: ContractBackend = 'node') {
     assert.equal(termDeleteMissing.status, 404);
 
     // 7. Database maintenance (check, corrupt index, check failure, repair preserving rows)
+    const maintDir = path.join(directory, 'db-maint');
+    const maintDb = path.join(maintDir, 'fleet.db');
+    const maintBackups = path.join(maintDir, 'backups');
+    await mkdir(maintDir, { recursive: true });
+    {
+      const maintStore = new Store(maintDb);
+      const maintPlan = maintStore.createPlan({ name: 'Maint Plan', repoPath: repo, baseBranch: 'main' });
+      const maintTask = maintStore.createTask({ planId: maintPlan.id, title: 'Maint Task', agent: 'fake', branch: 'b', worktreePath: repo, checkCmd: null });
+      for (let i = 0; i < 30; i++) {
+        maintStore.createRun({ taskId: maintTask.id, agent: 'fake', brief: `maint ${i}`, note: null, commandPolicy: 'ask', allowedCommands: [] });
+      }
+      maintStore.close();
+      const tmpDb = new DatabaseSync(maintDb);
+      tmpDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      tmpDb.close();
+    }
     let dbMaintenanceSection: unknown;
     if (backend === 'node') {
-      const maintDir = path.join(directory, 'db-maint');
-      const maintDb = path.join(maintDir, 'fleet.db');
-      const maintBackups = path.join(maintDir, 'backups');
-      await mkdir(maintDir, { recursive: true });
-      {
-        const maintStore = new Store(maintDb);
-        const maintPlan = maintStore.createPlan({ name: 'Maint Plan', repoPath: repo, baseBranch: 'main' });
-        const maintTask = maintStore.createTask({ planId: maintPlan.id, title: 'Maint Task', agent: 'fake', branch: 'b', worktreePath: repo, checkCmd: null });
-        for (let i = 0; i < 30; i++) {
-          maintStore.createRun({ taskId: maintTask.id, agent: 'fake', brief: `maint ${i}`, note: null, commandPolicy: 'ask', allowedCommands: [] });
-        }
-        maintStore.close();
-        const tmpDb = new DatabaseSync(maintDb);
-        tmpDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-        tmpDb.close();
-      }
       const dbCheckHealthy = checkDatabase(maintDb);
       corruptRunsIndexDropEntries(maintDb);
       const dbCheckCorrupt = checkDatabase(maintDb);
       const dbRepair = repairDatabase(maintDb, maintBackups);
       const dbCheckAfterRepair = checkDatabase(maintDb);
+      dbMaintenanceSection = {
+        dbCheckHealthy,
+        dbCheckCorrupt: { ok: dbCheckCorrupt.ok, hasRunsIndexError: dbCheckCorrupt.errors.join('\n').includes('idx_runs_taskId') },
+        dbRepair,
+        dbCheckAfterRepair,
+      };
+    } else {
+      const fleetCliBin = await resolveRustCliBin();
+      // Keep db repair isolated from any server running on default port 4500 or env URL.
+      await writeFile(path.join(maintDir, 'fleet.config.json'), JSON.stringify({ port: 0 }));
+      const maintEnv: NodeJS.ProcessEnv = { ...process.env, FLEET_DATA_DIR: maintDir };
+      delete maintEnv.FLEET_SERVER_URL;
+      delete maintEnv.FLEET_SERVER_INSTANCE;
+      delete maintEnv.FLEET_TOKEN_FILE;
+
+      const healthyRes = await runRustFleetDb(fleetCliBin, ['db', 'check', '--json'], maintEnv, maintDir);
+      assert.equal(healthyRes.code, 0, `Expected healthy fleet db check exit 0, got ${healthyRes.code}: ${healthyRes.stderr}`);
+      const dbCheckHealthy = healthyRes.json as { ok: boolean; errors: string[] };
+
+      corruptRunsIndexDropEntries(maintDb);
+      const corruptRes = await runRustFleetDb(fleetCliBin, ['db', 'check', '--json'], maintEnv, maintDir);
+      assert.equal(corruptRes.code, 1, `Expected corrupt fleet db check exit 1, got ${corruptRes.code}: ${corruptRes.stderr}`);
+      const dbCheckCorrupt = corruptRes.json as { ok: boolean; errors: string[] };
+
+      const repairRes = await runRustFleetDb(fleetCliBin, ['db', 'repair', '--yes', '--json'], maintEnv, maintDir);
+      assert.equal(repairRes.code, 0, `Expected fleet db repair exit 0, got ${repairRes.code}: ${repairRes.stderr}`);
+      const dbRepair = repairRes.json;
+
+      const afterRes = await runRustFleetDb(fleetCliBin, ['db', 'check', '--json'], maintEnv, maintDir);
+      assert.equal(afterRes.code, 0, `Expected post-repair fleet db check exit 0, got ${afterRes.code}: ${afterRes.stderr}`);
+      const dbCheckAfterRepair = afterRes.json;
+
       dbMaintenanceSection = {
         dbCheckHealthy,
         dbCheckCorrupt: { ok: dbCheckCorrupt.ok, hasRunsIndexError: dbCheckCorrupt.errors.join('\n').includes('idx_runs_taskId') },
@@ -686,10 +776,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     } else if (target === 'node') {
       assert.deepEqual(contract, reference, 'Node contract v2 drifted from the reviewed renewal baseline');
     } else {
-      const { dbMaintenance: _ignoredUntilP6, ...expectedSections1To6 } = reference as Record<string, unknown>;
-      assert.deepEqual(contract, expectedSections1To6, 'Rust contract v2 drifted from sections 1–6 of the reviewed renewal baseline');
+      assert.deepEqual(contract, reference, 'Rust contract v2 drifted from the reviewed renewal baseline');
     }
     outputs.push(`${target}:${path.relative(root, output)}`);
   }
-  console.log(`RENEW CONTRACT V2 OK (${targets.join(',')}): lifecycle, recovery, AGY policy, eval/review, models, terminal WS; capture ${outputs.join(', ')}`);
+  console.log(`RENEW CONTRACT V2 OK (${targets.join(',')}): lifecycle, recovery, AGY policy, eval/review, models, terminal WS, DB maintenance; capture ${outputs.join(', ')}`);
 }

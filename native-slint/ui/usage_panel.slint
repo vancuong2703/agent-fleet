@@ -1,0 +1,1741 @@
+// P5 · Resources & Usage panel (Viewport-locked desktop layout + GroupedTokenBarsChart + Expand/Collapse drawers).
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { UsageRow } from "types.slint";
+import {
+    SurfaceCard,
+    ChipOption,
+    BannerAlert,
+    AgentLogoBadge,
+    CalmPageHeader,
+    GroupedTokenBarsChart,
+    ExpandToggleButton,
+} from "widgets.slint";
+import { UsageState } from "state/usage_state.slint";
+import { DashboardState } from "state/dashboard_state.slint";
+import { NavVectorIcon, CircleCloseButton } from "sidebar.slint";
+
+component IconActionButton inherits Rectangle {
+    in property <string> icon-id: "refresh";
+    in property <string> label;
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "ghost"
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover;
+    property <bool> pressed: touch.pressed;
+    property <bool> has-focus: focus.has-focus;
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    min-height: root.compact ? 28px : 34px;
+    max-height: root.compact ? 34px : 40px;
+    min-width: Math.max(root.compact ? 32px : 36px, btn-row.preferred-width);
+    border-radius: ThemeTokens.r-control;
+    border-width: root.has-focus ? 2px : (root.variant == "ghost" ? 0px : 1px);
+    border-color: root.has-focus
+        ? ThemeTokens.accent
+        : (root.variant == "primary" ? ThemeTokens.accent-fill : ThemeTokens.border);
+    background: !root.enabled
+        ? ThemeTokens.surface-2
+        : (root.variant == "primary"
+            ? (root.pressed || root.hovered ? ThemeTokens.accent-hover : ThemeTokens.accent-fill)
+            : (root.hovered ? ThemeTokens.surface-3 : (root.variant == "ghost" ? transparent : ThemeTokens.surface)));
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    btn-row := HorizontalLayout {
+        padding-left: root.compact ? 10px : 12px;
+        padding-right: root.compact ? 10px : 12px;
+        padding-top: root.compact ? 4px : 6px;
+        padding-bottom: root.compact ? 4px : 6px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: root.compact ? 13px : 14px;
+                icon-color: !root.enabled
+                    ? ThemeTokens.muted
+                    : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.variant == "primary" ? 600 : 500;
+            color: !root.enabled
+                ? ThemeTokens.muted
+                : (root.variant == "primary" ? ThemeTokens.on-accent : ThemeTokens.ink);
+            vertical-alignment: center;
+            overflow: clip;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component UsageKpiStatCard inherits SurfaceCard {
+    in property <string> title;
+    in property <string> value: "—";
+    in property <string> sub-value: "";
+    in property <color> accent-color: ThemeTokens.accent;
+    in property <bool> show-dot: true;
+    in property <bool> hero-size: true;
+
+    min-width: 0px;
+    vertical-stretch: 0;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 3px;
+        background: root.accent-color;
+    }
+
+    VerticalLayout {
+        padding-top: 11px;
+        padding-bottom: 10px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+
+            if root.show-dot: VerticalLayout {
+                alignment: center;
+                vertical-stretch: 0;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.accent-color;
+                }
+            }
+
+            Text {
+                text: root.title;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.35px;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.value == "" ? "—" : root.value;
+            font-family: ThemeTokens.font-mono;
+            font-size: root.hero-size
+                ? (ThemeTokens.is-compact ? 22px : ThemeTokens.font-hero)
+                : (ThemeTokens.is-compact ? 18px : 20px);
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            overflow: elide;
+        }
+
+        if root.sub-value != "": Text {
+            text: root.sub-value;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+    }
+}
+
+component HardwareSummaryTile inherits SurfaceCard {
+    in property <string> title;
+    in property <string> value: "—";
+    in property <string> sub-value: "";
+    in property <color> accent-color: ThemeTokens.accent;
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    vertical-stretch: 0;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: 100%;
+        background: root.accent-color;
+    }
+
+    VerticalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.title;
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.35px;
+                color: ThemeTokens.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: root.value == "" ? "—" : root.value;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-h2;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.sub-value != "": Text {
+            text: root.sub-value;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            color: ThemeTokens.muted;
+            overflow: elide;
+        }
+    }
+}
+
+component UsageSplitRowItem inherits VerticalLayout {
+    in property <UsageRow> item;
+    in property <bool> is-model-table: false;
+
+    vertical-stretch: 0;
+    spacing: 0px;
+
+    Rectangle {
+        background: item-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+        vertical-stretch: 0;
+
+        item-touch := TouchArea {}
+
+        HorizontalLayout {
+            padding-top: 7px;
+            padding-bottom: 7px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 6px;
+
+            // Col 1: Logo + Agent/Model + optional provider tag
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: root.is-model-table ? 160px : 110px;
+                spacing: 6px;
+
+                VerticalLayout {
+                    alignment: center;
+                    vertical-stretch: 0;
+                    AgentLogoBadge {
+                        agent: root.item.agent;
+                        small: true;
+                    }
+                }
+
+                Text {
+                    text: root.item.label != "" ? root.item.label : "—";
+                    font-family: root.is-model-table ? ThemeTokens.font-mono : ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-sm;
+                    font-weight: 600;
+                    color: ThemeTokens.ink;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: root.is-model-table && root.item.sub-label != "" ? 0 : 1;
+                    max-width: root.is-model-table && root.item.sub-label != "" ? 220px : 2000px;
+                    min-width: 0px;
+                }
+
+                if root.is-model-table && root.item.sub-label != "": Text {
+                    text: root.item.sub-label;
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                    min-width: 0px;
+                }
+
+                if root.is-model-table && root.item.sub-label != "": Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    background: transparent;
+                }
+            }
+
+            // Col 2: IN (no cache)
+            HorizontalLayout {
+                width: 56px;
+                horizontal-stretch: 0;
+                spacing: 2px;
+
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: root.item.input-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.item.partial-split: Text {
+                    text: "*";
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.warn-ink;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Col 3: Cache
+            Text {
+                width: 52px;
+                horizontal-stretch: 0;
+                text: root.item.cached-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Col 4: OUT
+            Text {
+                width: 52px;
+                horizontal-stretch: 0;
+                text: root.item.output-label;
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Col 5: Cost
+            Text {
+                width: 72px;
+                horizontal-stretch: 0;
+                text: ThemeTokens.english
+                    ? root.item.cost-usd-label
+                    : (root.item.cost-vnd-label != "—" ? root.item.cost-vnd-label : root.item.cost-usd-label);
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 600;
+                color: ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Col 6: Runs
+            Text {
+                width: 42px;
+                horizontal-stretch: 0;
+                text: "\{root.item.runs}";
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                color: ThemeTokens.ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+
+            // Col 7: Priced
+            HorizontalLayout {
+                width: 64px;
+                horizontal-stretch: 0;
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if root.item.partial-pricing: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 999px;
+                        border-width: 1px;
+                        border-color: ThemeTokens.warn-border;
+                        background: ThemeTokens.warn-soft;
+
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            Text {
+                                text: root.item.priced-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 700;
+                                color: ThemeTokens.warn-ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if !root.item.partial-pricing: Text {
+                    text: root.item.priced-label != "" ? root.item.priced-label : "—";
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+        vertical-stretch: 0;
+    }
+}
+
+component UsageSplitTableHeader inherits VerticalLayout {
+    in property <bool> is-model-table: false;
+
+    vertical-stretch: 0;
+    spacing: 0px;
+
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 6px;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 6px;
+        vertical-stretch: 0;
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: root.is-model-table ? 160px : 110px;
+            text: root.is-model-table
+                ? ThemeTokens.tr("MODEL", "MODEL")
+                : ThemeTokens.tr("AGENT", "AGENT");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 56px;
+            horizontal-stretch: 0;
+            text: "IN";
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 52px;
+            horizontal-stretch: 0;
+            text: "CACHE";
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 52px;
+            horizontal-stretch: 0;
+            text: "OUT";
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 72px;
+            horizontal-stretch: 0;
+            text: ThemeTokens.tr("COST", "CHI PHÍ");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 42px;
+            horizontal-stretch: 0;
+            text: ThemeTokens.tr("RUNS", "LƯỢT");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 64px;
+            horizontal-stretch: 0;
+            text: ThemeTokens.tr("PRICED", "ĐỊNH GIÁ");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.35px;
+            color: ThemeTokens.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border-strong;
+        vertical-stretch: 0;
+    }
+}
+
+component UsageCompactSplitRow inherits VerticalLayout {
+    in property <UsageRow> item;
+    in property <bool> is-model-table: false;
+
+    vertical-stretch: 0;
+    spacing: 0px;
+
+    VerticalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                AgentLogoBadge { agent: root.item.agent; small: true; }
+            }
+            Text {
+                text: root.item.label != "" ? root.item.label : "—";
+                font-family: root.is-model-table ? ThemeTokens.font-mono : ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-sm;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: ThemeTokens.english
+                    ? root.item.cost-usd-label
+                    : (root.item.cost-vnd-label != "—" ? root.item.cost-vnd-label : root.item.cost-usd-label);
+                font-family: ThemeTokens.font-mono;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                color: ThemeTokens.accent;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: "IN " + root.item.input-label + (root.item.partial-split ? "*" : "")
+                + " · Cache " + root.item.cached-label
+                + " · OUT " + root.item.output-label
+                + " · \{root.item.runs} " + ThemeTokens.tr("runs", "lượt")
+                + " · " + (root.item.priced-label != "" ? root.item.priced-label : "—");
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.font-xs;
+            color: root.item.partial-pricing || root.item.partial-split ? ThemeTokens.warn-ink : ThemeTokens.muted;
+            wrap: word-wrap;
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+        vertical-stretch: 0;
+    }
+}
+
+// Reusable split table (used for both `By Model` and `By Agent`)
+component UsageSplitTable inherits VerticalLayout {
+    in property <string> caption;
+    in property <bool> show-caption: true;
+    in property <[UsageRow]> rows;
+    in property <bool> is-model-table: false;
+    in property <string> empty-text;
+    in property <int> max-collapsed-rows: 0; // 0 = show all
+    in-out property <bool> expanded: false;
+    in property <bool> inner-scroll-when-expanded: false;
+
+    min-width: 0px;
+    spacing: 0px;
+
+    if root.show-caption && root.caption != "": HorizontalLayout {
+        padding-bottom: 8px;
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        Text {
+            text: root.caption;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-body;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            height: 24px;
+            border-radius: 999px;
+            border-width: 1px;
+            border-color: ThemeTokens.border;
+            background: ThemeTokens.surface-2;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: "\{root.rows.length}";
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.max-collapsed-rows > 0 && root.rows.length > root.max-collapsed-rows: ExpandToggleButton {
+            expanded: root.expanded;
+            collapsed-text: ThemeTokens.tr("View all", "Xem tất cả") + " (\{root.rows.length})";
+            expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+            clicked => { root.expanded = !root.expanded; }
+        }
+    }
+
+    if !ThemeTokens.is-compact: UsageSplitTableHeader {
+        is-model-table: root.is-model-table;
+    }
+
+    if root.rows.length == 0: VerticalLayout {
+        padding: 16px;
+        vertical-stretch: 0;
+        Text {
+            text: root.empty-text != "" ? root.empty-text : ThemeTokens.tr("No entries in range", "Không có mục trong khoảng");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            color: ThemeTokens.muted;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.rows.length > 0 && !(root.inner-scroll-when-expanded && root.expanded): VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 0px;
+
+        for item[idx] in root.rows: VerticalLayout {
+            vertical-stretch: 0;
+            if root.max-collapsed-rows <= 0 || root.expanded || idx < root.max-collapsed-rows: VerticalLayout {
+                if !ThemeTokens.is-compact: UsageSplitRowItem {
+                    item: item;
+                    is-model-table: root.is-model-table;
+                }
+                if ThemeTokens.is-compact: UsageCompactSplitRow {
+                    item: item;
+                    is-model-table: root.is-model-table;
+                }
+            }
+        }
+    }
+
+    if root.rows.length > 0 && root.inner-scroll-when-expanded && root.expanded: split-scroll := ScrollView {
+        vertical-stretch: 1;
+        min-height: 160px;
+
+        VerticalLayout {
+            width: split-scroll.visible-width > 0px ? split-scroll.visible-width : 420px;
+            alignment: start;
+            spacing: 0px;
+
+            for item in root.rows: VerticalLayout {
+                if !ThemeTokens.is-compact: UsageSplitRowItem {
+                    item: item;
+                    is-model-table: root.is-model-table;
+                }
+                if ThemeTokens.is-compact: UsageCompactSplitRow {
+                    item: item;
+                    is-model-table: root.is-model-table;
+                }
+            }
+        }
+    }
+}
+
+component DailyBarsCard inherits SurfaceCard {
+    min-width: 0px;
+
+    VerticalLayout {
+        padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+        spacing: ThemeTokens.sp-sm;
+
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+
+            Text {
+                text: ThemeTokens.tr("DAILY TOKEN USAGE", "BIỂU ĐỒ TOKEN THEO NGÀY");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-body;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if UsageState.qoder-credits-label != "—": Rectangle {
+                height: 24px;
+                border-radius: 999px;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                background: ThemeTokens.surface-2;
+
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 4px;
+                    Text {
+                        text: ThemeTokens.tr("Qoder credits:", "Credit Qoder:") + " " + UsageState.qoder-credits-label;
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 600;
+                        color: ThemeTokens.muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        GroupedTokenBarsChart {
+            bars: UsageState.daily-bars;
+            show-y-axis: true;
+            y-max-label: UsageState.y-max-label;
+            y-mid-label: UsageState.y-mid-label;
+            compact: ThemeTokens.is-compact;
+            plot-height: ThemeTokens.is-compact
+                ? 128px
+                : (ThemeTokens.is-desktop-fit
+                    ? (ThemeTokens.viewport-height >= 920px ? 210px : 156px)
+                    : 164px);
+        }
+    }
+}
+
+component UsageHeaderSection inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: ThemeTokens.sp-sm;
+
+    CalmPageHeader {
+        eyebrow: ThemeTokens.tr("BUDGET & HARDWARE", "NGÂN SÁCH & PHẦN CỨNG");
+        title: ThemeTokens.tr("RESOURCES & USAGE", "TÀI NGUYÊN & SỬ DỤNG");
+
+        if !ThemeTokens.is-compact: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            VerticalLayout {
+                alignment: center;
+                ChipOption {
+                    label: ThemeTokens.tr("7 days", "7 ngày");
+                    active: UsageState.days == 7;
+                    clicked => {
+                        UsageState.days = 7;
+                        UsageState.days-changed(7);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ChipOption {
+                    label: ThemeTokens.tr("30 days", "30 ngày");
+                    active: UsageState.days == 30;
+                    clicked => {
+                        UsageState.days = 30;
+                        UsageState.days-changed(30);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ChipOption {
+                    label: ThemeTokens.tr("90 days", "90 ngày");
+                    active: UsageState.days == 90;
+                    clicked => {
+                        UsageState.days = 90;
+                        UsageState.days-changed(90);
+                    }
+                }
+            }
+
+            if ThemeTokens.viewport-width >= 1280px: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: ThemeTokens.tr("VND/USD:", "Tỷ giá:");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    LineEdit {
+                        width: 84px;
+                        text: UsageState.vnd-rate;
+                        placeholder-text: "25500";
+                        edited(v) => {
+                            UsageState.vnd-rate = v;
+                            UsageState.vnd-rate-changed(v);
+                        }
+                        accepted(v) => {
+                            UsageState.vnd-rate = v;
+                            UsageState.vnd-rate-changed(v);
+                        }
+                    }
+                }
+            }
+
+            if ThemeTokens.viewport-width >= 1100px: VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-id: "copy";
+                    label: ThemeTokens.tr("Export report", "Xuất báo cáo");
+                    variant: "secondary";
+                    compact: true;
+                    clicked => { UsageState.export-report(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-id: "refresh";
+                    label: UsageState.loading
+                        ? ThemeTokens.tr("Loading...", "Đang tải...")
+                        : ThemeTokens.tr("Refresh", "Làm mới");
+                    variant: "secondary";
+                    compact: true;
+                    enabled: !UsageState.loading;
+                    clicked => { UsageState.refresh(); }
+                }
+            }
+        }
+    }
+
+    // Secondary compact control row when viewport < 1280px (keeps header uncluttered without horizontal overflow)
+    if ThemeTokens.viewport-width < 1280px: HorizontalLayout {
+        spacing: 8px;
+        vertical-stretch: 0;
+
+        if ThemeTokens.is-compact: HorizontalLayout {
+            spacing: 6px;
+            ChipOption {
+                label: "7d";
+                active: UsageState.days == 7;
+                clicked => { UsageState.days = 7; UsageState.days-changed(7); }
+            }
+            ChipOption {
+                label: "30d";
+                active: UsageState.days == 30;
+                clicked => { UsageState.days = 30; UsageState.days-changed(30); }
+            }
+            ChipOption {
+                label: "90d";
+                active: UsageState.days == 90;
+                clicked => { UsageState.days = 90; UsageState.days-changed(90); }
+            }
+        }
+
+        Text {
+            text: ThemeTokens.tr("VND/USD:", "Tỷ giá:");
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 600;
+            color: ThemeTokens.muted;
+            vertical-alignment: center;
+        }
+        LineEdit {
+            width: 82px;
+            text: UsageState.vnd-rate;
+            placeholder-text: "25500";
+            edited(v) => {
+                UsageState.vnd-rate = v;
+                UsageState.vnd-rate-changed(v);
+            }
+            accepted(v) => {
+                UsageState.vnd-rate = v;
+                UsageState.vnd-rate-changed(v);
+            }
+        }
+        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+        if ThemeTokens.viewport-width < 1100px: IconActionButton {
+            icon-id: "copy";
+            label: ThemeTokens.tr("Export", "Xuất");
+            variant: "secondary";
+            compact: true;
+            clicked => { UsageState.export-report(); }
+        }
+        if ThemeTokens.is-compact: IconActionButton {
+            icon-id: "refresh";
+            label: ThemeTokens.tr("Refresh", "Làm mới");
+            variant: "secondary";
+            compact: true;
+            enabled: !UsageState.loading;
+            clicked => { UsageState.refresh(); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ThemeTokens.border;
+        vertical-stretch: 0;
+    }
+
+    if UsageState.error-message != "": BannerAlert {
+        vertical-stretch: 0;
+        tone: "error";
+        title: ThemeTokens.tr("Could not load usage data", "Không tải được dữ liệu sử dụng");
+        detail: UsageState.error-message;
+        action-label: ThemeTokens.tr("Retry", "Thử lại");
+        action-clicked => { UsageState.refresh(); }
+    }
+
+    if UsageState.vnd-rate-error != "": BannerAlert {
+        vertical-stretch: 0;
+        tone: "warn";
+        title: ThemeTokens.tr("Invalid FX rate", "Tỷ giá không hợp lệ");
+        detail: UsageState.vnd-rate-error;
+    }
+
+    if UsageState.export-notice != "": BannerAlert {
+        vertical-stretch: 0;
+        tone: "ok";
+        title: UsageState.export-notice;
+        action-label: ThemeTokens.tr("Dismiss", "Đóng");
+        action-clicked => { UsageState.export-notice = ""; }
+    }
+}
+
+component UsageKpiStrip inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: 8px;
+
+    if ThemeTokens.viewport-width >= 960px: HorizontalLayout {
+        spacing: ThemeTokens.sp-md;
+        UsageKpiStatCard {
+            horizontal-stretch: 1;
+            title: ThemeTokens.tr("TOTAL TOKENS", "TỔNG TOKEN");
+            value: UsageState.total-tokens;
+            sub-value: UsageState.total-tokens-sub;
+            accent-color: ThemeTokens.chart-in;
+        }
+        UsageKpiStatCard {
+            horizontal-stretch: 1;
+            title: ThemeTokens.tr("ESTIMATED COST", "CHI PHÍ ƯỚC TÍNH");
+            value: ThemeTokens.english
+                ? UsageState.total-cost-usd
+                : (UsageState.total-cost-vnd != "—" ? UsageState.total-cost-vnd : UsageState.total-cost-usd);
+            sub-value: ThemeTokens.english
+                ? (UsageState.total-cost-vnd != "—" ? "≈ " + UsageState.total-cost-vnd : UsageState.vnd-rate-note)
+                : (UsageState.total-cost-usd != "—" ? UsageState.total-cost-usd + " · " + UsageState.vnd-rate-note : UsageState.vnd-rate-note);
+            accent-color: ThemeTokens.accent;
+        }
+        UsageKpiStatCard {
+            horizontal-stretch: 1;
+            title: ThemeTokens.tr("RUNS", "SỐ LƯỢT CHẠY");
+            value: UsageState.total-runs-short;
+            sub-value: UsageState.total-runs-sub;
+            accent-color: ThemeTokens.chart-out;
+        }
+        UsageKpiStatCard {
+            horizontal-stretch: 1;
+            title: ThemeTokens.tr("CACHE HIT", "TỶ LỆ CACHE HIT");
+            value: UsageState.cache-hit-label;
+            sub-value: UsageState.cache-hit-sub;
+            accent-color: ThemeTokens.chart-cache;
+        }
+    }
+
+    if ThemeTokens.viewport-width < 960px: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard {
+                horizontal-stretch: 1;
+                title: ThemeTokens.tr("TOTAL TOKENS", "TỔNG TOKEN");
+                value: UsageState.total-tokens;
+                sub-value: UsageState.total-tokens-sub;
+                accent-color: ThemeTokens.chart-in;
+            }
+            UsageKpiStatCard {
+                horizontal-stretch: 1;
+                title: ThemeTokens.tr("ESTIMATED COST", "CHI PHÍ ƯỚC TÍNH");
+                value: ThemeTokens.english
+                    ? UsageState.total-cost-usd
+                    : (UsageState.total-cost-vnd != "—" ? UsageState.total-cost-vnd : UsageState.total-cost-usd);
+                sub-value: ThemeTokens.english
+                    ? (UsageState.total-cost-vnd != "—" ? "≈ " + UsageState.total-cost-vnd : "")
+                    : (UsageState.total-cost-usd != "—" ? UsageState.total-cost-usd : "");
+                accent-color: ThemeTokens.accent;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard {
+                horizontal-stretch: 1;
+                title: ThemeTokens.tr("RUNS", "SỐ LƯỢT CHẠY");
+                value: UsageState.total-runs-short;
+                sub-value: UsageState.total-runs-sub;
+                accent-color: ThemeTokens.chart-out;
+            }
+            UsageKpiStatCard {
+                horizontal-stretch: 1;
+                title: ThemeTokens.tr("CACHE HIT", "TỶ LỆ CACHE HIT");
+                value: UsageState.cache-hit-label;
+                sub-value: UsageState.cache-hit-sub;
+                accent-color: ThemeTokens.chart-cache;
+            }
+        }
+    }
+}
+
+component UsageHardwareBreakdownContent inherits VerticalLayout {
+    in property <bool> show-process-table: true;
+    spacing: ThemeTokens.sp-md;
+    vertical-stretch: 0;
+
+    // 6-col desktop, 3x2 tablet, 2x3 compact
+    if ThemeTokens.viewport-width >= 1100px: HorizontalLayout {
+        spacing: 8px;
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "APP RAM"; value: UsageState.app-ram-label; accent-color: ThemeTokens.accent; }
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "AGENT RAM"; value: UsageState.agent-ram-label; accent-color: ThemeTokens.chart-cost; }
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "TOTAL FLEET RAM"; value: UsageState.total-ram-label; accent-color: ThemeTokens.bad-ink; }
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "CPU"; value: UsageState.cpu-label; accent-color: ThemeTokens.chart-out; }
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "GPU"; value: UsageState.gpu-label; accent-color: ThemeTokens.chart-cache; }
+        UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "SYSTEM RAM"; value: UsageState.system-ram-label; accent-color: ThemeTokens.muted; }
+    }
+
+    if ThemeTokens.viewport-width >= 680px && ThemeTokens.viewport-width < 1100px: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "APP RAM"; value: UsageState.app-ram-label; accent-color: ThemeTokens.accent; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "AGENT RAM"; value: UsageState.agent-ram-label; accent-color: ThemeTokens.chart-cost; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "TOTAL FLEET RAM"; value: UsageState.total-ram-label; accent-color: ThemeTokens.bad-ink; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "CPU"; value: UsageState.cpu-label; accent-color: ThemeTokens.chart-out; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "GPU"; value: UsageState.gpu-label; accent-color: ThemeTokens.chart-cache; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "SYSTEM RAM"; value: UsageState.system-ram-label; accent-color: ThemeTokens.muted; }
+        }
+    }
+
+    if ThemeTokens.is-compact: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "APP RAM"; value: UsageState.app-ram-label; accent-color: ThemeTokens.accent; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "AGENT RAM"; value: UsageState.agent-ram-label; accent-color: ThemeTokens.chart-cost; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "TOTAL FLEET RAM"; value: UsageState.total-ram-label; accent-color: ThemeTokens.bad-ink; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "CPU"; value: UsageState.cpu-label; accent-color: ThemeTokens.chart-out; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "GPU"; value: UsageState.gpu-label; accent-color: ThemeTokens.chart-cache; }
+            UsageKpiStatCard { horizontal-stretch: 1; hero-size: false; show-dot: false; title: "SYSTEM RAM"; value: UsageState.system-ram-label; accent-color: ThemeTokens.muted; }
+        }
+    }
+
+    if root.show-process-table && UsageState.process-rows.length > 0: VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: ThemeTokens.tr("PROCESS BREAKDOWN", "CHI TIẾT TIẾN TRÌNH");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-xs;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: ThemeTokens.muted;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if UsageState.process-rows.length > 6: ExpandToggleButton {
+                expanded: UsageState.process-list-expanded;
+                collapsed-text: ThemeTokens.tr("View all", "Xem tất cả") + " (\{UsageState.process-rows.length})";
+                expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+                clicked => { UsageState.process-list-expanded = !UsageState.process-list-expanded; }
+            }
+        }
+
+        if !ThemeTokens.is-compact: VerticalLayout {
+            spacing: 0px;
+
+            HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 6px;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 8px;
+
+                Text {
+                    width: 78px;
+                    text: "PID";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: ThemeTokens.tr("PROCESS", "TIẾN TRÌNH");
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.muted;
+                }
+                Text {
+                    width: 84px;
+                    text: "CPU";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                }
+                Text {
+                    width: 96px;
+                    text: "RAM";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 700;
+                    color: ThemeTokens.muted;
+                    horizontal-alignment: right;
+                }
+            }
+
+            Rectangle { height: 1px; background: ThemeTokens.border-strong; }
+
+            for proc[idx] in UsageState.process-rows: VerticalLayout {
+                spacing: 0px;
+
+                if UsageState.process-list-expanded || idx < 6: VerticalLayout {
+                    spacing: 0px;
+                    HorizontalLayout {
+                        padding-top: 7px;
+                        padding-bottom: 7px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 8px;
+
+                        Text {
+                            width: 78px;
+                            text: "\{proc.pid}";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: proc.name;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-sm;
+                            font-weight: 600;
+                            color: ThemeTokens.ink;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 84px;
+                            text: proc.cpu-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.ink;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 96px;
+                            text: proc.mem-label;
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 600;
+                            color: ThemeTokens.accent;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: ThemeTokens.border; }
+                }
+            }
+        }
+
+        if ThemeTokens.is-compact: VerticalLayout {
+            spacing: 0px;
+            for proc[idx] in UsageState.process-rows: VerticalLayout {
+                spacing: 0px;
+                if UsageState.process-list-expanded || idx < 6: VerticalLayout {
+                    spacing: 0px;
+                    VerticalLayout {
+                        padding-top: 7px;
+                        padding-bottom: 7px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "PID \{proc.pid}";
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.muted;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: proc.name;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-sm;
+                                font-weight: 600;
+                                color: ThemeTokens.ink;
+                                overflow: elide;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: "CPU " + proc.cpu-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.muted;
+                            }
+                            Text {
+                                text: "RAM " + proc.mem-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 600;
+                                color: ThemeTokens.accent;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: ThemeTokens.border; }
+                }
+            }
+        }
+    }
+
+    if UsageState.notes-text != "": Text {
+        text: UsageState.notes-text;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        color: ThemeTokens.muted;
+        wrap: word-wrap;
+    }
+}
+
+component UsageTogglePillBar inherits SurfaceCard {
+    in property <string> title;
+    in property <string> badge-text;
+    in property <bool> expanded: false;
+    callback toggled();
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    vertical-stretch: 0;
+    background: bar-touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    bar-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.title;
+        clicked => { root.toggled(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+
+        Text {
+            text: root.title;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        if root.badge-text != "": Rectangle {
+            height: 24px;
+            border-radius: 999px;
+            border-width: 1px;
+            border-color: ThemeTokens.border;
+            background: ThemeTokens.surface-2;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: root.badge-text;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    color: ThemeTokens.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        ExpandToggleButton {
+            expanded: root.expanded;
+            collapsed-text: ThemeTokens.tr("Expand", "Mở rộng");
+            expanded-text: ThemeTokens.tr("Collapse", "Thu gọn");
+            clicked => { root.toggled(); }
+        }
+    }
+}
+
+component UsageBottomSection inherits VerticalLayout {
+    vertical-stretch: 0;
+    spacing: ThemeTokens.sp-sm;
+
+    // Compact 3-col Hardware summary KPI strip (CPU, RAM App/Agent, GPU)
+    if !ThemeTokens.is-compact: HorizontalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        HardwareSummaryTile {
+            title: "CPU";
+            value: UsageState.cpu-label;
+            sub-value: UsageState.process-rows.length > 0
+                ? "\{UsageState.process-rows.length} " + ThemeTokens.tr("processes", "tiến trình")
+                : ThemeTokens.tr("Fleet process tree", "Tiến trình Fleet");
+            accent-color: ThemeTokens.chart-out;
+        }
+
+        HardwareSummaryTile {
+            title: ThemeTokens.tr("RAM APP / AGENT", "RAM APP / AGENT");
+            value: UsageState.total-ram-label;
+            sub-value: "App " + UsageState.app-ram-label + " · Agent " + UsageState.agent-ram-label;
+            accent-color: ThemeTokens.accent;
+        }
+
+        HardwareSummaryTile {
+            title: "GPU";
+            value: UsageState.gpu-label;
+            sub-value: UsageState.system-ram-label != "—"
+                ? ThemeTokens.tr("Host RAM ", "RAM máy ") + UsageState.system-ram-label
+                : ThemeTokens.tr("Graphics adapter", "Bộ xử lý đồ họa");
+            accent-color: ThemeTokens.chart-cache;
+        }
+    }
+
+    if ThemeTokens.is-compact: VerticalLayout {
+        spacing: 8px;
+        HardwareSummaryTile {
+            title: "CPU";
+            value: UsageState.cpu-label;
+            sub-value: UsageState.process-rows.length > 0
+                ? "\{UsageState.process-rows.length} " + ThemeTokens.tr("processes", "tiến trình")
+                : "";
+            accent-color: ThemeTokens.chart-out;
+        }
+        HardwareSummaryTile {
+            title: ThemeTokens.tr("RAM APP / AGENT", "RAM APP / AGENT");
+            value: UsageState.total-ram-label;
+            sub-value: "App " + UsageState.app-ram-label + " · Agent " + UsageState.agent-ram-label;
+            accent-color: ThemeTokens.accent;
+        }
+        HardwareSummaryTile {
+            title: "GPU";
+            value: UsageState.gpu-label;
+            sub-value: UsageState.system-ram-label != "—"
+                ? ThemeTokens.tr("Host RAM ", "RAM máy ") + UsageState.system-ram-label
+                : "";
+            accent-color: ThemeTokens.chart-cache;
+        }
+    }
+
+    // Two clean expand toggle bars (`Phân bổ theo model` and `Chi tiết phần cứng & tiến trình`)
+    if !ThemeTokens.is-compact: HorizontalLayout {
+        spacing: ThemeTokens.sp-md;
+        vertical-stretch: 0;
+
+        UsageTogglePillBar {
+            title: ThemeTokens.tr("Split by model", "Phân bổ theo model");
+            badge-text: "\{UsageState.by-model-rows.length} " + ThemeTokens.tr("models", "model");
+            expanded: UsageState.model-split-expanded;
+            toggled => { UsageState.model-split-expanded = !UsageState.model-split-expanded; }
+        }
+
+        UsageTogglePillBar {
+            title: ThemeTokens.tr("Hardware & process breakdown", "Chi tiết phần cứng & tiến trình");
+            badge-text: "\{UsageState.process-rows.length} " + ThemeTokens.tr("processes", "tiến trình");
+            expanded: UsageState.hardware-expanded;
+            toggled => { UsageState.hardware-expanded = !UsageState.hardware-expanded; }
+        }
+    }
+
+    if ThemeTokens.is-compact: VerticalLayout {
+        spacing: 8px;
+
+        UsageTogglePillBar {
+            title: ThemeTokens.tr("Split by model", "Phân bổ theo model");
+            badge-text: "\{UsageState.by-model-rows.length} " + ThemeTokens.tr("models", "model");
+            expanded: UsageState.model-split-expanded;
+            toggled => { UsageState.model-split-expanded = !UsageState.model-split-expanded; }
+        }
+
+        UsageTogglePillBar {
+            title: ThemeTokens.tr("Hardware & process breakdown", "Chi tiết phần cứng & tiến trình");
+            badge-text: "\{UsageState.process-rows.length} " + ThemeTokens.tr("processes", "tiến trình");
+            expanded: UsageState.hardware-expanded;
+            toggled => { UsageState.hardware-expanded = !UsageState.hardware-expanded; }
+        }
+    }
+}
+
+component UsageExpandedDrawerModal inherits Rectangle {
+    background: #0F172A66;
+
+    // Backdrop dismiss
+    TouchArea {
+        clicked => {
+            UsageState.model-split-expanded = false;
+            UsageState.hardware-expanded = false;
+        }
+    }
+
+    SurfaceCard {
+        x: Math.max(24px, (parent.width - self.width) / 2);
+        y: Math.max(24px, (parent.height - self.height) / 2);
+        width: Math.min(1260px, parent.width - 48px);
+        height: Math.min(720px, parent.height - 48px);
+        border-color: ThemeTokens.border-strong;
+
+        // Absorb clicks inside modal
+        TouchArea {}
+
+        VerticalLayout {
+            padding: ThemeTokens.sp-lg;
+            spacing: ThemeTokens.sp-md;
+
+            // Modal header
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+                vertical-stretch: 0;
+
+                Text {
+                    text: ThemeTokens.tr("MODEL SPLIT & HARDWARE DETAILS", "PHÂN BỔ MODEL & CHI TIẾT PHẦN CỨNG");
+                    font-family: ThemeTokens.font-display;
+                    font-size: ThemeTokens.font-h2;
+                    font-weight: 700;
+                    color: ThemeTokens.ink;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    ChipOption {
+                        label: ThemeTokens.tr("By model", "Theo model") + " (\{UsageState.by-model-rows.length})";
+                        active: UsageState.model-split-expanded;
+                        clicked => { UsageState.model-split-expanded = !UsageState.model-split-expanded; }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    ChipOption {
+                        label: ThemeTokens.tr("Hardware & processes", "Phần cứng & tiến trình") + " (\{UsageState.process-rows.length})";
+                        active: UsageState.hardware-expanded;
+                        clicked => { UsageState.hardware-expanded = !UsageState.hardware-expanded; }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    CircleCloseButton {
+                        accessible-text: ThemeTokens.tr("Close details", "Đóng chi tiết");
+                        clicked => {
+                            UsageState.model-split-expanded = false;
+                            UsageState.hardware-expanded = false;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: ThemeTokens.border;
+                vertical-stretch: 0;
+            }
+
+            drawer-scroll := ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    width: drawer-scroll.visible-width > 0px ? drawer-scroll.visible-width : 900px;
+                    alignment: start;
+                    spacing: ThemeTokens.sp-lg;
+
+                    if UsageState.model-split-expanded: UsageSplitTable {
+                        caption: ThemeTokens.tr("Split by model", "Phân bổ theo model");
+                        rows: UsageState.by-model-rows;
+                        is-model-table: true;
+                        empty-text: ThemeTokens.tr("No model breakdown in range.", "Chưa có phân tích theo model.");
+                    }
+
+                    if UsageState.hardware-expanded: VerticalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        Text {
+                            text: ThemeTokens.tr("Hardware & process breakdown", "Chi tiết phần cứng & tiến trình");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-body;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                        }
+                        UsageHardwareBreakdownContent {
+                            show-process-table: true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component UsagePanel inherits Rectangle {
+    background: transparent;
+
+    // Desktop-fit (>= 960x820): zero page scroll, middle chart/agent row stretches to fit viewport
+    if ThemeTokens.is-desktop-fit: VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding: ThemeTokens.sp-lg;
+        spacing: ThemeTokens.sp-md;
+
+        UsageHeaderSection {}
+
+        UsageKpiStrip {}
+
+        // Middle main row (~62% chart / ~38% By Agent)
+        HorizontalLayout {
+            vertical-stretch: 1;
+            min-height: 0px;
+            spacing: ThemeTokens.sp-md;
+
+            DailyBarsCard {
+                horizontal-stretch: 62;
+                vertical-stretch: 1;
+            }
+
+            SurfaceCard {
+                horizontal-stretch: 38;
+                vertical-stretch: 1;
+                min-width: 400px;
+
+                VerticalLayout {
+                    padding: ThemeTokens.sp-lg;
+                    spacing: ThemeTokens.sp-sm;
+
+                    UsageSplitTable {
+                        vertical-stretch: 1;
+                        caption: ThemeTokens.tr("By agent", "Chia theo agent");
+                        rows: UsageState.by-agent-rows;
+                        is-model-table: false;
+                        max-collapsed-rows: 5;
+                        expanded <=> UsageState.agent-list-expanded;
+                        inner-scroll-when-expanded: true;
+                        empty-text: ThemeTokens.tr("No agent usage in range.", "Chưa có dữ liệu theo agent.");
+                    }
+                }
+            }
+        }
+
+        UsageBottomSection {}
+    }
+
+    // Bounded drawer overlay on desktop-fit when Model Split or Hardware Breakdown is expanded
+    if ThemeTokens.is-desktop-fit && (UsageState.model-split-expanded || UsageState.hardware-expanded): UsageExpandedDrawerModal {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    // Fallback ScrollView when !ThemeTokens.is-desktop-fit (tablet / compact / short window)
+    if !ThemeTokens.is-desktop-fit: usage-scroll := ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            width: usage-scroll.visible-width > 0px ? usage-scroll.visible-width : root.width;
+            alignment: start;
+            padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+            spacing: ThemeTokens.sp-md;
+
+            UsageHeaderSection {}
+
+            UsageKpiStrip {}
+
+            if ThemeTokens.viewport-width >= 1100px: HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: ThemeTokens.sp-md;
+
+                DailyBarsCard {
+                    horizontal-stretch: 62;
+                }
+
+                SurfaceCard {
+                    horizontal-stretch: 38;
+                    min-width: 380px;
+
+                    VerticalLayout {
+                        padding: ThemeTokens.sp-lg;
+                        spacing: ThemeTokens.sp-sm;
+
+                        UsageSplitTable {
+                            caption: ThemeTokens.tr("By agent", "Chia theo agent");
+                            rows: UsageState.by-agent-rows;
+                            is-model-table: false;
+                            max-collapsed-rows: 5;
+                            expanded <=> UsageState.agent-list-expanded;
+                            empty-text: ThemeTokens.tr("No agent usage in range.", "Chưa có dữ liệu theo agent.");
+                        }
+                    }
+                }
+            }
+
+            if ThemeTokens.viewport-width < 1100px: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: ThemeTokens.sp-md;
+
+                DailyBarsCard {}
+
+                SurfaceCard {
+                    VerticalLayout {
+                        padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+                        spacing: ThemeTokens.sp-sm;
+
+                        UsageSplitTable {
+                            caption: ThemeTokens.tr("By agent", "Chia theo agent");
+                            rows: UsageState.by-agent-rows;
+                            is-model-table: false;
+                            max-collapsed-rows: 5;
+                            expanded <=> UsageState.agent-list-expanded;
+                            empty-text: ThemeTokens.tr("No agent usage in range.", "Chưa có dữ liệu theo agent.");
+                        }
+                    }
+                }
+            }
+
+            UsageBottomSection {}
+
+            if UsageState.model-split-expanded: SurfaceCard {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+                    UsageSplitTable {
+                        caption: ThemeTokens.tr("Split by model", "Phân bổ theo model");
+                        rows: UsageState.by-model-rows;
+                        is-model-table: true;
+                        empty-text: ThemeTokens.tr("No model breakdown in range.", "Chưa có phân tích theo model.");
+                    }
+                }
+            }
+
+            if UsageState.hardware-expanded: SurfaceCard {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+                    UsageHardwareBreakdownContent {
+                        show-process-table: true;
+                    }
+                }
+            }
+        }
+    }
+}

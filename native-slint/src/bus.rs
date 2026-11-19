@@ -8,6 +8,7 @@ use crate::protocol::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -244,9 +245,51 @@ fn catch_up_task(
     Ok(())
 }
 
+struct FileCountsInFlightGuard(Arc<AtomicBool>);
+
+impl Drop for FileCountsInFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Fetch `/api/tasks/file-counts` asynchronously so slow worktree diffs never block
+/// initial plan/task snapshot rendering or WebSocket attachment.
+fn spawn_file_counts_refresh(
+    backend: Backend,
+    cache: Arc<Mutex<FleetCache>>,
+    expected_instance: Option<String>,
+    in_flight: Arc<AtomicBool>,
+) {
+    if in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _guard = FileCountsInFlightGuard(in_flight);
+        let Ok(response) = backend.task_file_counts_with_timeout(Duration::from_secs(30)) else {
+            return;
+        };
+        if let Ok(mut cache) = cache.lock() {
+            if expected_instance.is_some() && cache.instance_id != expected_instance {
+                return;
+            }
+            cache.file_counts = response.counts;
+            cache.dirty = true;
+        }
+    });
+}
+
 /// Fetch the full snapshot. Fields are only replaced on success so the UI keeps
 /// the last known data while offline.
-fn refresh_snapshot(backend: &Backend, cache: &Arc<Mutex<FleetCache>>) -> bool {
+fn refresh_snapshot(
+    backend: &Backend,
+    cache: &Arc<Mutex<FleetCache>>,
+    expected_instance: Option<&str>,
+    file_counts_in_flight: &Arc<AtomicBool>,
+) -> bool {
     let plans = match backend.plans() {
         Ok(plans) => plans,
         Err(error) => {
@@ -261,24 +304,30 @@ fn refresh_snapshot(backend: &Backend, cache: &Arc<Mutex<FleetCache>>) -> bool {
             return false;
         }
     };
-    let file_counts = backend.task_file_counts().ok().map(|response| response.counts);
     let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let usage = backend.batch_usage_summary(&ids).ok();
-
+    // Commit plans & tasks immediately so the UI renders before slower endpoints finish.
     if let Ok(mut cache) = cache.lock() {
         cache.plans = plans;
         cache.tasks = tasks;
-        if let Some(counts) = file_counts {
-            cache.file_counts = counts;
-        }
-        if let Some(rows) = usage {
-            cache.usage_by_task = rows.into_iter().map(|row| (row.task_id.clone(), row)).collect();
-            cache.usage_rows_by_task.clear();
-        }
         cache.last_refresh_error = None;
         cache.last_sync_ts = Some(now_ms());
         cache.dirty = true;
     }
+
+    if let Ok(rows) = backend.batch_usage_summary(&ids)
+        && let Ok(mut cache) = cache.lock()
+    {
+        cache.usage_by_task = rows.into_iter().map(|row| (row.task_id.clone(), row)).collect();
+        cache.usage_rows_by_task.clear();
+        cache.dirty = true;
+    }
+
+    spawn_file_counts_refresh(
+        backend.clone(),
+        Arc::clone(cache),
+        expected_instance.map(str::to_owned),
+        Arc::clone(file_counts_in_flight),
+    );
     true
 }
 
@@ -406,6 +455,7 @@ fn read_bus(
     socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
     expected: &mut Option<String>,
     needs_snapshot: &mut bool,
+    file_counts_in_flight: &Arc<AtomicBool>,
 ) -> Step {
     loop {
         loop {
@@ -428,7 +478,7 @@ fn read_bus(
                 }
                 *expected = Some(id);
             }
-            if refresh_snapshot(backend, cache) {
+            if refresh_snapshot(backend, cache, expected.as_deref(), file_counts_in_flight) {
                 *needs_snapshot = false;
                 refresh_open_runs(backend, cache);
             }
@@ -493,6 +543,7 @@ fn run_worker_with(
     let mut expected: Option<String> = None;
     let mut needs_snapshot = true;
     let mut attempt: u32 = 0;
+    let file_counts_in_flight = Arc::new(AtomicBool::new(false));
 
     loop {
         // Drain commands before any blocking work.
@@ -530,7 +581,7 @@ fn run_worker_with(
         }
 
         if needs_snapshot {
-            if refresh_snapshot(&backend, cache) {
+            if refresh_snapshot(&backend, cache, expected.as_deref(), &file_counts_in_flight) {
                 needs_snapshot = false;
                 refresh_open_runs(&backend, cache);
                 attempt = 0;
@@ -566,7 +617,15 @@ fn run_worker_with(
                     let _ = stream.set_read_timeout(Some(WS_READ_TIMEOUT));
                 }
                 set_status(cache, BusStatus::Live);
-                match read_bus(&backend, cache, rx, &mut socket, &mut expected, &mut needs_snapshot) {
+                match read_bus(
+                    &backend,
+                    cache,
+                    rx,
+                    &mut socket,
+                    &mut expected,
+                    &mut needs_snapshot,
+                    &file_counts_in_flight,
+                ) {
                     Step::Stop => {
                         let _ = socket.close(None);
                         return Ok(());
@@ -654,7 +713,9 @@ mod tests {
     use serde_json::json;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
+
+    static DIR_SEQ: AtomicUsize = AtomicUsize::new(0);
 
     fn stored(seq: u64, text: &str) -> StoredEvent {
         StoredEvent {
@@ -946,10 +1007,12 @@ mod tests {
 
     fn data_dir_for(base: &str) -> PathBuf {
         let port = base.rsplit(':').next().unwrap();
+        let seq = DIR_SEQ.fetch_add(1, Ordering::SeqCst);
         let directory = std::env::temp_dir().join(format!(
-            "fleet-bus-{}-{}",
+            "fleet-bus-{}-{}-{}",
             std::process::id(),
-            now_ms()
+            now_ms(),
+            seq
         ));
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("fleet.config.json"), format!(r#"{{"port":{port}}}"#)).unwrap();
@@ -978,6 +1041,119 @@ mod tests {
 
         tx.send(BusCommand::Stop).unwrap();
         state.stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn refresh_snapshot_updates_plans_and_tasks_without_blocking_on_slow_file_counts() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = stop.clone();
+
+        let server = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            while !stop_server.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let line = peek_request_line(&stream);
+                let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                if path.starts_with("/ws") {
+                    let stop_ws = stop_server.clone();
+                    workers.push(std::thread::spawn(move || {
+                        let Ok(mut socket) = tungstenite::accept(stream) else { return };
+                        while !stop_ws.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        let _ = socket.close(None);
+                    }));
+                } else {
+                    drain_request(&mut stream);
+                    if path.starts_with("/api/health") {
+                        respond(stream, 200, r#"{"ok":true,"instanceId":"inst-1"}"#);
+                    } else if path.starts_with("/api/plans") {
+                        respond(stream, 200, r#"[{"id":"p-1","name":"Plan 1"}]"#);
+                    } else if path.starts_with("/api/tasks/file-counts") {
+                        // Sleep off the accept loop so `/ws` and other endpoints stay responsive.
+                        workers.push(std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(1_500));
+                            respond(
+                                stream,
+                                200,
+                                r#"{"counts":{"t-1":{"files":2,"binary":0,"added":5,"removed":1,"at":1,"source":"live"}}}"#,
+                            );
+                        }));
+                    } else if path.starts_with("/api/tasks") {
+                        respond(
+                            stream,
+                            200,
+                            r#"[{"id":"t-1","planId":"p-1","title":"Fast task","agent":"codex","status":"running"}]"#,
+                        );
+                    } else if path.starts_with("/api/model-usage") {
+                        respond(stream, 200, "[]");
+                    } else {
+                        respond(stream, 404, r#"{"message":"not found"}"#);
+                    }
+                }
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        let base = format!("http://{addr}");
+        let directory = data_dir_for(&base);
+        let cache = Arc::new(Mutex::new(FleetCache::default()));
+        let started = Instant::now();
+        let tx = spawn_bus_worker(directory.clone(), cache.clone());
+
+        let deadline = Instant::now() + Duration::from_millis(600);
+        let mut fast_ready = false;
+        while Instant::now() < deadline {
+            if cache
+                .lock()
+                .map(|c| {
+                    c.status == BusStatus::Live
+                        && c.plans.iter().any(|p| p.id == "p-1")
+                        && c.tasks.iter().any(|t| t.id == "t-1")
+                })
+                .unwrap_or(false)
+            {
+                fast_ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            fast_ready && elapsed < Duration::from_millis(600),
+            "plans/tasks/Live blocked for {:?}: status={:?}, tasks={}",
+            elapsed,
+            cache.lock().unwrap().status,
+            cache.lock().unwrap().tasks.len(),
+        );
+        assert!(
+            cache.lock().unwrap().file_counts.is_empty(),
+            "file_counts should still be pending before 1500ms sleep completes"
+        );
+
+        assert!(
+            wait_until(&cache, |c| {
+                c.file_counts
+                    .get("t-1")
+                    .map(|fc| fc.files == 2 && fc.added == 5 && fc.removed == 1)
+                    .unwrap_or(false)
+            }),
+            "file_counts was not populated asynchronously"
+        );
+
+        tx.send(BusCommand::Stop).unwrap();
+        stop.store(true, Ordering::SeqCst);
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(directory);
     }

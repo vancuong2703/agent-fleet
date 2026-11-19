@@ -1,0 +1,514 @@
+// Sidebar navigation rail, vector icons, and hardware meter components.
+import { ScrollView } from "std-widgets.slint";
+import { ThemeTokens } from "tokens.slint";
+import { ShellState } from "state/shell_state.slint";
+import { AgentsState } from "state/agents_state.slint";
+import { SegmentedBar } from "widgets.slint";
+
+export component NavVectorIcon inherits Rectangle {
+    in property <string> icon-id: "dashboard";
+    in property <color> icon-color: ThemeTokens.muted;
+    in property <length> icon-size: 15px;
+
+    pure function icon-commands(id: string) -> string {
+        if (id == "agents") { return "M4 4 H20 V20 H4 Z M8 9 L11 12 L8 15 M13 15 H16"; }
+        if (id == "terminal") { return "M4 17 L10 11 L4 5 M12 19 H20"; }
+        if (id == "jobs") { return "M9 6 H20 M9 12 H20 M9 18 H20 M4 6 H5 M4 12 H5 M4 18 H5"; }
+        if (id == "eval") { return "M4 20 L4 14 M10 20 L10 6 M16 20 L16 10 M20 20 L20 4"; }
+        if (id == "usage") { return "M3 12 H7 L10 4 L14 20 L17 12 H21"; }
+        if (id == "connections") { return "M4 12 H9 M15 12 H20 M9 7 V17 M15 7 V17 M9 9 H15 M9 15 H15"; }
+        if (id == "guide") { return "M6 3 H15 L19 7 V21 H6 Z M14 3 V8 H19 M9 12 H16 M9 16 H16"; }
+        if (id == "menu") { return "M4 6 H20 M4 12 H20 M4 18 H20"; }
+        if (id == "close") { return "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"; }
+        if (id == "settings") { return "M12 8.75 A3.25 3.25 0 1 0 12 15.25 A3.25 3.25 0 1 0 12 8.75 Z M19.4 13.3 A7.6 7.6 0 0 0 19.4 10.7 L21.4 9.2 L19.4 5.8 L17.1 6.7 A7.5 7.5 0 0 0 14.9 5.4 L14.5 3 H9.5 L9.1 5.4 A7.5 7.5 0 0 0 6.9 6.7 L4.6 5.8 L2.6 9.2 L4.6 10.7 A7.6 7.6 0 0 0 4.6 13.3 L2.6 14.8 L4.6 18.2 L6.9 17.3 A7.5 7.5 0 0 0 9.1 18.6 L9.5 21 H14.5 L14.9 18.6 A7.5 7.5 0 0 0 17.1 17.3 L19.4 18.2 L21.4 14.8 Z"; }
+        if (id == "sun") { return "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z M12 2 V4 M12 20 V22 M4.93 4.93 L6.34 6.34 M17.66 17.66 L19.07 19.07 M2 12 H4 M20 12 H22 M4.93 19.07 L6.34 17.66 M17.66 6.34 L19.07 4.93"; }
+        if (id == "moon") { return "M21 12.79 A9 9 0 1 1 11.21 3 A7 7 0 0 0 21 12.79 Z"; }
+        if (id == "monitor") { return "M2 3 H22 V17 H2 Z M8 21 H16 M12 17 V21"; }
+        if (id == "contrast") { return "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 2 V22 M12 6 A6 6 0 0 1 12 18"; }
+        if (id == "cpu") { return "M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22"; }
+        if (id == "rotate-ccw") { return "M3 12 A9 9 0 1 0 5.64 5.64 L3 8 M3 3 V8 H8"; }
+        if (id == "expand") { return "M15 3 H21 V9 M9 21 H3 V15 M21 3 L14 10 M3 21 L10 14"; }
+        if (id == "search") { return "M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 Z M21 21 L16.65 16.65"; }
+        if (id == "plus") { return "M12 5 V19 M5 12 H19"; }
+        if (id == "refresh") { return "M21 12 A9 9 0 0 1 6.2 18.8 L3 16 M3 12 A9 9 0 0 1 17.8 5.2 L21 8 M21 3 V8 H16 M3 21 V16 H8"; }
+        if (id == "copy") { return "M9 9 H20 V20 H9 Z M5 15 H4 V4 H15 V5"; }
+        if (id == "check") { return "M20 6 L9 17 L4 12"; }
+        if (id == "warning") { return "M12 3 L21.5 20 H2.5 Z M12 10 V14 M12 17 V17.5"; }
+        return "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M14 14 H21 V21 H14 Z M3 14 H10 V21 H3 Z";
+    }
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: root.icon-size <= 14px ? 1.5px : 1.65px;
+        fill: transparent;
+        commands: root.icon-commands(root.icon-id);
+    }
+}
+
+export component CircleCloseButton inherits Rectangle {
+    in property <string> accessible-text: ThemeTokens.tr("Close", "Đóng");
+    in property <length> size: 32px;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    border-radius: root.size / 2;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? ThemeTokens.accent : ThemeTokens.border;
+    background: touch.has-hover ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    NavVectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-id: "close";
+        icon-size: 13px;
+        icon-color: touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.accessible-text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+component SidebarNavItem inherits Rectangle {
+    in property <string> icon-id;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <int> badge-count: 0;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 9px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus
+        ? ThemeTokens.accent
+        : (root.active ? ThemeTokens.side-active-border : transparent);
+    background: root.active
+        ? ThemeTokens.side-active-bg
+        : (touch.has-hover ? ThemeTokens.side-hover : transparent);
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    // Thanh nhấn dọc bên trái khi mục đang được chọn
+    if root.active: Rectangle {
+        x: 5px;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 2px;
+        background: ThemeTokens.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: root.active ? 12px : 8px;
+        padding-right: 4px;
+        spacing: 7px;
+
+        VerticalLayout {
+            alignment: center;
+            NavVectorIcon {
+                icon-id: root.icon-id;
+                icon-size: 15px;
+                icon-color: root.active
+                    ? ThemeTokens.accent
+                    : (touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-sm;
+            font-weight: root.active ? 700 : 550;
+            letter-spacing: 0px;
+            color: root.active
+                ? ThemeTokens.accent
+                : (touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted);
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component SidebarHardwareMeter inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value-label;
+    in property <string> sub-label;
+    in property <string> breakdown-label;
+    in property <float> pct: 0.0;
+    in property <string> tone: "ok";
+
+    vertical-stretch: 0;
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: root.name;
+            font-family: ThemeTokens.font-sans;
+            font-size: ThemeTokens.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: ThemeTokens.muted;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.value-label != "" ? root.value-label : "—";
+            font-family: ThemeTokens.font-mono;
+            font-size: ThemeTokens.large-text ? 15px : 14px;
+            font-weight: 700;
+            color: ThemeTokens.ink;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+
+    SegmentedBar {
+        pct: root.pct;
+        segments: 18;
+        tone: root.tone;
+        bar-height: 7px;
+    }
+
+    if root.sub-label != "": Text {
+        text: root.sub-label;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        color: ThemeTokens.muted;
+        overflow: elide;
+    }
+
+    if root.breakdown-label != "": Text {
+        text: root.breakdown-label;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-xs;
+        color: ThemeTokens.muted;
+        overflow: elide;
+    }
+}
+
+export component SidebarRail inherits Rectangle {
+    in property <bool> is-drawer: false;
+
+    callback navigate(string);
+    callback close-drawer();
+    callback toggle-about();
+
+    background: ThemeTokens.side-bg-brush;
+
+    // Ngăn click lọt qua nền sidebar xuống scrim phía sau khi ở chế độ drawer
+    TouchArea {}
+
+    // Viền phải ngăn cách sidebar với workspace khi ở chế độ drawer
+    if root.is-drawer: Rectangle {
+        x: parent.width - 1px;
+        y: 0px;
+        width: 1px;
+        height: 100%;
+        background: ThemeTokens.side-border;
+    }
+
+    VerticalLayout {
+        width: root.is-drawer ? parent.width - 1px : parent.width;
+        height: 100%;
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        // --------------------------------------------------- 1 · Brand header
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 6px;
+            padding-right: 4px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: ThemeTokens.accent-fill;
+
+                    Text {
+                        text: "AF";
+                        font-family: ThemeTokens.font-display;
+                        font-size: 13px;
+                        font-weight: 800;
+                        color: ThemeTokens.on-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Text {
+                text: "Agent Fleet";
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-body;
+                font-weight: 700;
+                color: ThemeTokens.ink;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.is-drawer: VerticalLayout {
+                alignment: center;
+                CircleCloseButton {
+                    size: 28px;
+                    accessible-text: ThemeTokens.tr("Close navigation", "Đóng điều hướng");
+                    clicked => { root.close-drawer(); }
+                }
+            }
+        }
+
+        // --------------------------------------------------- 2 · 8 Nav Items
+        ScrollView {
+            vertical-stretch: 1;
+            min-height: 290px;
+
+            VerticalLayout {
+                width: parent.width;
+                vertical-stretch: 0;
+                spacing: 4px;
+
+                SidebarNavItem {
+                    icon-id: "dashboard";
+                    label: ThemeTokens.tr("DASHBOARD", "BẢNG ĐIỀU KHIỂN");
+                    active: (ShellState.active-page == "dashboard" || ShellState.active-page == "settings")
+                        && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("dashboard"); }
+                }
+                SidebarNavItem {
+                    icon-id: "agents";
+                    label: "AGENT CLI";
+                    active: ShellState.active-page == "agents" || AgentsState.detail-agent != "";
+                    clicked => { root.navigate("agents"); }
+                }
+                SidebarNavItem {
+                    icon-id: "terminal";
+                    label: "TERMINAL";
+                    active: ShellState.active-page == "terminal" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("terminal"); }
+                }
+                SidebarNavItem {
+                    icon-id: "jobs";
+                    label: ThemeTokens.tr("JOBS", "CÔNG VIỆC");
+                    active: ShellState.active-page == "jobs" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("jobs"); }
+                }
+                SidebarNavItem {
+                    icon-id: "eval";
+                    label: ThemeTokens.tr("EVALUATE", "ĐÁNH GIÁ");
+                    active: ShellState.active-page == "eval" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("eval"); }
+                }
+                SidebarNavItem {
+                    icon-id: "usage";
+                    label: ThemeTokens.tr("RESOURCES & USAGE", "TÀI NGUYÊN & SỬ DỤNG");
+                    active: ShellState.active-page == "usage" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("usage"); }
+                }
+
+                Rectangle {
+                    height: 9px;
+                    background: transparent;
+                    Rectangle {
+                        x: 6px;
+                        y: 4px;
+                        width: parent.width - 12px;
+                        height: 1px;
+                        background: ThemeTokens.side-border;
+                    }
+                }
+
+                SidebarNavItem {
+                    icon-id: "connections";
+                    label: ThemeTokens.tr("CONNECTED TOOLS", "CÔNG CỤ KẾT NỐI");
+                    active: ShellState.active-page == "connections" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("connections"); }
+                }
+                SidebarNavItem {
+                    icon-id: "guide";
+                    label: ThemeTokens.tr("LEADER GUIDE", "HƯỚNG DẪN LEADER");
+                    active: ShellState.active-page == "guide" && AgentsState.detail-agent == "";
+                    clicked => { root.navigate("guide"); }
+                }
+            }
+        }
+
+        // --------------------------------------------------- 3 · Hardware block
+        if ShellState.show-hardware: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+
+            Rectangle {
+                height: 1px;
+                background: ThemeTokens.side-border;
+            }
+
+            Text {
+                text: ThemeTokens.tr("HARDWARE", "PHẦN CỨNG");
+                font-family: ThemeTokens.font-sans;
+                font-size: ThemeTokens.font-micro;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: ThemeTokens.muted;
+            }
+
+            SidebarHardwareMeter {
+                name: "CPU";
+                value-label: ShellState.sidebar-cpu-label;
+                pct: ShellState.sidebar-cpu-pct;
+                tone: ShellState.sidebar-cpu-pct >= 0.85 ? "bad" : (ShellState.sidebar-cpu-pct >= 0.65 ? "warn" : "ok");
+            }
+
+            SidebarHardwareMeter {
+                name: "RAM";
+                value-label: ShellState.sidebar-ram-label;
+                sub-label: ShellState.sidebar-ram-sub-label;
+                breakdown-label: ShellState.sidebar-ram-breakdown;
+                pct: ShellState.sidebar-ram-pct;
+                tone: ShellState.sidebar-ram-pct >= 0.85 ? "bad" : (ShellState.sidebar-ram-pct >= 0.65 ? "warn" : "ok");
+            }
+
+            SidebarHardwareMeter {
+                name: "GPU";
+                value-label: ShellState.sidebar-gpu-label;
+                pct: ShellState.sidebar-gpu-pct;
+                tone: ShellState.sidebar-gpu-pct >= 0.85 ? "bad" : (ShellState.sidebar-gpu-pct >= 0.65 ? "warn" : "ok");
+            }
+        }
+
+        // --------------------------------------------------- 4 · Footer version + status
+        Rectangle {
+            vertical-stretch: 0;
+            height: 26px;
+            background: transparent;
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 6px;
+
+                Text {
+                    text: "SLINT · v0.6.6";
+                    font-family: ThemeTokens.font-sans;
+                    font-size: ThemeTokens.font-xs;
+                    font-weight: 600;
+                    letter-spacing: 0.4px;
+                    color: ThemeTokens.muted;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if ShellState.core-mode-label != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 20px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: ShellState.core-mode-label == "DETACHED"
+                            ? ThemeTokens.warn-border
+                            : (ShellState.core-mode-label == "DEMO" ? ThemeTokens.info-border : ThemeTokens.border);
+                        background: ShellState.core-mode-label == "DETACHED"
+                            ? ThemeTokens.warn-soft
+                            : (ShellState.core-mode-label == "DEMO" ? ThemeTokens.info-soft : ThemeTokens.surface-2);
+
+                        HorizontalLayout {
+                            padding-left: 5px;
+                            padding-right: 5px;
+                            Text {
+                                text: ShellState.core-mode-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-micro;
+                                font-weight: 700;
+                                letter-spacing: 0.4px;
+                                color: ShellState.core-mode-label == "DETACHED"
+                                    ? ThemeTokens.warn-ink
+                                    : (ShellState.core-mode-label == "DEMO" ? ThemeTokens.info-ink : ThemeTokens.muted);
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: ShellState.connection-tone == "ok"
+                            ? ThemeTokens.ok-ink
+                            : (ShellState.connection-tone == "warn"
+                                ? ThemeTokens.warn-ink
+                                : (ShellState.connection-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+                    }
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: ShellState.connection-label != ""
+                    ? "SLINT v0.6.6 · " + ShellState.core-mode-label + " · " + ShellState.connection-label
+                    : "SLINT v0.6.6 · " + ShellState.core-mode-label;
+                clicked => { root.toggle-about(); }
+            }
+        }
+    }
+}

@@ -72,6 +72,18 @@ export struct JobRow {
     can-merge: bool,
     needs-force-merge: bool,
     can-discard: bool,
+    created-clock: string,
+    diff-summary: string,
+    agent-short: string,
+    thinking-label: string,
+    stalled: bool,
+    batch-key: string,
+    batch-color: string,
+    batch-collapsed: bool,
+    is-first-in-batch: bool,
+    batch-summary: string,
+    batch-total: int,
+    files-short-label: string,
 }
 
 export struct RunOption {
@@ -125,4 +137,269 @@ export struct PrefsUi {
     save-error: string,
     load-error: string,
     is-saving: bool,
+}
+
+export struct QuotaGaugeItem {
+    group: string,
+    window: string,
+    caption: string,
+    pct: float,
+    tone: string,
+    reset-label: string,
+    number-label: string,
+}
+
+export struct QuotaMatrixRow {
+    group: string,
+    pct-5h: float,
+    tone-5h: string,
+    reset-5h: string,
+    pct-week: float,
+    tone-week: string,
+    reset-week: string,
+}
+
+export struct ToolModelOfferRow {
+    id: string,
+    label: string,
+    multiplier-label: string,
+    is-free: bool,
+    context-label: string,
+    promo: string,
+    original-multiplier-label: string,
+    provider: string,
+    source: string,
+}
+
+export struct ToolProbeRow {
+    command: string,
+    ok: bool,
+    exit-code-label: string,
+    summary: string,
+    output: string,
+}
+
+export struct JobLogLine {
+    seq: int,
+    kind: string,
+    tone: string,
+    tag: string,
+    text: string,
+    ts-label: string,
+}
+
+export struct DashboardToolRow {
+    agent: string,
+    title: string,
+    installed: bool,
+    status: string,
+    status-label: string,
+    status-tone: string,
+    version: string,
+    account-label: string,
+    plan-label: string,
+    current-model: string,
+    quota-label: string,
+    credits-label: string,
+    windows-summary: string,
+    highlights-text: string,
+    checking: bool,
+    checked-at-label: string,
+    short-name: string,
+    tier-label: string,
+    hero-value: string,
+    hero-unit: string,
+    quota-pct: float,
+    bar-tone: string,
+    quota-sublabel: string,
+    reset-label: string,
+    stats-avg-time: string,
+    stats-success: string,
+    stats-runs7d: string,
+    last-job-id: string,
+    last-job-title: string,
+    last-job-status: string,
+    last-job-tone: string,
+    models-preview: string,
+    configured-bin: string,
+    status-line: string,
+    quota-mode: string,
+    quota-empty-reason: string,
+    credit-limit-label: string,
+    credit-used-label: string,
+    pool-name: string,
+    pool-pct-label: string,
+    pool-keys-label: string,
+    matrix-reset-5h: string,
+    matrix-reset-week: string,
+    probes-count: int,
+    gauges: [QuotaGaugeItem],
+    matrix-rows: [QuotaMatrixRow],
+    model-offers: [ToolModelOfferRow],
+    probes: [ToolProbeRow],
+}
+
+export struct ModelCatalogRow {
+    agent: string,
+    id: string,
+    label: string,
+    pinned: bool,
+    hidden: bool,
+    rate-label: string,
+    calibrated-label: string,
+    tokens7d-label: string,
+    is-default: bool,
+    manual-credit: string,
+    manual-pct5h: string,
+    manual-pct-week: string,
+    calibrated-samples-label: string,
+    delta-label: string,
+}
+
+export struct EvalModelRow {
+    id: string,
+    model: string,
+    agent: string,
+    provider: string,
+    runs: int,
+    rank-label: string,
+    score-label: string,
+    review-label: string,
+    bench-label: string,
+    success-label: string,
+    speed-label: string,
+    cost-label: string,
+    tokens-label: string,
+    provisional: bool,
+    warnings-text: string,
+    price-key: string,
+    input-price: string,
+    cached-price: string,
+    output-price: string,
+    billing: string,
+    user-score-label: string,
+    defects-label: string,
+    equiv-cost-label: string,
+    per-run-cost-label: string,
+    coverage-label: string,
+    avg-duration-label: string,
+    out-tps-label: string,
+    total-tps-label: string,
+}
+
+export struct BenchScoreRow {
+    id: string,
+    model: string,
+    benchmark: string,
+    score-label: string,
+    source: string,
+    url: string,
+    measured-label: string,
+}
+
+export struct UsageRow {
+    label: string,
+    sub-label: string,
+    runs: int,
+    input-label: string,
+    cached-label: string,
+    output-label: string,
+    total-label: string,
+    cost-usd-label: string,
+    cost-vnd-label: string,
+    agent: string,
+    priced-label: string,
+    partial-pricing: bool,
+    partial-split: bool,
+}
+
+export struct ResourceProcessRow {
+    pid: int,
+    name: string,
+    cpu-label: string,
+    mem-label: string,
+}
+
+export struct ConnectionRow {
+    id: string,
+    tool-name: string,
+    tool-id: string,
+    pid-label: string,
+    cwd: string,
+    last-command: string,
+    requests-label: string,
+    last-seen-label: string,
+    project-name: string,
+    connected-at-label: string,
+    active: bool,
+}
+
+export struct ConnectionHistoryRow {
+    id: string,
+    tool-id: string,
+    tool-name: string,
+    pid-label: string,
+    requests-label: string,
+    project-name: string,
+    cwd: string,
+    last-command: string,
+    connected-at-label: string,
+    last-seen-label: string,
+    active: bool,
+}
+
+export struct DailyTokenBarRow {
+    day-key: string,
+    weekday-label: string,
+    date-label: string,
+    total-label: string,
+    input-label: string,
+    cached-label: string,
+    output-label: string,
+    cost-label: string,
+    total-ratio: float,
+    input-ratio: float,
+    cached-ratio: float,
+    output-ratio: float,
+    is-today: bool,
+}
+
+export struct AgentPerfRow {
+    agent: string,
+    title: string,
+    runs-label: string,
+    success-label: string,
+    avg-time-label: string,
+    tokens-label: string,
+}
+
+export struct DashboardJobItem {
+    id: string,
+    title: string,
+    agent: string,
+    agent-short: string,
+    status: string,
+    status-label: string,
+    status-tone: string,
+    meta-label: string,
+    diff-add-label: string,
+    diff-del-label: string,
+}
+
+export struct AttentionItem {
+    id: string,
+    title: string,
+    detail: string,
+    tone: string,
+    action-label: string,
+    target-kind: string,
+    target-id: string,
+}
+
+export struct EvalSpeedBarRow {
+    model: string,
+    agent: string,
+    tps-label: string,
+    ratio: float,
+    provisional: bool,
 }

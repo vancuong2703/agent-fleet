@@ -1,0 +1,56 @@
+// Jobs list, plan picker, and task composer global state.
+import { PlanOption, AgentOption, ModelOption, ThinkingOption, JobRow } from "../types.slint";
+
+export global JobsState {
+    in-out property <[PlanOption]> plans;
+    in-out property <int> selected-plan-idx: -1;
+    in-out property <bool> create-plan-open: false;
+    in-out property <string> draft-plan-name;
+    in-out property <string> draft-repo-path;
+    in-out property <string> draft-base-branch: "main";
+    in-out property <string> plan-error;
+    in-out property <bool> plan-submitting: false;
+
+    in-out property <bool> composer-expanded: false;
+    in-out property <[AgentOption]> agents;
+    in-out property <int> selected-agent-idx: 0;
+    in-out property <[ModelOption]> models;
+    in-out property <int> selected-model-idx: 0;
+    in-out property <bool> models-loading: false;
+    in-out property <string> models-error;
+    in-out property <[ThinkingOption]> thinkings;
+    in-out property <int> selected-thinking-idx: 0;
+    in-out property <string> thinking-note;
+    in-out property <string> command-policy: "default";
+    in-out property <string> compose-title;
+    in-out property <string> compose-brief;
+    in-out property <string> compose-check-cmd;
+    in-out property <bool> compose-submitting: false;
+    in-out property <string> compose-error;
+
+    in-out property <string> search-query;
+    in-out property <string> status-filter: "all";
+    in-out property <[JobRow]> jobs;
+    in-out property <int> selected-job-idx: -1;
+    in-out property <string> selected-job-id;
+    in-out property <bool> loading: true;
+    in-out property <string> list-error;
+    in-out property <string> total-jobs-label: "";
+    in-out property <bool> group-by-batch: true;
+    in-out property <bool> composer-modal-open: false;
+
+    callback toggle-group-by-batch();
+    callback toggle-batch-collapse(string);
+    callback select-plan(int);
+    callback create-plan(string, string, string);
+    callback select-agent(int);
+    callback select-model(int);
+    callback refresh-models();
+    callback select-thinking(int);
+    callback select-policy(string);
+    callback submit-task(string, string, string);
+    callback search-changed(string);
+    callback filter-changed(string);
+    callback refresh-jobs();
+    callback select-job(string);
+}

@@ -1,11 +1,20 @@
-// P2 · Job detail — header, guarded actions, logs / diff / reviews tabs.
+// P2/P6 · Job detail — SELECTED JOB right column with underline tabs and 3-col timeline logs.
 import { LineEdit, TextEdit, ScrollView } from "std-widgets.slint";
 import { ThemeTokens } from "tokens.slint";
-import { JobRow, RunOption, DiffFileRow, ReviewRow } from "types.slint";
-import { SurfaceCard, FleetButton, ChipOption, StatusPill, BannerAlert, EmptyState } from "widgets.slint";
+import { JobDetailState } from "state/job_detail_state.slint";
+import {
+    SurfaceCard,
+    FleetButton,
+    ChipOption,
+    StatusPill,
+    BannerAlert,
+    EmptyState,
+    AgentLogoBadge,
+} from "widgets.slint";
+import { NavVectorIcon } from "sidebar.slint";
 
 component FieldLabel inherits Text {
-    font-family: "Segoe UI";
+    font-family: ThemeTokens.font-sans;
     font-size: ThemeTokens.font-xs;
     font-weight: 600;
     color: ThemeTokens.muted;
@@ -13,49 +22,131 @@ component FieldLabel inherits Text {
 }
 
 component MetaText inherits Text {
-    font-family: "Segoe UI";
+    font-family: ThemeTokens.font-sans;
     font-size: ThemeTokens.font-xs;
     color: ThemeTokens.muted;
     vertical-alignment: center;
 }
 
+component DetailTabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 34px;
+    min-width: tab-txt.preferred-width + 20px;
+    border-radius: 6px;
+    background: touch.has-hover && !root.active ? ThemeTokens.surface-2 : transparent;
+    animate background { duration: ThemeTokens.anim-duration; }
+
+    tab-txt := Text {
+        text: root.label;
+        font-family: ThemeTokens.font-sans;
+        font-size: ThemeTokens.font-sm;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? ThemeTokens.ink : ThemeTokens.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if root.active: Rectangle {
+        x: 4px;
+        y: parent.height - 2px;
+        width: parent.width - 8px;
+        height: 2px;
+        border-radius: 1px;
+        background: ThemeTokens.accent;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: tab;
+        accessible-label: root.label;
+        accessible-checked: root.active;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+component RunPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    height: 26px;
+    min-width: pill-txt.preferred-width + 18px;
+    border-radius: 999px;
+    border-width: 1px;
+    border-color: root.active ? ThemeTokens.accent : ThemeTokens.border;
+    background: root.active
+        ? ThemeTokens.accent-soft
+        : (touch.has-hover ? ThemeTokens.surface-3 : ThemeTokens.surface-2);
+
+    pill-txt := Text {
+        text: root.label;
+        font-family: ThemeTokens.font-mono;
+        font-size: ThemeTokens.font-xs;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? ThemeTokens.accent : ThemeTokens.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-checked: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+component InlineDismissButton inherits Rectangle {
+    in property <string> accessible-text: ThemeTokens.tr("Dismiss", "Đóng");
+    in property <color> icon-color: ThemeTokens.muted;
+    callback clicked();
+
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: dismiss-touch.has-hover ? ThemeTokens.surface-3 : transparent;
+
+    NavVectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-id: "close";
+        icon-size: 11px;
+        icon-color: root.icon-color;
+    }
+
+    dismiss-touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.accessible-text;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component JobDetailPanel inherits Rectangle {
-    in property <bool> has-selection: false;
-    in property <JobRow> job;
-    in property <[RunOption]> runs;
-    in-out property <int> selected-run-idx: 0;
-    in property <string> logs-text;
-    in property <bool> logs-loading: false;
-    in property <string> detail-error;
-    in property <[DiffFileRow]> diff-files;
-    in property <string> diff-patch;
-    in property <bool> diff-loading: false;
-    in property <string> diff-error;
-    in property <[ReviewRow]> reviews;
-    in property <bool> reviews-loading: false;
-    in property <string> reviews-error;
-    in property <bool> action-busy: false;
-    in property <string> action-error;
-    in property <string> merge-conflict-files;
-    in property <bool> force-merge-prompt: false;
-    in-out property <string> detail-tab: "logs";
-    in-out property <string> retry-note;
-
-    callback select-run(int);
-    callback reload-logs();
-    callback reload-diff();
-    callback select-tab(string);
-    callback stop-job();
-    callback takeover-job();
-    callback mark-done-job();
-    callback retry-job(string, bool);
-    callback merge-job(bool);
-    callback cancel-force-merge();
-    callback discard-job();
-    callback submit-review(string, string, string, string, string);
-    callback delete-review(string);
-
-    // Local UI state: retry panel, merge arming, discard guard, review draft.
+    // Local transient confirmations & review draft state
     property <bool> retry-open: false;
     property <bool> retry-continue-mode: false;
     property <bool> merge-armed: false;
@@ -66,722 +157,1294 @@ export component JobDetailPanel inherits Rectangle {
     property <string> review-category;
     property <string> review-note;
 
-    property <bool> show-force-merge: root.job.needs-force-merge || root.force-merge-prompt || root.merge-armed;
+    private property <string> watch-job-id: JobDetailState.job.id;
+    changed watch-job-id => {
+        root.retry-open = false;
+        root.merge-armed = false;
+        root.discard-confirm = false;
+    }
+
+    property <bool> show-force-merge: JobDetailState.job.needs-force-merge || JobDetailState.force-merge-prompt || root.merge-armed;
+    property <bool> has-actions: (JobDetailState.job.can-stop && !JobDetailState.action-busy)
+        || JobDetailState.job.has-takeover
+        || JobDetailState.job.can-mark-done
+        || JobDetailState.job.can-retry
+        || JobDetailState.job.can-continue
+        || JobDetailState.job.can-merge
+        || JobDetailState.job.can-discard;
+    property <bool> is-log-tab: JobDetailState.detail-tab == "logs" || JobDetailState.detail-tab == "";
+    property <bool> is-diff-tab: JobDetailState.detail-tab == "diff";
+    property <bool> is-brief-tab: JobDetailState.detail-tab == "brief";
+    property <bool> is-tokens-tab: JobDetailState.detail-tab == "tokens" || JobDetailState.detail-tab == "token";
+    property <bool> is-reviews-tab: JobDetailState.detail-tab == "reviews";
 
     background: transparent;
 
-    VerticalLayout {
-        spacing: ThemeTokens.sp-md;
+    // ------------------------------------------------ 1 · Empty selection
+    if !JobDetailState.has-selection: EmptyState {
+        width: 100%;
+        height: 100%;
+        title: ThemeTokens.tr("Select a job", "Chọn một công việc");
+        detail: ThemeTokens.tr(
+            "Pick a task from the list on the left to inspect logs, diff, request, tokens, or reviews.",
+            "Chọn tác vụ ở danh sách bên trái để xem nhật ký, thay đổi, yêu cầu, token và đánh giá.");
+    }
 
-        // ---------------------------------------------------------------- empty
-        if !root.has-selection: EmptyState {
-            title: ThemeTokens.tr("Select a job", "Chọn một công việc");
-            detail: ThemeTokens.tr(
-                "Pick a task from the list to inspect logs, diff, or reviews.",
-                "Chọn tác vụ bên trái để xem nhật ký, diff hoặc đánh giá.");
-        }
+    // ------------------------------------------------ 2 · Selected Job SurfaceCard
+    if JobDetailState.has-selection: SurfaceCard {
+        width: 100%;
+        height: 100%;
+        clip: true;
 
-        if root.has-selection: VerticalLayout {
-            spacing: ThemeTokens.sp-md;
+        VerticalLayout {
+            padding: ThemeTokens.is-compact ? 10px : 14px;
+            spacing: 8px;
 
-            // ------------------------------------------------------------ header
-            SurfaceCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: ThemeTokens.sp-sm;
+            // ........................................ Top Header (hidden during zoom-expanded)
+            if !JobDetailState.zoom-expanded: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 5px;
 
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        Text {
-                            text: root.job.title;
-                            font-family: "Segoe UI";
-                            font-size: ThemeTokens.font-h2;
-                            font-weight: 600;
-                            color: ThemeTokens.ink;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
+                // Eyebrow left + elided job title right
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: ThemeTokens.tr("SELECTED JOB", "CÔNG VIỆC ĐƯỢC CHỌN");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.6px;
+                        color: ThemeTokens.muted;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: JobDetailState.job.title;
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 600;
+                        color: ThemeTokens.muted;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Mono meta line: {id} · {STATUS} · {agent} · {plan-name}
+                Text {
+                    text: JobDetailState.job.id
+                        + " · " + JobDetailState.job.status-label
+                        + " · " + (JobDetailState.job.agent-short != "" ? JobDetailState.job.agent-short : JobDetailState.job.agent)
+                        + (JobDetailState.job.plan-name != "" ? " · " + JobDetailState.job.plan-name : "");
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    color: ThemeTokens.muted;
+                    overflow: elide;
+                }
+
+                // Tool strip: AgentLogoBadge + agent + model + thinking + StatusPill
+                HorizontalLayout {
+                    spacing: 7px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        AgentLogoBadge {
+                            agent: JobDetailState.job.agent;
+                            small: true;
                         }
+                    }
+
+                    Text {
+                        text: (JobDetailState.job.agent-short != "" ? JobDetailState.job.agent-short : JobDetailState.job.agent)
+                            + " · " + (JobDetailState.job.model-summary != "" ? JobDetailState.job.model-summary : "—")
+                            + " · thinking "
+                            + (JobDetailState.job.thinking-label != ""
+                                ? JobDetailState.job.thinking-label
+                                : ThemeTokens.tr("CLI default", "mặc định CLI"));
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        color: JobDetailState.job.model-mismatch ? ThemeTokens.warn-ink : ThemeTokens.ink;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
                         StatusPill {
-                            glyph: root.job.status-glyph;
-                            label: root.job.status-label;
-                            tone: root.job.status-tone;
+                            glyph: JobDetailState.job.status-glyph;
+                            label: JobDetailState.job.status-label;
+                            tone: JobDetailState.job.status-tone;
                         }
                     }
+                }
 
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        MetaText { text: root.job.agent; font-family: "Cascadia Mono"; }
-                        MetaText { text: root.job.plan-name; overflow: elide; }
-                        Rectangle { horizontal-stretch: 1; }
-                        MetaText {
-                            text: root.job.model-mismatch
-                                ? "⚠ " + root.job.model-summary
-                                : root.job.model-summary;
-                            color: root.job.model-mismatch ? ThemeTokens.warn-ink : ThemeTokens.muted;
-                            overflow: elide;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-md;
-                        MetaText { text: root.job.files-label; }
-                        MetaText { text: root.job.usage-label; }
-                        MetaText { text: root.job.duration-label; }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-
-                    if root.job.check-cmd != "": MetaText {
-                        text: ThemeTokens.tr("Check: ", "Kiểm tra: ") + root.job.check-cmd;
-                        font-family: "Cascadia Mono";
+                if JobDetailState.job.outcome-text != "" || JobDetailState.action-busy: HorizontalLayout {
+                    spacing: 8px;
+                    if JobDetailState.job.outcome-text != "": Text {
+                        text: JobDetailState.job.outcome-text;
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 500;
+                        color: JobDetailState.job.outcome-tone == "ok"
+                            ? ThemeTokens.ok-ink
+                            : (JobDetailState.job.outcome-tone == "warn"
+                                ? ThemeTokens.warn-ink
+                                : (JobDetailState.job.outcome-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         overflow: elide;
                     }
-
-                    if root.job.model-mismatch: Text {
-                        text: ThemeTokens.tr(
-                            "Model mismatch: the run used a different model than requested.",
-                            "Sai model: lần chạy dùng model khác với yêu cầu.");
-                        font-family: "Segoe UI";
-                        font-size: ThemeTokens.font-xs;
-                        color: ThemeTokens.warn-ink;
-                        wrap: word-wrap;
+                    if JobDetailState.job.outcome-text == "": Rectangle { horizontal-stretch: 1; }
+                    if JobDetailState.action-busy: MetaText {
+                        text: ThemeTokens.tr("Processing...", "Đang xử lý...");
+                        color: ThemeTokens.accent;
                     }
+                }
 
-                    if root.job.outcome-text != "": Text {
-                        text: root.job.outcome-text;
-                        font-family: "Segoe UI";
-                        font-size: ThemeTokens.font-sm;
-                        color: root.job.outcome-tone == "ok"
-                            ? ThemeTokens.ok-ink
-                            : (root.job.outcome-tone == "warn"
-                                ? ThemeTokens.warn-ink
-                                : (root.job.outcome-tone == "bad" ? ThemeTokens.bad-ink : ThemeTokens.muted));
-                        wrap: word-wrap;
+                // Compact bounded & dismissible inline action error banner
+                if JobDetailState.action-error != "": Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 76px;
+                    clip: true;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.bad-border;
+                    background: ThemeTokens.bad-soft;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 8px;
+
+                        Text {
+                            text: JobDetailState.action-error;
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            color: ThemeTokens.bad-ink;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            alignment: start;
+                            InlineDismissButton {
+                                accessible-text: ThemeTokens.tr("Dismiss error", "Đóng lỗi");
+                                icon-color: ThemeTokens.bad-ink;
+                                clicked => { JobDetailState.action-error = ""; }
+                            }
+                        }
                     }
+                }
 
-                    if root.action-error != "": Text {
-                        text: root.action-error;
-                        font-family: "Segoe UI";
-                        font-size: ThemeTokens.font-xs;
-                        color: ThemeTokens.bad-ink;
-                        wrap: word-wrap;
+                // Context-sensitive action buttons strip
+                if root.has-actions && root.width >= 460px: HorizontalLayout {
+                    spacing: 6px;
+                    padding-top: 2px;
+
+                    if JobDetailState.job.can-stop && !JobDetailState.action-busy: FleetButton {
+                        label: ThemeTokens.tr("Stop", "Dừng");
+                        compact: true;
+                        clicked => { JobDetailState.stop-job(); }
                     }
+                    if JobDetailState.job.has-takeover: FleetButton {
+                        label: ThemeTokens.tr("Takeover", "Tiếp quản");
+                        compact: true;
+                        clicked => { JobDetailState.takeover-job(); }
+                    }
+                    if JobDetailState.job.can-mark-done: FleetButton {
+                        label: ThemeTokens.tr("Mark done", "Đánh dấu xong");
+                        compact: true;
+                        clicked => { JobDetailState.mark-done-job(); }
+                    }
+                    if JobDetailState.job.can-retry: FleetButton {
+                        label: ThemeTokens.tr("Retry", "Thử lại");
+                        compact: true;
+                        clicked => {
+                            root.retry-continue-mode = false;
+                            root.retry-open = !root.retry-open;
+                        }
+                    }
+                    if JobDetailState.job.can-continue: FleetButton {
+                        label: ThemeTokens.tr("Continue", "Tiếp tục");
+                        compact: true;
+                        clicked => {
+                            root.retry-continue-mode = true;
+                            root.retry-open = !root.retry-open;
+                        }
+                    }
+                    if JobDetailState.job.can-merge: FleetButton {
+                        label: JobDetailState.job.needs-force-merge
+                            ? ThemeTokens.tr("Force merge", "Force merge")
+                            : ThemeTokens.tr("Merge", "Merge");
+                        variant: JobDetailState.job.needs-force-merge ? "danger" : "primary";
+                        compact: true;
+                        clicked => {
+                            if (JobDetailState.job.needs-force-merge || JobDetailState.force-merge-prompt) {
+                                root.merge-armed = true;
+                            } else {
+                                JobDetailState.merge-job(false);
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; min-width: 4px; }
+                    if JobDetailState.job.can-discard && !root.discard-confirm: FleetButton {
+                        label: ThemeTokens.tr("Discard", "Huỷ bỏ");
+                        variant: "danger";
+                        compact: true;
+                        clicked => { root.discard-confirm = true; }
+                    }
+                }
 
-                    // -------------------------------------------------------- actions
-                    if !ThemeTokens.is-compact: HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        FleetButton {
-                            visible: root.job.can-stop && !root.action-busy;
+                if root.has-actions && root.width < 460px: ScrollView {
+                    height: 34px;
+                    min-width: 0px;
+                    content-width: compact-actions-row.preferred-width;
+                    compact-actions-row := HorizontalLayout {
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        if JobDetailState.job.can-stop && !JobDetailState.action-busy: FleetButton {
                             label: ThemeTokens.tr("Stop", "Dừng");
-                            clicked => { root.stop-job(); }
+                            compact: true;
+                            clicked => { JobDetailState.stop-job(); }
                         }
-                        FleetButton {
-                            visible: root.job.has-takeover;
-                            label: ThemeTokens.tr("Take over PTY", "Tiếp quản PTY");
-                            clicked => { root.takeover-job(); }
+                        if JobDetailState.job.has-takeover: FleetButton {
+                            label: ThemeTokens.tr("Takeover", "Tiếp quản");
+                            compact: true;
+                            clicked => { JobDetailState.takeover-job(); }
                         }
-                        FleetButton {
-                            visible: root.job.can-mark-done;
+                        if JobDetailState.job.can-mark-done: FleetButton {
                             label: ThemeTokens.tr("Mark done", "Đánh dấu xong");
-                            clicked => { root.mark-done-job(); }
+                            compact: true;
+                            clicked => { JobDetailState.mark-done-job(); }
                         }
-                        FleetButton {
-                            visible: root.job.can-retry;
+                        if JobDetailState.job.can-retry: FleetButton {
                             label: ThemeTokens.tr("Retry", "Thử lại");
+                            compact: true;
                             clicked => {
                                 root.retry-continue-mode = false;
-                                root.retry-open = true;
+                                root.retry-open = !root.retry-open;
                             }
                         }
-                        FleetButton {
-                            visible: root.job.can-continue;
+                        if JobDetailState.job.can-continue: FleetButton {
                             label: ThemeTokens.tr("Continue", "Tiếp tục");
+                            compact: true;
                             clicked => {
                                 root.retry-continue-mode = true;
-                                root.retry-open = true;
+                                root.retry-open = !root.retry-open;
                             }
                         }
-                        FleetButton {
-                            visible: root.job.can-merge;
-                            label: root.job.needs-force-merge
+                        if JobDetailState.job.can-merge: FleetButton {
+                            label: JobDetailState.job.needs-force-merge
                                 ? ThemeTokens.tr("Force merge", "Force merge")
                                 : ThemeTokens.tr("Merge", "Merge");
-                            variant: root.job.needs-force-merge ? "danger" : "primary";
+                            variant: JobDetailState.job.needs-force-merge ? "danger" : "primary";
+                            compact: true;
                             clicked => {
-                                if (root.job.needs-force-merge || root.force-merge-prompt) {
+                                if (JobDetailState.job.needs-force-merge || JobDetailState.force-merge-prompt) {
                                     root.merge-armed = true;
                                 } else {
-                                    root.merge-job(false);
+                                    JobDetailState.merge-job(false);
                                 }
                             }
                         }
-                        FleetButton {
-                            visible: root.job.can-discard && !root.discard-confirm;
+                        if JobDetailState.job.can-discard && !root.discard-confirm: FleetButton {
                             label: ThemeTokens.tr("Discard", "Huỷ bỏ");
                             variant: "danger";
+                            compact: true;
                             clicked => { root.discard-confirm = true; }
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        if root.action-busy: MetaText {
-                            text: ThemeTokens.tr("Working...", "Đang xử lý...");
+                    }
+                }
+
+                // Inline retry / continue form
+                if root.retry-open: Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 112px;
+                    background: ThemeTokens.surface-2;
+                    border-radius: ThemeTokens.r-control;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+
+                        Text {
+                            text: root.retry-continue-mode
+                                ? ThemeTokens.tr("Continue task run", "Tiếp tục chạy tác vụ")
+                                : ThemeTokens.tr("Retry task run", "Thử lại lượt chạy");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            color: ThemeTokens.ink;
+                        }
+                        LineEdit {
+                            text: JobDetailState.retry-note;
+                            placeholder-text: ThemeTokens.tr(
+                                "Note for next run (optional)...",
+                                "Ghi chú cho lượt chạy mới (tùy chọn)...");
+                            edited(value) => { JobDetailState.retry-note = value; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FleetButton {
+                                label: root.retry-continue-mode
+                                    ? ThemeTokens.tr("Send continue", "Gửi tiếp tục")
+                                    : ThemeTokens.tr("Send retry", "Gửi thử lại");
+                                variant: "primary";
+                                compact: true;
+                                enabled: !JobDetailState.action-busy;
+                                clicked => {
+                                    JobDetailState.retry-job(JobDetailState.retry-note, root.retry-continue-mode);
+                                }
+                            }
+                            FleetButton {
+                                label: ThemeTokens.tr("Cancel", "Huỷ");
+                                variant: "ghost";
+                                compact: true;
+                                clicked => { root.retry-open = false; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                     }
+                }
 
-                    if ThemeTokens.is-compact: VerticalLayout {
-                        spacing: ThemeTokens.sp-xs;
-                        FleetButton {
-                            visible: root.job.can-stop && !root.action-busy;
-                            label: ThemeTokens.tr("Stop", "Dừng");
-                            clicked => { root.stop-job(); }
-                        }
-                        FleetButton {
-                            visible: root.job.has-takeover;
-                            label: ThemeTokens.tr("Take over PTY", "Tiếp quản PTY");
-                            clicked => { root.takeover-job(); }
-                        }
-                        FleetButton {
-                            visible: root.job.can-mark-done;
-                            label: ThemeTokens.tr("Mark done", "Đánh dấu xong");
-                            clicked => { root.mark-done-job(); }
-                        }
-                        FleetButton {
-                            visible: root.job.can-retry;
-                            label: ThemeTokens.tr("Retry", "Thử lại");
-                            clicked => {
-                                root.retry-continue-mode = false;
-                                root.retry-open = true;
+                // Compact bounded inline force merge confirmation
+                if root.show-force-merge: Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 88px;
+                    clip: true;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.warn-border;
+                    background: ThemeTokens.warn-soft;
+
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            spacing: 2px;
+                            Text {
+                                text: ThemeTokens.tr("Force merge needs confirmation", "Cần xác nhận Force merge");
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 700;
+                                color: ThemeTokens.warn-ink;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: ThemeTokens.tr(
+                                    "Overwrites the target branch with this worktree.",
+                                    "Sẽ ghi đè nhánh đích bằng dữ liệu worktree này.");
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.ink;
+                                wrap: word-wrap;
+                                overflow: elide;
                             }
                         }
-                        FleetButton {
-                            visible: root.job.can-continue;
-                            label: ThemeTokens.tr("Continue", "Tiếp tục");
-                            clicked => {
-                                root.retry-continue-mode = true;
-                                root.retry-open = true;
-                            }
-                        }
-                        FleetButton {
-                            visible: root.job.can-merge;
-                            label: root.job.needs-force-merge
-                                ? ThemeTokens.tr("Force merge", "Force merge")
-                                : ThemeTokens.tr("Merge", "Merge");
-                            variant: root.job.needs-force-merge ? "danger" : "primary";
-                            clicked => {
-                                if (root.job.needs-force-merge || root.force-merge-prompt) {
-                                    root.merge-armed = true;
-                                } else {
-                                    root.merge-job(false);
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                FleetButton {
+                                    label: ThemeTokens.tr("Confirm Force Merge", "Xác nhận");
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => {
+                                        root.merge-armed = false;
+                                        JobDetailState.merge-job(true);
+                                    }
+                                }
+                                InlineDismissButton {
+                                    accessible-text: ThemeTokens.tr("Cancel force merge", "Huỷ force merge");
+                                    icon-color: ThemeTokens.warn-ink;
+                                    clicked => {
+                                        root.merge-armed = false;
+                                        JobDetailState.cancel-force-merge();
+                                    }
                                 }
                             }
                         }
-                        FleetButton {
-                            visible: root.job.can-discard && !root.discard-confirm;
-                            label: ThemeTokens.tr("Discard", "Huỷ bỏ");
-                            variant: "danger";
-                            clicked => { root.discard-confirm = true; }
+                    }
+                }
+
+                // Compact bounded & dismissible merge conflict banner
+                if JobDetailState.merge-conflict-files != "": Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 84px;
+                    clip: true;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ThemeTokens.bad-border;
+                    background: ThemeTokens.bad-soft;
+
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            spacing: 2px;
+
+                            Text {
+                                text: ThemeTokens.tr("Merge conflict", "Xung đột merge");
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                font-weight: 700;
+                                color: ThemeTokens.bad-ink;
+                            }
+                            Text {
+                                text: JobDetailState.merge-conflict-files;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.ink;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
                         }
-                        if root.action-busy: MetaText {
-                            text: ThemeTokens.tr("Working...", "Đang xử lý...");
+
+                        VerticalLayout {
+                            alignment: start;
+                            InlineDismissButton {
+                                accessible-text: ThemeTokens.tr("Dismiss conflict notice", "Đóng thông báo xung đột");
+                                icon-color: ThemeTokens.bad-ink;
+                                clicked => { JobDetailState.merge-conflict-files = ""; }
+                            }
+                        }
+                    }
+                }
+
+                // Inline discard confirmation
+                if root.discard-confirm: Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 92px;
+                    background: ThemeTokens.bad-soft;
+                    border-radius: ThemeTokens.r-control;
+                    border-width: 1px;
+                    border-color: ThemeTokens.bad-border;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        Text {
+                            text: ThemeTokens.tr(
+                                "Delete this task worktree? Unmerged changes will be lost.",
+                                "Xoá worktree tác vụ này? Các thay đổi chưa merge sẽ mất vĩnh viễn.");
+                            font-family: ThemeTokens.font-sans;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 600;
+                            color: ThemeTokens.bad-ink;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            FleetButton {
+                                label: ThemeTokens.tr("Confirm delete", "Xác nhận xoá");
+                                variant: "danger";
+                                compact: true;
+                                clicked => {
+                                    root.discard-confirm = false;
+                                    JobDetailState.discard-job();
+                                }
+                            }
+                            FleetButton {
+                                label: ThemeTokens.tr("Cancel", "Huỷ");
+                                variant: "ghost";
+                                compact: true;
+                                clicked => { root.discard-confirm = false; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+
+            // ........................................ Underline Tab Bar + Expand Toggle
+            Rectangle {
+                vertical-stretch: 0;
+                height: 35px;
+                background: transparent;
+
+                Rectangle {
+                    x: 0px;
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: ThemeTokens.border;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    tabs-scroll := ScrollView {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 35px;
+                        content-width: tabs-row.preferred-width;
+
+                        tabs-row := HorizontalLayout {
+                            spacing: 2px;
+                            alignment: start;
+
+                            DetailTabButton {
+                                label: ThemeTokens.tr("Log", "Nhật ký");
+                                active: root.is-log-tab;
+                                clicked => {
+                                    JobDetailState.detail-tab = "logs";
+                                    JobDetailState.select-tab("logs");
+                                }
+                            }
+                            DetailTabButton {
+                                label: ThemeTokens.tr("Changes", "Thay đổi")
+                                    + " (" + JobDetailState.diff-files.length + ")";
+                                active: root.is-diff-tab;
+                                clicked => {
+                                    JobDetailState.detail-tab = "diff";
+                                    JobDetailState.select-tab("diff");
+                                }
+                            }
+                            DetailTabButton {
+                                label: ThemeTokens.tr("Request", "Yêu cầu");
+                                active: root.is-brief-tab;
+                                clicked => {
+                                    JobDetailState.detail-tab = "brief";
+                                    JobDetailState.select-tab("brief");
+                                }
+                            }
+                            DetailTabButton {
+                                label: ThemeTokens.tr("Tokens", "Token");
+                                active: root.is-tokens-tab;
+                                clicked => {
+                                    JobDetailState.detail-tab = "tokens";
+                                    JobDetailState.select-tab("tokens");
+                                }
+                            }
+                            DetailTabButton {
+                                label: ThemeTokens.tr("Review", "Đánh giá")
+                                    + (JobDetailState.reviews.length > 0 ? " (" + JobDetailState.reviews.length + ")" : "");
+                                active: root.is-reviews-tab;
+                                clicked => {
+                                    JobDetailState.detail-tab = "reviews";
+                                    JobDetailState.select-tab("reviews");
+                                }
+                            }
                         }
                     }
 
-                    // ------------------------------------------------- retry note
-                    if root.retry-open: Rectangle {
+                    // Expand / Collapse ghost toggle
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Rectangle {
+                            height: 28px;
+                            min-width: zoom-btn-row.preferred-width;
+                            border-radius: 6px;
+                            background: zoom-touch.has-hover ? ThemeTokens.surface-2 : transparent;
+
+                            zoom-btn-row := HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 5px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    if !JobDetailState.zoom-expanded: NavVectorIcon {
+                                        icon-id: "expand";
+                                        icon-size: 12px;
+                                        icon-color: ThemeTokens.muted;
+                                    }
+                                    if JobDetailState.zoom-expanded: Path {
+                                        width: 12px;
+                                        height: 12px;
+                                        viewbox-x: 0;
+                                        viewbox-y: 0;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        stroke: ThemeTokens.muted;
+                                        stroke-width: 1.8px;
+                                        fill: transparent;
+                                        commands: "M4 14 H10 V20 M20 10 H14 V4 M10 14 L3 21 M14 10 L21 3";
+                                    }
+                                }
+                                Text {
+                                    text: JobDetailState.zoom-expanded
+                                        ? ThemeTokens.tr("Collapse", "Thu gọn")
+                                        : ThemeTokens.tr("Expand", "Mở rộng");
+                                    font-family: ThemeTokens.font-sans;
+                                    font-size: ThemeTokens.font-xs;
+                                    font-weight: 600;
+                                    color: zoom-touch.has-hover ? ThemeTokens.ink : ThemeTokens.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            zoom-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: JobDetailState.zoom-expanded
+                                    ? ThemeTokens.tr("Collapse log view", "Thu gọn nhật ký")
+                                    : ThemeTokens.tr("Expand log view", "Mở rộng nhật ký");
+                                clicked => {
+                                    JobDetailState.zoom-expanded = !JobDetailState.zoom-expanded;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ........................................ Tab 1: Log (3-col timeline or fallback)
+            if root.is-log-tab: Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                background: ThemeTokens.surface;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    // Run selector pills + reload
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        spacing: 8px;
+
+                        if JobDetailState.runs.length > 0: ScrollView {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            height: 30px;
+                            content-width: run-chips.preferred-width;
+                            run-chips := HorizontalLayout {
+                                padding-top: 2px;
+                                padding-bottom: 2px;
+                                spacing: 5px;
+                                alignment: start;
+                                for run[i] in JobDetailState.runs: RunPill {
+                                    label: ThemeTokens.tr("#" + run.attempt, "Lần " + run.attempt);
+                                    active: i == JobDetailState.selected-run-idx;
+                                    clicked => {
+                                        JobDetailState.selected-run-idx = i;
+                                        JobDetailState.select-run(i);
+                                    }
+                                }
+                            }
+                        }
+                        if JobDetailState.runs.length == 0: MetaText {
+                            text: ThemeTokens.tr("No run recorded yet.", "Chưa có lượt chạy nào.");
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+                        if JobDetailState.logs-loading: MetaText {
+                            text: ThemeTokens.tr("Loading...", "Đang tải...");
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            FleetButton {
+                                label: ThemeTokens.tr("Reload", "Tải lại");
+                                variant: "ghost";
+                                compact: true;
+                                clicked => { JobDetailState.reload-logs(); }
+                            }
+                        }
+                    }
+
+                    if JobDetailState.selected-run-idx >= 0
+                        && JobDetailState.selected-run-idx < JobDetailState.runs.length
+                        && JobDetailState.runs[JobDetailState.selected-run-idx].diagnostic != "": Rectangle {
+                        vertical-stretch: 0;
+                        max-height: 72px;
+                        clip: true;
+                        BannerAlert {
+                            tone: "warn";
+                            title: ThemeTokens.tr("Run diagnostic", "Chẩn đoán lượt chạy");
+                            detail: JobDetailState.runs[JobDetailState.selected-run-idx].diagnostic;
+                        }
+                    }
+
+                    if JobDetailState.detail-error != "": Rectangle {
+                        vertical-stretch: 0;
+                        max-height: 76px;
+                        clip: true;
+                        BannerAlert {
+                            tone: "error";
+                            title: ThemeTokens.tr("Cannot load logs", "Không tải được nhật ký");
+                            detail: JobDetailState.detail-error;
+                            action-label: ThemeTokens.tr("Retry", "Thử lại");
+                            action-clicked => { JobDetailState.reload-logs(); }
+                        }
+                    }
+
+                    // Structured 3-column timeline log rows
+                    if JobDetailState.log-lines.length > 0: log-scroll := ScrollView {
+                        vertical-stretch: 1;
+                        min-height: ThemeTokens.is-compact ? 140px : 180px;
+
+                        VerticalLayout {
+                            width: log-scroll.visible-width > 0px
+                                ? log-scroll.visible-width
+                                : Math.max(200px, root.width - 48px);
+                            alignment: start;
+                            spacing: 3px;
+                            padding-right: 4px;
+
+                            for line in JobDetailState.log-lines: HorizontalLayout {
+                                vertical-stretch: 0;
+                                spacing: 8px;
+                                padding-top: 2px;
+                                padding-bottom: 2px;
+
+                                // Col 1: Timestamp (72px mono)
+                                Text {
+                                    width: 72px;
+                                    horizontal-stretch: 0;
+                                    text: line.ts-label != "" ? line.ts-label : "—";
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: ThemeTokens.muted;
+                                    opacity: 0.78;
+                                    vertical-alignment: top;
+                                }
+
+                                // Col 2: Category tag (96px muted/italic)
+                                if !ThemeTokens.is-compact: Text {
+                                    width: 96px;
+                                    horizontal-stretch: 0;
+                                    text: line.tag;
+                                    font-family: line.kind == "raw" ? ThemeTokens.font-sans : ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    font-italic: line.kind == "raw" || line.kind == "usage" || line.kind == "model";
+                                    color: line.tone == "bad"
+                                        ? ThemeTokens.bad-ink
+                                        : (line.tone == "ok"
+                                            ? ThemeTokens.ok-ink
+                                            : (line.tone == "warn"
+                                                ? ThemeTokens.warn-ink
+                                                : (line.tone == "accent" ? ThemeTokens.accent : ThemeTokens.muted)));
+                                    overflow: elide;
+                                    vertical-alignment: top;
+                                }
+
+                                // Col 3: Body (mono surface-2 box for tool/usage, crisp mono text otherwise)
+                                if line.kind == "tool" || line.kind == "usage": Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: ThemeTokens.border;
+                                    background: ThemeTokens.surface-2;
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        padding-top: 4px;
+                                        padding-bottom: 4px;
+
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: line.text;
+                                            font-family: ThemeTokens.font-mono;
+                                            font-size: ThemeTokens.font-xs;
+                                            color: ThemeTokens.ink;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                if line.kind != "tool" && line.kind != "usage": Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: line.text;
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    font-italic: line.kind == "raw";
+                                    color: line.tone == "bad"
+                                        ? ThemeTokens.bad-ink
+                                        : (line.tone == "ok"
+                                            ? ThemeTokens.ok-ink
+                                            : (line.kind == "raw" ? ThemeTokens.muted : ThemeTokens.ink));
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback plain logs view
+                    if JobDetailState.log-lines.length == 0: TextEdit {
+                        text: JobDetailState.logs-text != ""
+                            ? JobDetailState.logs-text
+                            : ThemeTokens.tr("No log lines recorded yet.", "Chưa có dòng nhật ký nào.");
+                        read-only: true;
+                        wrap: word-wrap;
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        vertical-stretch: 1;
+                        min-height: ThemeTokens.is-compact ? 140px : 180px;
+                    }
+                }
+            }
+
+            // ........................................ Tab 2: Changes / Diff
+            if root.is-diff-tab: VerticalLayout {
+                vertical-stretch: 1;
+                min-height: 0px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 8px;
+                    Text {
+                        text: ThemeTokens.tr("Changed files", "Tệp thay đổi")
+                            + (JobDetailState.diff-files.length > 0 ? " (" + JobDetailState.diff-files.length + ")" : "");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: ThemeTokens.ink;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    if JobDetailState.diff-loading: MetaText { text: ThemeTokens.tr("Loading...", "Đang tải..."); }
+                    VerticalLayout {
+                        alignment: center;
+                        FleetButton {
+                            label: ThemeTokens.tr("Reload diff", "Tải lại diff");
+                            compact: true;
+                            clicked => { JobDetailState.reload-diff(); }
+                        }
+                    }
+                }
+
+                if JobDetailState.diff-error != "": Rectangle {
+                    vertical-stretch: 0;
+                    max-height: 76px;
+                    clip: true;
+                    BannerAlert {
+                        tone: "error";
+                        title: ThemeTokens.tr("Cannot load diff", "Không tải được diff");
+                        detail: JobDetailState.diff-error;
+                        action-label: ThemeTokens.tr("Retry", "Thử lại");
+                        action-clicked => { JobDetailState.reload-diff(); }
+                    }
+                }
+
+                if JobDetailState.diff-files.length == 0 && !JobDetailState.diff-loading && JobDetailState.diff-error == "": MetaText {
+                    text: ThemeTokens.tr("No files changed in this run.", "Chưa có thay đổi tệp nào trong lượt chạy này.");
+                }
+
+                if JobDetailState.diff-files.length > 0: diff-scroll := ScrollView {
+                    vertical-stretch: 0;
+                    height: Math.min(130px, JobDetailState.diff-files.length * 27px + 4px);
+                    VerticalLayout {
+                        width: diff-scroll.visible-width > 0px ? diff-scroll.visible-width : Math.max(200px, root.width - 32px);
+                        spacing: 3px;
+                        for file in JobDetailState.diff-files: Rectangle {
+                            height: 24px;
+                            border-radius: 5px;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+                            background: ThemeTokens.surface-2;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+
+                                Text {
+                                    text: file.path;
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: ThemeTokens.ink;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: file.binary
+                                        ? ThemeTokens.tr("binary", "nhị phân")
+                                        : (file.stats-label != ""
+                                            ? file.stats-label
+                                            : "+\{file.additions} -\{file.deletions}");
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: file.binary ? ThemeTokens.muted : ThemeTokens.ok-ink;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextEdit {
+                    text: JobDetailState.diff-patch;
+                    read-only: true;
+                    wrap: no-wrap;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: ThemeTokens.font-xs;
+                    vertical-stretch: 1;
+                    min-height: 140px;
+                }
+            }
+
+            // ........................................ Tab 3: Request (Brief + Check Cmd)
+            if root.is-brief-tab: brief-scroll := ScrollView {
+                vertical-stretch: 1;
+                min-height: 0px;
+
+                VerticalLayout {
+                    width: brief-scroll.visible-width > 0px ? brief-scroll.visible-width : Math.max(200px, root.width - 32px);
+                    alignment: start;
+                    spacing: 12px;
+                    padding-top: 4px;
+
+                    Text {
+                        text: ThemeTokens.tr("ORIGINAL REQUEST", "YÊU CẦU GỐC");
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.6px;
+                        color: ThemeTokens.muted;
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border;
+                        background: ThemeTokens.surface-2;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: 3px;
+                            height: 100%;
+                            background: ThemeTokens.accent;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: JobDetailState.brief-text != ""
+                                    ? JobDetailState.brief-text
+                                    : ThemeTokens.tr("No request brief recorded.", "Chưa có yêu cầu.");
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: JobDetailState.brief-text != "" ? ThemeTokens.ink : ThemeTokens.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if JobDetailState.job.check-cmd != "": VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: ThemeTokens.tr("CHECK COMMAND", "LỆNH KIỂM TRA");
+                            font-family: ThemeTokens.font-mono;
+                            font-size: ThemeTokens.font-xs;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                            color: ThemeTokens.muted;
+                        }
+                        Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+                            background: ThemeTokens.surface-2;
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: JobDetailState.job.check-cmd;
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: ThemeTokens.ink;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ........................................ Tab 4: Tokens
+            if root.is-tokens-tab: tokens-scroll := ScrollView {
+                vertical-stretch: 1;
+                min-height: 0px;
+
+                VerticalLayout {
+                    width: tokens-scroll.visible-width > 0px ? tokens-scroll.visible-width : Math.max(200px, root.width - 32px);
+                    alignment: start;
+                    spacing: 10px;
+                    padding-top: 4px;
+
+                    Text {
+                        text: ThemeTokens.tr("TOKENS BY MODEL & RUN", "TOKEN THEO MODEL & LƯỢT CHẠY");
+                        font-family: ThemeTokens.font-mono;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        letter-spacing: 0.6px;
+                        color: ThemeTokens.muted;
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border;
+                        background: ThemeTokens.surface-2;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: JobDetailState.tokens-summary-text != ""
+                                    ? JobDetailState.tokens-summary-text
+                                    : ThemeTokens.tr(
+                                        "No token data recorded for this job yet.",
+                                        "Chưa có dữ liệu token cho công việc này.");
+                                font-family: ThemeTokens.font-mono;
+                                font-size: ThemeTokens.font-xs;
+                                color: JobDetailState.tokens-summary-text != "" ? ThemeTokens.ink : ThemeTokens.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ........................................ Tab 5: Review
+            if root.is-reviews-tab: rev-scroll := ScrollView {
+                vertical-stretch: 1;
+                min-height: 0px;
+
+                VerticalLayout {
+                    width: rev-scroll.visible-width > 0px ? rev-scroll.visible-width : Math.max(200px, root.width - 32px);
+                    alignment: start;
+                    padding-top: 4px;
+                    spacing: 8px;
+
+                    Text {
+                        text: ThemeTokens.tr("Submit Leader Review", "Đánh giá của Leader");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: ThemeTokens.ink;
+                    }
+
+                    if JobDetailState.reviews-error != "": Rectangle {
+                        vertical-stretch: 0;
+                        max-height: 76px;
+                        clip: true;
+                        BannerAlert {
+                            tone: "error";
+                            title: ThemeTokens.tr("Cannot load reviews", "Không tải được đánh giá");
+                            detail: JobDetailState.reviews-error;
+                        }
+                    }
+
+                    // Review submission form
+                    Rectangle {
                         background: ThemeTokens.surface-2;
                         border-radius: ThemeTokens.r-control;
                         border-width: 1px;
                         border-color: ThemeTokens.border;
 
                         VerticalLayout {
-                            padding: 10px;
-                            spacing: ThemeTokens.sp-sm;
+                            padding: 8px;
+                            spacing: 6px;
 
-                            Text {
-                                text: root.retry-continue-mode
-                                    ? ThemeTokens.tr("Continue task", "Tiếp tục tác vụ")
-                                    : ThemeTokens.tr("Retry task", "Thử lại tác vụ");
-                                font-family: "Segoe UI";
-                                font-size: ThemeTokens.font-sm;
-                                font-weight: 600;
-                                color: ThemeTokens.ink;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                ChipOption {
+                                    label: "Pass";
+                                    active: root.review-verdict == "pass";
+                                    clicked => { root.review-verdict = "pass"; }
+                                }
+                                ChipOption {
+                                    label: "Partial";
+                                    active: root.review-verdict == "partial";
+                                    clicked => { root.review-verdict = "partial"; }
+                                }
+                                ChipOption {
+                                    label: "Fail";
+                                    active: root.review-verdict == "fail";
+                                    clicked => { root.review-verdict = "fail"; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
                             }
-                            for run[i] in root.runs : MetaText {
-                                visible: i == root.selected-run-idx && run.model != "";
-                                text: ThemeTokens.tr("Inherits model ", "Kế thừa model ") + run.model
-                                    + "  ·  thinking: " + run.thinking;
-                                overflow: elide;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                FieldLabel { text: ThemeTokens.tr("Score", "Điểm"); }
+                                LineEdit {
+                                    width: 52px;
+                                    text: root.review-score;
+                                    edited(value) => { root.review-score = value; }
+                                }
+                                FieldLabel { text: ThemeTokens.tr("Defects", "Lỗi"); }
+                                LineEdit {
+                                    width: 52px;
+                                    text: root.review-defects;
+                                    edited(value) => { root.review-defects = value; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+
+                            LineEdit {
+                                text: root.review-category;
+                                placeholder-text: ThemeTokens.tr("Category (e.g. correctness)", "Hạng mục (ví dụ: đúng đắn)");
+                                edited(value) => { root.review-category = value; }
                             }
                             LineEdit {
-                                text: root.retry-note;
-                                placeholder-text: ThemeTokens.tr(
-                                    "Note for the next run (optional)",
-                                    "Ghi chú cho lần chạy mới (tùy chọn)");
-                                edited(value) => { root.retry-note = value; }
+                                text: root.review-note;
+                                placeholder-text: ThemeTokens.tr("Review notes...", "Ghi chú đánh giá...");
+                                edited(value) => { root.review-note = value; }
                             }
+
                             HorizontalLayout {
-                                spacing: ThemeTokens.sp-sm;
+                                spacing: 6px;
                                 FleetButton {
-                                    label: root.retry-continue-mode
-                                        ? ThemeTokens.tr("Send continue", "Gửi tiếp tục")
-                                        : ThemeTokens.tr("Send retry", "Gửi thử lại");
+                                    label: ThemeTokens.tr("Submit review", "Lưu đánh giá");
                                     variant: "primary";
-                                    enabled: !root.action-busy;
+                                    compact: true;
+                                    enabled: !JobDetailState.action-busy;
                                     clicked => {
-                                        root.retry-job(root.retry-note, root.retry-continue-mode);
+                                        JobDetailState.submit-review(
+                                            root.review-verdict,
+                                            root.review-score,
+                                            root.review-defects,
+                                            root.review-category,
+                                            root.review-note);
                                     }
                                 }
-                                FleetButton {
-                                    label: ThemeTokens.tr("Close", "Đóng");
-                                    variant: "ghost";
-                                    clicked => { root.retry-open = false; }
+                                if JobDetailState.action-busy: MetaText {
+                                    text: ThemeTokens.tr("Submitting...", "Đang gửi...");
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                         }
                     }
 
-                    // ------------------------------------------------- force merge
-                    if root.show-force-merge: BannerAlert {
-                        tone: "warn";
-                        title: ThemeTokens.tr(
-                            "Force merge needs confirmation",
-                            "Cần xác nhận Force merge");
-                        detail: root.job.needs-force-merge
-                            ? ThemeTokens.tr(
-                                "This branch can't be merged cleanly. Force merge overwrites the target branch with the task branch — commit or back up local work first.",
-                                "Nhánh chưa merge sạch được. Force merge sẽ ghi đè nhánh đích bằng nhánh của tác vụ — hãy commit hoặc sao lưu trước.")
-                            : ThemeTokens.tr(
-                                "The server asked for a force merge. This overwrites the target branch with the task branch.",
-                                "Server yêu cầu force merge. Thao tác này ghi đè nhánh đích bằng nhánh tác vụ.");
-                        action-label: ThemeTokens.tr("Force merge", "Force merge");
-                        action-clicked => {
-                            root.merge-armed = false;
-                            root.merge-job(true);
-                        }
-                    }
-                    if root.merge-armed: HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        FleetButton {
-                            label: ThemeTokens.tr("Cancel force merge", "Huỷ force merge");
-                            variant: "ghost";
-                            compact: true;
-                            clicked => {
-                                root.merge-armed = false;
-                                root.cancel-force-merge();
-                            }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: ThemeTokens.tr("Recorded Reviews", "Lịch sử đánh giá")
+                            + (JobDetailState.reviews.length > 0 ? " (" + JobDetailState.reviews.length + ")" : "");
+                        font-family: ThemeTokens.font-sans;
+                        font-size: ThemeTokens.font-xs;
+                        font-weight: 700;
+                        color: ThemeTokens.ink;
                     }
 
-                    if root.merge-conflict-files != "": BannerAlert {
-                        tone: "error";
-                        title: ThemeTokens.tr("Merge conflict", "Xung đột merge");
-                        detail: root.merge-conflict-files;
+                    if JobDetailState.reviews.length == 0 && !JobDetailState.reviews-loading: MetaText {
+                        text: ThemeTokens.tr("No review recorded for this job yet.", "Chưa có đánh giá nào cho tác vụ này.");
                     }
 
-                    // ---------------------------------------------------- discard
-                    if root.discard-confirm: Rectangle {
-                        background: ThemeTokens.bad-soft;
+                    for rev in JobDetailState.reviews: Rectangle {
+                        vertical-stretch: 0;
+                        background: ThemeTokens.surface;
                         border-radius: ThemeTokens.r-control;
                         border-width: 1px;
-                        border-color: ThemeTokens.bad-border;
+                        border-color: ThemeTokens.border;
 
                         VerticalLayout {
-                            padding: 10px;
-                            spacing: ThemeTokens.sp-sm;
+                            padding: 8px;
+                            spacing: 4px;
 
-                            Text {
-                                text: ThemeTokens.tr(
-                                    "Delete this task worktree?",
-                                    "Xoá worktree của tác vụ này?");
-                                font-family: "Segoe UI";
-                                font-size: ThemeTokens.font-sm;
-                                font-weight: 600;
-                                color: ThemeTokens.bad-ink;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                text: ThemeTokens.tr(
-                                    "Unmerged changes in the worktree will be lost.",
-                                    "Các thay đổi chưa merge trong worktree sẽ mất.");
-                                font-family: "Segoe UI";
-                                font-size: ThemeTokens.font-xs;
-                                color: ThemeTokens.ink;
-                                wrap: word-wrap;
-                            }
                             HorizontalLayout {
-                                spacing: ThemeTokens.sp-sm;
-                                FleetButton {
-                                    label: ThemeTokens.tr("Confirm delete", "Xác nhận xoá");
-                                    variant: "danger";
-                                    clicked => {
-                                        root.discard-confirm = false;
-                                        root.discard-job();
-                                    }
-                                }
-                                FleetButton {
-                                    label: ThemeTokens.tr("Cancel", "Huỷ");
-                                    variant: "ghost";
-                                    clicked => { root.discard-confirm = false; }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // --------------------------------------------------------------- tabs
-            HorizontalLayout {
-                spacing: ThemeTokens.sp-xs;
-                ChipOption {
-                    label: ThemeTokens.tr("Logs", "Nhật ký");
-                    active: root.detail-tab == "logs";
-                    clicked => {
-                        root.detail-tab = "logs";
-                        root.select-tab("logs");
-                    }
-                }
-                ChipOption {
-                    label: "Diff";
-                    active: root.detail-tab == "diff";
-                    clicked => {
-                        root.detail-tab = "diff";
-                        root.select-tab("diff");
-                    }
-                }
-                ChipOption {
-                    label: ThemeTokens.tr("Reviews", "Đánh giá");
-                    active: root.detail-tab == "reviews";
-                    clicked => {
-                        root.detail-tab = "reviews";
-                        root.select-tab("reviews");
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-
-            // --------------------------------------------------------- logs tab
-            if root.detail-tab == "logs": SurfaceCard {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    padding: ThemeTokens.sp-md;
-                    spacing: ThemeTokens.sp-sm;
-
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        MetaText {
-                            text: ThemeTokens.tr("Run history", "Lịch sử chạy");
-                            horizontal-stretch: 1;
-                        }
-                        if root.logs-loading: MetaText {
-                            text: ThemeTokens.tr("Loading...", "Đang tải...");
-                        }
-                        FleetButton {
-                            label: ThemeTokens.tr("Reload", "Tải lại");
-                            compact: true;
-                            clicked => { root.reload-logs(); }
-                        }
-                    }
-
-                    if root.runs.length == 0: MetaText {
-                        text: ThemeTokens.tr("No run recorded yet.", "Chưa có lần chạy nào.");
-                        wrap: word-wrap;
-                    }
-
-                    if root.runs.length > 0 && !ThemeTokens.is-compact: HorizontalLayout {
-                        spacing: ThemeTokens.sp-xs;
-                        for run[i] in root.runs : ChipOption {
-                            label: run.label;
-                            active: i == root.selected-run-idx;
-                            clicked => {
-                                root.selected-run-idx = i;
-                                root.select-run(i);
-                            }
-                        }
-                    }
-                    if root.runs.length > 0 && ThemeTokens.is-compact: VerticalLayout {
-                        spacing: ThemeTokens.sp-xs;
-                        for run[i] in root.runs : ChipOption {
-                            label: run.label;
-                            active: i == root.selected-run-idx;
-                            clicked => {
-                                root.selected-run-idx = i;
-                                root.select-run(i);
-                            }
-                        }
-                    }
-
-                    for run[i] in root.runs : VerticalLayout {
-                        visible: i == root.selected-run-idx;
-                        spacing: 2px;
-                        MetaText {
-                            text: run.check-label + "  ·  " + run.usage-label;
-                            overflow: elide;
-                        }
-                        if run.diagnostic != "": Text {
-                            text: run.diagnostic;
-                            font-family: "Segoe UI";
-                            font-size: ThemeTokens.font-xs;
-                            color: ThemeTokens.muted;
-                            wrap: word-wrap;
-                        }
-                    }
-
-                    if root.detail-error != "": BannerAlert {
-                        tone: "error";
-                        title: ThemeTokens.tr("Cannot load logs", "Không tải được nhật ký");
-                        detail: root.detail-error;
-                        action-label: ThemeTokens.tr("Retry", "Thử lại");
-                        action-clicked => { root.reload-logs(); }
-                    }
-
-                    TextEdit {
-                        text: root.logs-text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        font-family: "Cascadia Mono";
-                        font-size: ThemeTokens.font-xs;
-                        vertical-stretch: 1;
-                        min-height: 160px;
-                    }
-                }
-            }
-
-            // --------------------------------------------------------- diff tab
-            if root.detail-tab == "diff": SurfaceCard {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    padding: ThemeTokens.sp-md;
-                    spacing: ThemeTokens.sp-sm;
-
-                    HorizontalLayout {
-                        spacing: ThemeTokens.sp-sm;
-                        MetaText {
-                            text: ThemeTokens.tr("Changed files", "Tệp thay đổi");
-                            horizontal-stretch: 1;
-                        }
-                        if root.diff-loading: MetaText {
-                            text: ThemeTokens.tr("Loading...", "Đang tải...");
-                        }
-                        FleetButton {
-                            label: ThemeTokens.tr("Reload diff", "Tải lại diff");
-                            compact: true;
-                            clicked => { root.reload-diff(); }
-                        }
-                    }
-
-                    if root.diff-error != "": BannerAlert {
-                        tone: "error";
-                        title: ThemeTokens.tr("Cannot load diff", "Không tải được diff");
-                        detail: root.diff-error;
-                        action-label: ThemeTokens.tr("Retry", "Thử lại");
-                        action-clicked => { root.reload-diff(); }
-                    }
-
-                    if root.diff-files.length == 0 && !root.diff-loading && root.diff-error == "": MetaText {
-                        text: ThemeTokens.tr("No file changed.", "Không có tệp nào thay đổi.");
-                        wrap: word-wrap;
-                    }
-
-                    if root.diff-files.length > 0: ScrollView {
-                        height: 128px;
-                        VerticalLayout {
-                            spacing: 2px;
-                            for file[i] in root.diff-files : Rectangle {
-                                height: 26px;
-                                border-radius: 6px;
-                                background: ThemeTokens.surface-2;
-
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: ThemeTokens.sp-sm;
-                                    MetaText {
-                                        text: file.path;
-                                        font-family: "Cascadia Mono";
-                                        color: ThemeTokens.ink;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
-                                    }
-                                    Text {
-                                        text: file.binary
-                                            ? "Binary"
-                                            : (file.stats-label != ""
-                                                ? file.stats-label
-                                                : "+\{file.additions} / -\{file.deletions}");
-                                        font-family: "Cascadia Mono";
-                                        font-size: ThemeTokens.font-xs;
-                                        color: file.binary ? ThemeTokens.muted : ThemeTokens.ok-ink;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    TextEdit {
-                        text: root.diff-patch;
-                        read-only: true;
-                        wrap: no-wrap;
-                        font-family: "Cascadia Mono";
-                        font-size: ThemeTokens.font-xs;
-                        vertical-stretch: 1;
-                        min-height: 140px;
-                    }
-                }
-            }
-
-            // ------------------------------------------------------ reviews tab
-            if root.detail-tab == "reviews": SurfaceCard {
-                vertical-stretch: 1;
-                ScrollView {
-                    VerticalLayout {
-                        padding: ThemeTokens.sp-md;
-                        spacing: ThemeTokens.sp-sm;
-
-                        MetaText { text: ThemeTokens.tr("Leader review", "Đánh giá của leader"); }
-
-                        if root.reviews-error != "": BannerAlert {
-                            tone: "error";
-                            title: ThemeTokens.tr("Cannot load reviews", "Không tải được đánh giá");
-                            detail: root.reviews-error;
-                        }
-
-                        Rectangle {
-                            background: ThemeTokens.surface-2;
-                            border-radius: ThemeTokens.r-control;
-                            border-width: 1px;
-                            border-color: ThemeTokens.border;
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: ThemeTokens.sp-sm;
-
-                                HorizontalLayout {
-                                    spacing: ThemeTokens.sp-xs;
-                                    ChipOption {
-                                        label: "Pass";
-                                        active: root.review-verdict == "pass";
-                                        clicked => { root.review-verdict = "pass"; }
-                                    }
-                                    ChipOption {
-                                        label: "Partial";
-                                        active: root.review-verdict == "partial";
-                                        clicked => { root.review-verdict = "partial"; }
-                                    }
-                                    ChipOption {
-                                        label: "Fail";
-                                        active: root.review-verdict == "fail";
-                                        clicked => { root.review-verdict = "fail"; }
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: ThemeTokens.sp-sm;
-                                    FieldLabel { text: ThemeTokens.tr("Score", "Điểm"); }
-                                    LineEdit {
-                                        width: 56px;
-                                        text: root.review-score;
-                                        edited(value) => { root.review-score = value; }
-                                    }
-                                    FieldLabel { text: ThemeTokens.tr("Defects", "Lỗi"); }
-                                    LineEdit {
-                                        width: 56px;
-                                        text: root.review-defects;
-                                        edited(value) => { root.review-defects = value; }
-                                    }
-                                }
-
-                                LineEdit {
-                                    text: root.review-category;
-                                    placeholder-text: ThemeTokens.tr(
-                                        "Category (e.g. correctness)",
-                                        "Hạng mục (ví dụ: đúng đắn)");
-                                    edited(value) => { root.review-category = value; }
-                                }
-                                LineEdit {
-                                    text: root.review-note;
-                                    placeholder-text: ThemeTokens.tr("Note", "Ghi chú");
-                                    edited(value) => { root.review-note = value; }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: ThemeTokens.sp-sm;
-                                    FleetButton {
-                                        label: ThemeTokens.tr("Submit review", "Gửi đánh giá");
-                                        variant: "primary";
-                                        enabled: !root.action-busy;
-                                        clicked => {
-                                            root.submit-review(
-                                                root.review-verdict,
-                                                root.review-score,
-                                                root.review-defects,
-                                                root.review-category,
-                                                root.review-note);
-                                        }
-                                    }
-                                    if root.action-busy: MetaText {
-                                        text: ThemeTokens.tr("Sending...", "Đang gửi...");
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                }
-                            }
-                        }
-
-                        if root.reviews-loading: MetaText {
-                            text: ThemeTokens.tr("Loading reviews...", "Đang tải đánh giá...");
-                        }
-                        if root.reviews.length == 0 && !root.reviews-loading: MetaText {
-                            text: ThemeTokens.tr("No review yet.", "Chưa có đánh giá nào.");
-                            wrap: word-wrap;
-                        }
-
-                        for review[i] in root.reviews : Rectangle {
-                            background: ThemeTokens.surface;
-                            border-radius: ThemeTokens.r-control;
-                            border-width: 1px;
-                            border-color: ThemeTokens.border;
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 4px;
-
-                                HorizontalLayout {
-                                    spacing: ThemeTokens.sp-sm;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
                                     StatusPill {
-                                        glyph: review.verdict == "pass"
-                                            ? "✓"
-                                            : (review.verdict == "partial" ? "!" : "✕");
-                                        label: review.verdict;
-                                        tone: review.verdict == "pass"
-                                            ? "ok"
-                                            : (review.verdict == "partial" ? "warn" : "bad");
+                                        glyph: rev.verdict == "pass" ? "✓" : (rev.verdict == "partial" ? "!" : "✕");
+                                        label: rev.verdict;
+                                        tone: rev.verdict == "pass" ? "ok" : (rev.verdict == "partial" ? "warn" : "bad");
                                     }
-                                    MetaText {
-                                        text: "Score \{review.score}/10 · defects \{review.defects}";
-                                    }
-                                    MetaText {
-                                        text: review.category;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
-                                    }
-                                    MetaText { text: review.reviewer; }
+                                }
+                                Text {
+                                    text: ThemeTokens.tr("Score ", "Điểm ") + rev.score + "/10 · " + rev.defects + " " + ThemeTokens.tr("defects", "lỗi");
+                                    font-family: ThemeTokens.font-sans;
+                                    font-size: ThemeTokens.font-xs;
+                                    font-weight: 600;
+                                    color: ThemeTokens.ink;
+                                    vertical-alignment: center;
+                                }
+                                if rev.category != "" && !ThemeTokens.is-compact: Text {
+                                    text: "· " + rev.category;
+                                    font-family: ThemeTokens.font-sans;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: ThemeTokens.muted;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                }
+                                if rev.category == "" || ThemeTokens.is-compact: Rectangle { horizontal-stretch: 1; }
+                                if !ThemeTokens.is-compact: MetaText { text: rev.reviewer; }
+                                if rev.can-delete: VerticalLayout {
+                                    alignment: center;
                                     FleetButton {
-                                        visible: review.can-delete;
                                         label: ThemeTokens.tr("Delete", "Xoá");
                                         variant: "danger";
                                         compact: true;
-                                        clicked => { root.delete-review(review.id); }
+                                        clicked => { JobDetailState.delete-review(rev.id); }
                                     }
                                 }
+                            }
 
-                                if review.note != "": MetaText {
-                                    text: review.note;
-                                    color: ThemeTokens.ink;
-                                    wrap: word-wrap;
+                            if ThemeTokens.is-compact && (rev.category != "" || rev.reviewer != ""): HorizontalLayout {
+                                spacing: 6px;
+                                if rev.category != "": Text {
+                                    text: rev.category;
+                                    font-family: ThemeTokens.font-sans;
+                                    font-size: ThemeTokens.font-xs;
+                                    color: ThemeTokens.muted;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
                                 }
+                                if rev.category == "": Rectangle { horizontal-stretch: 1; }
+                                if rev.reviewer != "": MetaText { text: rev.reviewer; }
+                            }
+
+                            if rev.note != "": Text {
+                                text: rev.note;
+                                font-family: ThemeTokens.font-sans;
+                                font-size: ThemeTokens.font-xs;
+                                color: ThemeTokens.ink;
+                                wrap: word-wrap;
                             }
                         }
                     }

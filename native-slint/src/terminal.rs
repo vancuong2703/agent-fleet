@@ -1129,7 +1129,11 @@ mod tests {
         );
         assert_eq!(server.requests().iter().filter(|req| req.starts_with("DELETE /api/terminal-sessions")).count(), 1);
         assert!(takeover_state.lock().unwrap().active, "pty tab must keep running");
-        assert!(!workspace_state.lock().unwrap().active);
+        wait_until(
+            || !workspace_state.lock().unwrap().active,
+            Duration::from_secs(5),
+            "workspace tab inactive",
+        );
         manager.shutdown_all(Duration::from_secs(5));
         assert!(manager.is_empty());
     }

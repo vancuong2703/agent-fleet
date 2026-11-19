@@ -1,0 +1,40 @@
+// Agents CLI & Model Catalog page global state.
+import { DashboardToolRow, ModelCatalogRow } from "../types.slint";
+
+export global AgentsState {
+    in-out property <[DashboardToolRow]> tools;
+    in-out property <[ModelCatalogRow]> catalog-models;
+    in-out property <string> selected-catalog-agent: "codex";
+    in-out property <bool> show-hidden-models: false;
+    in-out property <bool> catalog-modal-open: false;
+    in-out property <bool> loading: false;
+    in-out property <bool> checking-all: false;
+    in-out property <string> checking-progress-label: "";
+    in-out property <string> checked-at-label: "";
+    in-out property <string> error-message: "";
+    in-out property <string> notice-message: "";
+    in-out property <string> notice-tone: "info";
+    in-out property <bool> catalog-loading: false;
+    in-out property <string> catalog-error: "";
+    in-out property <string> detail-agent: "";
+    in-out property <DashboardToolRow> detail-tool;
+    in-out property <string> catalog-filter: "all";
+    in-out property <string> catalog-query: "";
+    in-out property <string> focused-card-agent: "";
+
+    callback check-all();
+    callback refresh();
+    callback check-agent(string);
+    callback open-agent-terminal(string);
+    callback select-catalog-agent(string);
+    callback refresh-catalog(string);
+    callback toggle-pin-model(string, string, bool);
+    callback toggle-hide-model(string, string, bool);
+    callback open-task(string);
+    callback open-agent-detail(string);
+    callback close-agent-detail();
+    callback copy-cli-path(string);
+    callback set-catalog-filter(string);
+    callback set-catalog-query(string);
+    callback save-model-rate(string, string, string, string);
+}
