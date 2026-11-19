@@ -269,7 +269,12 @@ component ConnectionsGrid inherits VerticalLayout {
     spacing: 0px;
     vertical-stretch: 0;
 
-    // Desktop/Tablet 2-column conn-grid (>= 760px)
+    // Card width is bounded so cards do not stretch with wide windows.
+    // (FlexboxLayout with wrap mis-reports its height in Slint 1.18 and overlaps the
+    // next section, so rows are laid out explicitly.)
+    property <length> card-max: 420px;
+
+    // Desktop/Tablet: rows of 2 bounded cards, left-aligned (>= 760px)
     if ThemeTokens.viewport-width >= 760px: VerticalLayout {
         spacing: 0px;
         vertical-stretch: 0;
@@ -285,30 +290,27 @@ component ConnectionsGrid inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: ThemeTokens.sp-md;
                     vertical-stretch: 0;
+                    alignment: start;
 
                     ActiveConnCard {
                         horizontal-stretch: 1;
-                        min-width: 0px;
+                        max-width: root.card-max;
+                        preferred-width: root.card-max;
                         conn: conn;
                     }
 
                     if idx + 1 < root.items.length: ActiveConnCard {
                         horizontal-stretch: 1;
-                        min-width: 0px;
+                        max-width: root.card-max;
+                        preferred-width: root.card-max;
                         conn: root.items[idx + 1];
-                    }
-
-                    if idx + 1 >= root.items.length: Rectangle {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        background: transparent;
                     }
                 }
             }
         }
     }
 
-    // Single column (< 760px)
+    // Single column (< 760px): cards use the available width
     if ThemeTokens.viewport-width < 760px: VerticalLayout {
         spacing: ThemeTokens.sp-sm;
         vertical-stretch: 0;

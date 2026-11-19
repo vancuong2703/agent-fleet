@@ -790,7 +790,9 @@ component DailyBarsCard inherits SurfaceCard {
 
 component UsageHeaderSection inherits VerticalLayout {
     vertical-stretch: 0;
-    spacing: ThemeTokens.sp-sm;
+    // Keep spare desktop height out of the header and its centered title.
+    max-height: self.preferred-height;
+    spacing: ThemeTokens.sp-md;
 
     CalmPageHeader {
         eyebrow: ThemeTokens.tr("BUDGET & HARDWARE", "NGÂN SÁCH & PHẦN CỨNG");
@@ -888,29 +890,32 @@ component UsageHeaderSection inherits VerticalLayout {
         }
     }
 
-    // Secondary compact control row when viewport < 1280px (keeps header uncluttered without horizontal overflow)
-    if ThemeTokens.viewport-width < 1280px: HorizontalLayout {
-        spacing: 8px;
+    if ThemeTokens.is-compact: HorizontalLayout {
+        alignment: start;
+        spacing: ThemeTokens.sp-sm;
         vertical-stretch: 0;
 
-        if ThemeTokens.is-compact: HorizontalLayout {
-            spacing: 6px;
-            ChipOption {
-                label: "7d";
-                active: UsageState.days == 7;
-                clicked => { UsageState.days = 7; UsageState.days-changed(7); }
-            }
-            ChipOption {
-                label: "30d";
-                active: UsageState.days == 30;
-                clicked => { UsageState.days = 30; UsageState.days-changed(30); }
-            }
-            ChipOption {
-                label: "90d";
-                active: UsageState.days == 90;
-                clicked => { UsageState.days = 90; UsageState.days-changed(90); }
-            }
+        ChipOption {
+            label: ThemeTokens.tr("7 days", "7 ngày");
+            active: UsageState.days == 7;
+            clicked => { UsageState.days = 7; UsageState.days-changed(7); }
         }
+        ChipOption {
+            label: ThemeTokens.tr("30 days", "30 ngày");
+            active: UsageState.days == 30;
+            clicked => { UsageState.days = 30; UsageState.days-changed(30); }
+        }
+        ChipOption {
+            label: ThemeTokens.tr("90 days", "90 ngày");
+            active: UsageState.days == 90;
+            clicked => { UsageState.days = 90; UsageState.days-changed(90); }
+        }
+    }
+
+    // Move wider controls below the title when the header row runs out of room.
+    if ThemeTokens.viewport-width < 1280px: HorizontalLayout {
+        spacing: ThemeTokens.sp-sm;
+        vertical-stretch: 0;
 
         Text {
             text: ThemeTokens.tr("VND/USD:", "Tỷ giá:");
@@ -921,7 +926,7 @@ component UsageHeaderSection inherits VerticalLayout {
             vertical-alignment: center;
         }
         LineEdit {
-            width: 82px;
+            width: ThemeTokens.is-compact ? 68px : 82px;
             text: UsageState.vnd-rate;
             placeholder-text: "25500";
             edited(v) => {
@@ -943,7 +948,9 @@ component UsageHeaderSection inherits VerticalLayout {
         }
         if ThemeTokens.is-compact: IconActionButton {
             icon-id: "refresh";
-            label: ThemeTokens.tr("Refresh", "Làm mới");
+            label: UsageState.loading
+                ? ThemeTokens.tr("Loading...", "Đang tải...")
+                : ThemeTokens.tr("Refresh", "Làm mới");
             variant: "secondary";
             compact: true;
             enabled: !UsageState.loading;
@@ -1594,7 +1601,7 @@ export component UsagePanel inherits Rectangle {
     if ThemeTokens.is-desktop-fit: VerticalLayout {
         width: parent.width;
         height: parent.height;
-        padding: ThemeTokens.sp-lg;
+        padding: ThemeTokens.page-pad;
         spacing: ThemeTokens.sp-md;
 
         UsageHeaderSection {}
@@ -1654,7 +1661,7 @@ export component UsagePanel inherits Rectangle {
         VerticalLayout {
             width: usage-scroll.visible-width > 0px ? usage-scroll.visible-width : root.width;
             alignment: start;
-            padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+            padding: ThemeTokens.page-pad;
             spacing: ThemeTokens.sp-md;
 
             UsageHeaderSection {}

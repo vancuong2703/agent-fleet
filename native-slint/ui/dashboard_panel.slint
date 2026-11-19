@@ -143,6 +143,7 @@ component MiniKpiBox inherits Rectangle {
     background: ThemeTokens.surface-2;
     border-width: 1px;
     border-color: ThemeTokens.border;
+    clip: true;
     vertical-stretch: 0;
 
     VerticalLayout {
@@ -176,6 +177,10 @@ component MiniKpiBox inherits Rectangle {
 component DashQuotaTile inherits SurfaceCard {
     in property <DashboardToolRow> tool;
     callback clicked();
+
+    // Explicit card shape + clipped children (same token as SurfaceCard / Settings cards).
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     pure function tone-ink(t: string) -> color {
         if (t == "bad") { return ThemeTokens.bad-ink; }
@@ -535,6 +540,10 @@ component DashTodayCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;
@@ -621,18 +630,22 @@ component DashTodayCard inherits SurfaceCard {
                 spacing: 2px;
                 if root.today-ok-ratio > 0.0: Rectangle {
                     horizontal-stretch: Math.max(0.01, root.today-ok-ratio);
+                    border-radius: 3px;
                     background: ThemeTokens.ok-ink;
                 }
                 if root.today-warn-ratio > 0.0: Rectangle {
                     horizontal-stretch: Math.max(0.01, root.today-warn-ratio);
+                    border-radius: 3px;
                     background: ThemeTokens.warn-ink;
                 }
                 if root.today-bad-ratio > 0.0: Rectangle {
                     horizontal-stretch: Math.max(0.01, root.today-bad-ratio);
+                    border-radius: 3px;
                     background: ThemeTokens.bad-ink;
                 }
                 if root.today-ok-ratio <= 0.0 && root.today-warn-ratio <= 0.0 && root.today-bad-ratio <= 0.0: Rectangle {
                     horizontal-stretch: 1;
+                    border-radius: 3px;
                     background: ThemeTokens.muted;
                     opacity: 0.3;
                 }
@@ -749,6 +762,10 @@ component DashRunningCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;
@@ -848,6 +865,10 @@ component DashTokensCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;
@@ -1095,6 +1116,10 @@ component DashPerfCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;
@@ -1201,6 +1226,10 @@ component DashRecentCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;
@@ -1363,6 +1392,10 @@ component DashAttentionCard inherits SurfaceCard {
 
     selected: root.focused;
     background: root.dimmed ? ThemeTokens.surface-2 : ThemeTokens.surface;
+    // Keep the rounded card shape even if the shared SurfaceCard styling changes,
+    // and clip children (stripes, bars, dividers) to the card bounds.
+    border-radius: ThemeTokens.r-card;
+    clip: true;
 
     VerticalLayout {
         padding: ThemeTokens.sp-md;

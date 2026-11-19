@@ -33,6 +33,8 @@ export global ThemeTokens {
     out property <length> sp-md: 12px;
     out property <length> sp-lg: 16px;
     out property <length> sp-xl: 24px;
+    // Outer padding shared by every page so page headers start at the same x/y everywhere.
+    out property <length> page-pad: (root.is-compact || root.is-desktop-fit) ? root.sp-md : root.sp-lg;
 
     out property <duration> anim-duration: root.motion-mode == "off"
         ? 0ms

@@ -719,7 +719,6 @@ component ToolQuotaSection inherits VerticalLayout {
 component AgentCard inherits SurfaceCard {
     in property <DashboardToolRow> tool;
     in property <bool> checking-all-busy: false;
-    in property <bool> desktop-fit: false;
 
     callback check-agent(string);
     callback open-details(string);
@@ -859,7 +858,7 @@ component AgentCard inherits SurfaceCard {
             }
         }
 
-        // Flexible quota section (bounded ScrollView when expanded so all 5 cards remain equal height)
+        // Let the quota area absorb differences in card content height within a row.
         if !root.offers-expanded || !root.has-expandable-offers: ToolQuotaSection {
             tool: root.tool;
             expanded: false;
@@ -868,23 +867,27 @@ component AgentCard inherits SurfaceCard {
             vertical-stretch: 1;
         }
 
-        if root.offers-expanded && root.has-expandable-offers: card-scroll := ScrollView {
+        if root.offers-expanded && root.has-expandable-offers: VerticalLayout {
             vertical-stretch: 1;
-            min-height: 100px;
-            preferred-height: root.desktop-fit ? 0px : 240px;
-            min-width: 0px;
+            alignment: start;
 
-            VerticalLayout {
-                width: card-scroll.visible-width > 0px ? card-scroll.visible-width : card-scroll.width;
-                alignment: start;
-                spacing: 6px;
+            card-scroll := ScrollView {
+                height: 240px;
+                min-width: 0px;
 
-                ToolQuotaSection {
-                    tool: root.tool;
-                    expanded: false;
-                    offers-limit: 1000;
-                    fill-spacer: false;
-                    vertical-stretch: 0;
+                VerticalLayout {
+                    width: card-scroll.visible-width > 0px ? card-scroll.visible-width : card-scroll.width;
+                    alignment: start;
+                    // The vertical scrollbar overlays the scroll viewport.
+                    padding-right: ThemeTokens.sp-md;
+
+                    ToolQuotaSection {
+                        tool: root.tool;
+                        expanded: false;
+                        offers-limit: 1000;
+                        fill-spacer: false;
+                        vertical-stretch: 0;
+                    }
                 }
             }
         }
@@ -1603,7 +1606,7 @@ component ToolDetailLayout inherits VerticalLayout {
     property <int> hidden-models-total: root.hidden-catalog-count + root.hidden-offers-count;
     property <bool> has-key-pool: root.tool.pool-name != "" || root.tool.pool-keys-label != "" || root.tool.pool-pct-label != "";
 
-    padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+    padding: ThemeTokens.page-pad;
     spacing: ThemeTokens.sp-md;
 
     // ====================================================== DETAIL HEADER
@@ -2318,7 +2321,7 @@ component ToolDetailView inherits Rectangle {
 component AgentsOverviewLayout inherits VerticalLayout {
     in property <bool> desktop-fit: false;
 
-    padding: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
+    padding: ThemeTokens.page-pad;
     spacing: ThemeTokens.is-compact ? ThemeTokens.sp-md : ThemeTokens.sp-lg;
 
     // Header via CalmPageHeader
@@ -2374,11 +2377,10 @@ component AgentsOverviewLayout inherits VerticalLayout {
     // 5 equal-height columns on desktop (!is-compact && !is-tablet)
     if !ThemeTokens.is-compact && !ThemeTokens.is-tablet: HorizontalLayout {
         spacing: 12px;
-        vertical-stretch: root.desktop-fit ? 1 : 0;
+        vertical-stretch: 0;
         for tool in AgentsState.tools : AgentCard {
             tool: tool;
             checking-all-busy: AgentsState.checking-all;
-            desktop-fit: root.desktop-fit;
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
@@ -2410,7 +2412,6 @@ component AgentsOverviewLayout inherits VerticalLayout {
                     AgentCard {
                         tool: AgentsState.tools[row-idx * 2];
                         checking-all-busy: AgentsState.checking-all;
-                        desktop-fit: false;
                         min-width: 0px;
                         preferred-width: 0px;
                         horizontal-stretch: 1;
@@ -2423,7 +2424,6 @@ component AgentsOverviewLayout inherits VerticalLayout {
                     if row-idx * 2 + 1 < AgentsState.tools.length : AgentCard {
                         tool: AgentsState.tools[row-idx * 2 + 1];
                         checking-all-busy: AgentsState.checking-all;
-                        desktop-fit: false;
                         min-width: 0px;
                         preferred-width: 0px;
                         horizontal-stretch: 1;
@@ -2458,7 +2458,6 @@ component AgentsOverviewLayout inherits VerticalLayout {
                 AgentCard {
                     tool: AgentsState.tools[row-idx * 2];
                     checking-all-busy: AgentsState.checking-all;
-                    desktop-fit: false;
                     min-width: 0px;
                     preferred-width: 0px;
                     horizontal-stretch: 1;
@@ -2471,7 +2470,6 @@ component AgentsOverviewLayout inherits VerticalLayout {
                 if row-idx * 2 + 1 < AgentsState.tools.length : AgentCard {
                     tool: AgentsState.tools[row-idx * 2 + 1];
                     checking-all-busy: AgentsState.checking-all;
-                    desktop-fit: false;
                     min-width: 0px;
                     preferred-width: 0px;
                     horizontal-stretch: 1;
@@ -2497,7 +2495,6 @@ component AgentsOverviewLayout inherits VerticalLayout {
         for tool in AgentsState.tools : AgentCard {
             tool: tool;
             checking-all-busy: AgentsState.checking-all;
-            desktop-fit: false;
             vertical-stretch: 0;
             check-agent(a) => { AgentsState.check-agent(a); }
             open-details(a) => { AgentsState.open-agent-detail(a); }
@@ -2613,13 +2610,13 @@ export component AgentsPanel inherits Rectangle {
     background: transparent;
 
     // ============================================================== AGENT CLI OVERVIEW
-    if AgentsState.detail-agent == "" && ThemeTokens.is-desktop-fit: AgentsOverviewLayout {
+    if AgentsState.detail-agent == "" && ThemeTokens.is-tablet && ThemeTokens.is-desktop-fit: AgentsOverviewLayout {
         width: parent.width;
         height: parent.height;
         desktop-fit: true;
     }
 
-    if AgentsState.detail-agent == "" && !ThemeTokens.is-desktop-fit: scroll := ScrollView {
+    if AgentsState.detail-agent == "" && !(ThemeTokens.is-tablet && ThemeTokens.is-desktop-fit): scroll := ScrollView {
         width: 100%;
         height: 100%;
 

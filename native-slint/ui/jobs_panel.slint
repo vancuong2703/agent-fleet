@@ -202,7 +202,7 @@ export component JobsPanel inherits Rectangle {
     property <bool> has-selected-plan: JobsState.selected-plan-idx >= 0 && JobsState.selected-plan-idx < JobsState.plans.length;
     property <bool> offline: ShellState.offline-notice != "";
     property <bool> can-submit: JobsState.compose-title != "" && JobsState.compose-brief != "" && !JobsState.compose-submitting && !root.offline;
-    property <length> pad: ThemeTokens.is-compact ? ThemeTokens.sp-sm : ThemeTokens.sp-md;
+    property <length> pad: ThemeTokens.page-pad;
     property <length> inner-w: Math.max(0px, root.width - root.pad * 2);
     property <length> pane-gap: ThemeTokens.sp-md;
     property <length> left-w: JobDetailState.zoom-expanded

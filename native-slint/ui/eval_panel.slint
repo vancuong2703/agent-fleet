@@ -2487,9 +2487,9 @@ export component EvalPanel inherits Rectangle {
     if ThemeTokens.is-desktop-fit: VerticalLayout {
         width: parent.width;
         height: parent.height;
-        padding-left: 18px;
-        padding-right: 18px;
-        padding-top: 12px;
+        padding-left: ThemeTokens.page-pad;
+        padding-right: ThemeTokens.page-pad;
+        padding-top: ThemeTokens.page-pad;
         padding-bottom: 14px;
         spacing: 12px;
 
@@ -2532,9 +2532,9 @@ export component EvalPanel inherits Rectangle {
 
         VerticalLayout {
             width: eval-scroll.visible-width > 0px ? eval-scroll.visible-width : root.width;
-            padding-left: ThemeTokens.is-compact ? 12px : 18px;
-            padding-right: ThemeTokens.is-compact ? 12px : 18px;
-            padding-top: 12px;
+            padding-left: ThemeTokens.page-pad;
+            padding-right: ThemeTokens.page-pad;
+            padding-top: ThemeTokens.page-pad;
             padding-bottom: 18px;
             spacing: 12px;
 
