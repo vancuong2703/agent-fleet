@@ -76,6 +76,27 @@ export function partitionModels(models: readonly AgentModel[], query: string, ex
   };
 }
 
+/** Same rule as the server's `isValidModelId` (server/adapters/metadata.ts). */
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$/;
+
+/**
+ * A model id typed into the search box that is not in the list yet. Lets the
+ * leader pass an exact model explicitly instead of silently falling back to the
+ * configured default. Returns null when the text is not a valid id or already
+ * matches a listed model exactly.
+ */
+export function customModelCandidate(models: readonly AgentModel[], query: string): string | null {
+  const id = query.trim();
+  if (!MODEL_ID_PATTERN.test(id)) return null;
+  if (models.some((model) => model.id === id)) return null;
+  return id;
+}
+
+/** The selected model is not in the list (typed by hand or kept from an earlier run). */
+export function isCustomModel(models: readonly AgentModel[], value: string | null): boolean {
+  return value !== null && !models.some((model) => model.id === value);
+}
+
 export interface ModelPickerProps {
   agent: AgentId;
   list: AgentModelList | null;
@@ -93,7 +114,10 @@ export interface ModelPickerProps {
 export function ModelPicker({ agent, list, value, onChange, loading = false, error = null, onRefresh }: ModelPickerProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const groups = partitionModels(list?.models ?? [], query, expanded);
+  const models = list?.models ?? [];
+  const groups = partitionModels(models, query, expanded);
+  const candidate = customModelCandidate(models, query);
+  const selectedCustom = isCustomModel(models, value) ? value : null;
   const defaultLabel = list?.defaultModel ? `Mặc định (theo config: ${list.defaultModel})` : 'Mặc định (theo config)';
 
   const row = (model: AgentModel) => {
@@ -130,7 +154,22 @@ export function ModelPicker({ agent, list, value, onChange, loading = false, err
       <button type="button" className={`model-option model-default${value === null ? ' is-active' : ''}`} aria-pressed={value === null} onClick={() => onChange(null)}>
         <span className="model-option-label">{defaultLabel}</span>
       </button>
-      <label className="model-search"><Icon name="search" size={13} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm model..." aria-label="Tìm model" /></label>
+      {selectedCustom !== null && (
+        <button type="button" className="model-option model-custom is-active" aria-pressed="true" data-model-id={selectedCustom} title={selectedCustom}>
+          <span className="model-option-label">{selectedCustom}</span>
+          <span className="model-option-meta"><span className="model-custom-badge">nhập tay</span></span>
+        </button>
+      )}
+      <label className="model-search"><Icon name="search" size={13} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && candidate !== null) { event.preventDefault(); onChange(candidate); setQuery(''); } }} placeholder="Tìm hoặc nhập model id..." aria-label="Tìm hoặc nhập model id" /></label>
+      {candidate !== null && candidate !== value && (
+        <button type="button" className="model-option model-custom-use" data-custom-model={candidate} onClick={() => { onChange(candidate); setQuery(''); }}>
+          <Icon name="plus" size={13} />
+          <span className="model-option-label">Dùng model nhập tay: <code>{candidate}</code></span>
+        </button>
+      )}
+      {(candidate !== null || selectedCustom !== null) && (
+        <p className="model-custom-note">Model ngoài danh sách được truyền nguyên id cho CLI (<code>--model</code>). Gõ đúng tên CLI chấp nhận: tên sai có thể làm lượt chạy lỗi, hoặc CLI tự dùng model khác (xem model thật trong log của job).</p>
+      )}
       <div className="model-picker-list" role="group" aria-label="Danh sách model">
         {groups.pinned.map(row)}
         {groups.others.map(row)}

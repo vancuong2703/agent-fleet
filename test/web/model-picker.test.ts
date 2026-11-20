@@ -5,6 +5,8 @@ import { describe, expect, test } from 'vitest';
 import type { AgentModel } from '../../shared/model-data.js';
 import {
   ModelPicker,
+  customModelCandidate,
+  isCustomModel,
   modelCostLabel,
   modelTokensLabel,
   partitionModels,
@@ -70,5 +72,37 @@ describe('ModelPicker markup', () => {
     }));
     expect(html).toContain('Mặc định (theo config: auto)');
     expect(html).toContain('Đã ẩn (1)');
+  });
+});
+
+describe('custom model ids', () => {
+  test('offers a typed id that is valid and not listed', () => {
+    expect(customModelCandidate(models, '  gpt-6.2-sol ')).toBe('gpt-6.2-sol');
+    expect(customModelCandidate(models, 'tokenharbor/deepseek-v4.1-flash:free#off')).toBe('tokenharbor/deepseek-v4.1-flash:free#off');
+  });
+
+  test('does not offer listed ids, empty text or invalid ids', () => {
+    expect(customModelCandidate(models, 'alpha')).toBeNull();
+    expect(customModelCandidate(models, '')).toBeNull();
+    expect(customModelCandidate(models, 'two words')).toBeNull();
+    expect(customModelCandidate(models, '-starts-with-dash')).toBeNull();
+  });
+
+  test('marks a selected id outside the list as custom', () => {
+    expect(isCustomModel(models, 'gpt-6.2-sol')).toBe(true);
+    expect(isCustomModel(models, 'beta')).toBe(false);
+    expect(isCustomModel(models, null)).toBe(false);
+  });
+
+  test('renders the selected custom model as active with a badge', () => {
+    const html = renderToStaticMarkup(createElement(ModelPicker, {
+      agent: 'codex',
+      list: { agent: 'codex', models, defaultModel: 'alpha', verified: true } as never,
+      value: 'gpt-6.2-sol',
+      onChange: () => {},
+    }));
+    expect(html).toContain('data-model-id="gpt-6.2-sol"');
+    expect(html).toContain('nhập tay');
+    expect(html).toContain('--model');
   });
 });

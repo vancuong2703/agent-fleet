@@ -20,6 +20,7 @@
 - [Agent Fleet Slint 0.3.0 — hoàn thành renew P3 lát cắt Rust core đầu tiên (`agent-fleet-core.exe` + đối chứng `contract-v1.json`)](releases/slint-0.3.0.md)
 - [Kế hoạch renew P3 — Lát cắt Rust core đầu tiên (đã hoàn thành trong `AgentFleetSlint-0.3.0`)](superpowers/plans/2026-11-15-renew-p3-rust-core-slice.md)
 - [Agent Fleet Slint 0.2.0 — hoàn thành renew P2 UI native alpha (Jobs/Composer/Detail/Terminal/Settings + EXE đóng gói)](releases/slint-0.2.0.md)
+- [Agent Fleet 2.7.46 — chọn model nhập tay trong Composer/Retry khi model chưa có trong danh sách, tránh rơi về model mặc định](releases/2.7.46.md)
 - [Agent Fleet 2.7.45 — sửa lỗi Qoder CLI rơi về auto khi gọi --model Qwen4-Max-Preview, phát hiện sớm / retry & cảnh báo lệch model](releases/2.7.45.md)
 - [Agent Fleet 2.7.44 — hoàn thành renew P1 (Gate G1): ConPTY / JobGuard, TermSession, DSH Bridge & Slint 0.1.2](releases/2.7.44.md)
 - [Agent Fleet 2.7.43 — sửa lỗi sandbox DSH, --approval-policy never mặc định an toàn và tùy chọn tắt sandbox per-task](releases/2.7.43.md)

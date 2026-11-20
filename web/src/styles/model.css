@@ -75,3 +75,9 @@
 .model-chip .chip-sep { color:var(--border-strong); }
 .model-chip .pin-flag { color:var(--warn,var(--accent)); }
 .row-usage { display:block; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Model id typed by hand (not in the discovered list) */
+.model-custom-badge { padding:1px 7px; border-radius:999px; border:1px solid var(--accent); color:var(--accent); font:600 10.5px var(--sans); }
+.model-custom-use { border:1px dashed var(--border); color:var(--ink); }
+.model-custom-use code { font:600 12px var(--mono); }
+.model-custom-note { margin:4px 2px 0; color:var(--muted); font:500 11.5px/1.45 var(--sans); }
