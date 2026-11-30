@@ -24,7 +24,12 @@ export interface UsageReportModel extends UsageReportMetrics {
   model: string;
   provider: string | null;
 }
-export interface UsageReportDay extends UsageReportMetrics { day: string }
+export interface UsageReportDay extends UsageReportMetrics {
+  /** Local calendar day (`YYYY-MM-DD`). */
+  day: string;
+  byAgent?: UsageReportAgent[];
+  byModel?: UsageReportModel[];
+}
 
 /** GET /api/usage-report?days=7 (integer 1..365). Calendar days, including today. */
 export interface UsageReport {

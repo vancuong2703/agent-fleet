@@ -1,7 +1,62 @@
 /* =========================================================================
-   Resources & usage page · Calm Workspace layout
+   Resources & usage page · Zinc Cockpit layout
    Fits one window: header, KPI row, one short wide chart, one usage table.
    ========================================================================= */
+
+.wrap.resources-page .head h1.title {
+  text-transform: none;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+}
+.wrap.resources-page .head .eyebrow {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+  color: var(--muted);
+}
+.wrap.resources-page .head .stamp {
+  font-family: var(--mono);
+  text-transform: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wrap.resources-page .panel {
+  border: var(--panel-border, 1px solid var(--border));
+  border-radius: var(--panel-radius, var(--r, 10px));
+  background: var(--surface);
+  box-shadow: var(--shadow), inset 0 1px 0 0 var(--bevel, transparent);
+}
+.wrap.resources-page .panel h4 {
+  text-transform: none;
+  letter-spacing: -0.01em;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wrap.resources-page .kpi b {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.wrap.resources-page .kpi small {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.wrap.resources-page .diagnostics > summary {
+  cursor: pointer;
+  font: 600 0.8125rem/1.35 var(--sans);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.wrap.resources-page .table th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.wrap.resources-page .table td {
+  font-variant-numeric: tabular-nums;
+}
 
 /* KPI row */
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 10px; }
@@ -25,10 +80,10 @@
 .chart { width: 100%; height: auto; display: block; }
 .chart .grid-line { stroke: var(--border); stroke-width: 1; }
 .chart .axis { stroke: var(--border-strong); stroke-width: 1; }
-.chart .bar-rect { fill: var(--accent); }
+.chart .bar-rect { fill: var(--info, var(--accent)); }
 .chart .bar-rect.last { fill: var(--ink); }
-.chart .lbl { fill: var(--muted); font: 600 0.75rem var(--sans); font-variant-numeric: tabular-nums; }
-.chart .val { fill: var(--ink); font: 600 0.75rem var(--sans); font-variant-numeric: tabular-nums; }
+.chart .lbl { fill: var(--muted); font: 500 0.72rem var(--mono); font-variant-numeric: tabular-nums; }
+.chart .val { fill: var(--ink); font: 600 0.72rem var(--mono); font-variant-numeric: tabular-nums; }
 
 /* short window */
 @media (max-height: 870px), (max-width: 1250px) {

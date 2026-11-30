@@ -30,6 +30,16 @@ export function runDiagnostic(run: Run | null): string | null {
       return `Hết hạn mức (mở lại lúc ${hint}). Xem log để xử lý và retry.`;
     }
   }
+  if (run?.errorCategory === 'capacity') {
+    const hasTokens = (run.inputTokens ?? 0) > 0 || (run.outputTokens ?? 0) > 0;
+    if (hasTokens) {
+      if (run.sessionId) {
+        return 'Model tạm hết chỗ trên máy chủ (503) sau khi đã xử lý một phần (worktree được giữ nguyên). Gợi ý: dùng `fleet continue` để tiếp tục phiên, hoặc chọn tài khoản (--account) / model (--model) khác.';
+      }
+      return 'Model tạm hết chỗ trên máy chủ (503) sau khi đã có tiến triển (worktree được giữ nguyên). Gợi ý: kiểm tra thay đổi rồi `fleet retry` hoặc chọn tài khoản (--account) / model (--model) khác.';
+    }
+    return 'Model tạm hết chỗ trên máy chủ (503 UNAVAILABLE). Gợi ý: thử lại sau ít phút, hoặc chỉ định tài khoản (--account) / model (--model) khác.';
+  }
   if (run?.errorCategory) return `Agent gặp lỗi (${run.errorCategory}). Xem log để xử lý và retry.`;
   return null;
 }
@@ -99,4 +109,18 @@ export function parseDurationMinutes(raw: string | number): number | null {
 
   const minutes = val * multiplier;
   return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+/** Parse a duration in minutes allowing 0 (e.g. `0`, `0m`, `2d`) for retention thresholds. */
+export function parseNonNegativeDurationMinutes(raw: string | number): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^0+(?:\.0+)?(?:\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days))?$/i.test(s)) {
+    return 0;
+  }
+  return parseDurationMinutes(s);
 }

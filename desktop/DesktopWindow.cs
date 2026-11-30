@@ -7,6 +7,7 @@ namespace FleetDesktop;
 
 internal sealed class DesktopWindow : Form
 {
+    private const string WebViewBrowserArgs = "--renderer-process-limit=1 --process-per-site --disk-cache-size=16777216 --media-cache-size=4194304 --js-flags=--max-old-space-size=192 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,AudioServiceOutOfProcess";
     private readonly string dataDir;
     private readonly bool smokeTest;
     private readonly FleetRuntime runtime;
@@ -31,6 +32,7 @@ internal sealed class DesktopWindow : Form
         RestoreWindow();
         Controls.Add(status); Controls.Add(view);
         HandleCreated += (_, _) => ApplyNativeTheme();
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true); };
         Shown += (_, _) => { startTask = StartAsync(); };
         FormClosing += OnClosingAsync;
         healthTimer.Tick += (_, _) => { if (ready && !runtime.IsAlive && !closing) { ready = false; ShowFailure(StartupDiagnostics.Describe(dataDir, "Server đã dừng. Đóng và mở lại Agent Fleet.", null)); healthTimer.Stop(); } };
@@ -41,16 +43,23 @@ internal sealed class DesktopWindow : Form
         try
         {
             status.Text = "Đang khởi động môi trường làm việc…";
+            var environmentTask = CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "WebView2"), new CoreWebView2EnvironmentOptions(additionalBrowserArguments: WebViewBrowserArgs));
             try { await runtime.StartAsync(); }
-            catch (Exception startError) { await ReportStartFailureAsync(startError); return; }
+            catch (Exception startError)
+            {
+                try { await environmentTask; } catch { }
+                await ReportStartFailureAsync(startError);
+                return;
+            }
             sampler.Start();
             status.Text = "Đang mở giao diện…";
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "WebView2"));
+            var environment = await environmentTask;
             await view.EnsureCoreWebView2Async(environment);
+            view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
             view.CoreWebView2.Settings.AreDevToolsEnabled = false;
             view.CoreWebView2.Settings.IsStatusBarEnabled = false;
             view.CoreWebView2.Settings.AreDefaultScriptDialogsEnabled = true;
-            var marker = JsonSerializer.Serialize(new { version = "2.7.46", platform = "win32", theme = preferences.Theme, layout = preferences.Layout, appearance = preferences.Appearance }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var marker = JsonSerializer.Serialize(new { version = "2.7.77", platform = "win32", theme = preferences.Theme, layout = preferences.Layout, appearance = preferences.Appearance }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync($"window.__FLEET_DESKTOP__ = Object.freeze({marker}); window.dispatchEvent(new Event('fleet:desktop-ready'));");
             view.CoreWebView2.NavigationStarting += (_, e) =>
             {
@@ -183,14 +192,14 @@ internal sealed class DesktopWindow : Form
         var warm = dark == 0 && preferences.Appearance.Style == "warm";
         NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
         // Match DWMWA_CAPTION_COLOR (35, COLORREF = 0x00BBGGRR) to the top of --side-bg so the frame meets the sidebar seamlessly.
-        var captionColor = dark == 1 ? 0x00170E09 : (warm ? 0x00D3E1E8 : 0x00FAF0E8);
+        var captionColor = dark == 1 ? 0x000B0909 : (warm ? 0x00D3E1E8 : 0x00F5F4F4);
         NativeMethods.DwmSetWindowAttribute(Handle, 35, ref captionColor, 4);
         var shellColor = dark == 1
-            ? Color.FromArgb(9, 14, 23)
-            : (warm ? Color.FromArgb(232, 225, 211) : Color.FromArgb(232, 240, 250));
+            ? Color.FromArgb(9, 9, 11)
+            : (warm ? Color.FromArgb(232, 225, 211) : Color.FromArgb(244, 244, 245));
         BackColor = shellColor;
         view.DefaultBackgroundColor = dark == 1
-            ? Color.FromArgb(14, 20, 32)
+            ? Color.FromArgb(9, 9, 11)
             : (warm ? Color.FromArgb(246, 244, 239) : Color.FromArgb(255, 255, 255));
     }
 
@@ -202,7 +211,11 @@ internal sealed class DesktopWindow : Form
         closing = true;
         try
         {
-            if (startTask != null) await startTask;
+            if (startTask is { IsCompleted: false })
+            {
+                try { await startTask.WaitAsync(TimeSpan.FromMilliseconds(250)); }
+                catch (TimeoutException) { }
+            }
             if (runtime.IsAlive)
             {
                 try
@@ -219,9 +232,27 @@ internal sealed class DesktopWindow : Form
             }
             try { SaveWindow(); } catch (Exception error) { Debug.WriteLine(error); }
             healthTimer.Stop();
-            try { await sampler.DisposeAsync(); }
-            finally { try { await runtime.DisposeAsync(); } finally { view.Dispose(); } }
-            allowClose = true; Close();
+            ShowInTaskbar = false;
+            Visible = false;
+            Hide();
+            try
+            {
+                if (!view.IsDisposed)
+                {
+                    view.Visible = false;
+                    view.Dispose();
+                }
+            }
+            catch (Exception error) { Debug.WriteLine(error); }
+            try
+            {
+                await Task.WhenAll(sampler.DisposeAsync().AsTask(), runtime.DisposeAsync().AsTask());
+            }
+            finally
+            {
+                allowClose = true;
+                Close();
+            }
         }
         catch (Exception error) { closing = false; Program.ReportFailure(dataDir, error); }
     }

@@ -1,5 +1,68 @@
 import { describe, expect, test } from 'vitest';
-import { agyCommandArgs, dshCommandArgs, hasDshFullAccess, validateAllowedReadDirs, validateCommandOptions } from '../../server/command-permissions.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { agyCommandArgs, agyCwdPrefix, agyDefaultCommandRules, dshCommandArgs, hasDshFullAccess, validateAllowedReadDirs, validateCommandOptions } from '../../server/command-permissions.js';
+
+/** AGY evaluates `command(regex:...)` with RE2; the subset Fleet emits also runs in JS. */
+function allowedBy(rules: string[], command: string): boolean {
+  return rules.some((rule) => {
+    const body = /^command\((.*)\)$/s.exec(rule)?.[1];
+    if (!body) return false;
+    return body.startsWith('regex:') ? new RegExp(body.slice(6)).test(command) : command === body || command.startsWith(`${body} `);
+  });
+}
+
+describe('AGY default check-only commands', () => {
+  const wt = 'C:\\Users\\someone\\AppData\\Local\\AgentFleetDesktop\\worktrees\\app\\t-abc';
+  const repo = mkdtempSync(path.join(tmpdir(), 'fleet-perm-repo-'));
+  writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'vitest', 'test:e2e': 'playwright test' } }));
+  const repoFwd = repo.replaceAll('\\', '/');
+  const rules = agyDefaultCommandRules(wt, repo);
+  const prefix = agyCwdPrefix(wt);
+
+  test.each([
+    'Get-Location',
+    'Get-Location; Test-Path .fleet/probe.json; Get-ChildItem -Force .fleet -ErrorAction SilentlyContinue',
+    'Get-Content package.json | Select-Object -First 20',
+    `${prefix}git status --short`,
+    'git diff --stat',
+    'git log --oneline -5',
+    `${prefix}node ${repoFwd}/node_modules/vitest/vitest.mjs run --root packages/daemon tests/engine`,
+    `node "${wt}\\scripts\\check.mjs"`,
+    'node scripts/build.mjs --fast',
+    `${prefix}npm run test:e2e`,
+    'npm run test -- --run',
+    `Set-Location -LiteralPath '${wt.replaceAll('\\', '/')}'; Get-ChildItem`,
+  ])('allows %s', (command) => {
+    expect(allowedBy(rules, command)).toBe(true);
+  });
+
+  test.each([
+    'Remove-Item -Recurse .',
+    'Get-ChildItem; Remove-Item x',
+    'Get-Content a > b.txt',
+    'Get-ChildItem $(Remove-Item x)',
+    'git push origin main',
+    'git commit -m x',
+    'node -e "require(\'fs\').rmSync(\'.\')"',
+    'node ../../outside.js',
+    'node C:/Windows/evil.js',
+    'npm install left-pad',
+    'npm run deploy',
+    "Set-Location -LiteralPath 'C:\\other'; Get-ChildItem",
+  ])('denies %s', (command) => {
+    expect(allowedBy(rules, command)).toBe(false);
+  });
+
+  test('explicit commands are also allowed behind the worktree prefix only', () => {
+    const result = agyCommandArgs([], { commandPolicy: 'check-only', allowedCommands: ['node -e "x()"'] }, null, wt);
+    expect(allowedBy(result.rules, 'node -e "x()"')).toBe(true);
+    expect(allowedBy(result.rules, `${prefix}node -e "x()"`)).toBe(true);
+    expect(allowedBy(result.rules, `Set-Location 'C:\\elsewhere'; node -e "x()"`)).toBe(false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+});
 
 describe('AGY per-run command approval', () => {
   test('ask permits reading the plan repository without granting commands or writes', () => {
@@ -22,8 +85,16 @@ describe('AGY per-run command approval', () => {
   });
   test('check-only allows explicit checks, deduplicates commands and never grants wildcard', () => {
     const result=agyCommandArgs([], {commandPolicy:'check-only',allowedCommands:['node check.cjs','npm test']}, 'node check.cjs', 'C:\\worktree');
-    expect(result.rules).toEqual(['command(node check.cjs)','command(npm test)']);
+    const exact = result.rules.filter((rule) => !rule.startsWith('command(regex:'));
+    expect(exact).toEqual(['command(node check.cjs)','command(npm test)']);
+    expect(result.rules.filter((rule) => rule === 'command(node check.cjs)')).toHaveLength(1);
     expect(result.rules).not.toContain('command(*)');
+  });
+  test('check-only with empty allowedCommands still grants checkCmd plus the safe defaults', () => {
+    const result = agyCommandArgs([], { commandPolicy: 'check-only' }, 'npm test', 'C:\\wt');
+    expect(result.rules[0]).toBe('command(npm test)');
+    expect(result.rules).toEqual(expect.arrayContaining(agyDefaultCommandRules('C:\\wt')));
+    expect(JSON.parse(result.args.at(-1)!)).toEqual({ permissions: { allow: result.rules } });
   });
   test('rejects invalid policies, multiline commands and oversized allow lists', () => {
     expect(()=>validateCommandOptions({commandPolicy:'invalid' as never})).toThrow();

@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { profileModel } from '../../adapters/dsh.js';
 import type { CommandProbeResult } from '../../dashboard.js';
 import { createParseContext, type ParsedCliStatus, type DashboardEnrichment, type DashboardEnrichmentContext } from './common.js';
 
@@ -10,6 +14,17 @@ export function parseDshStatus(results: CommandProbeResult[], redact: (text: str
   return result;
 }
 
+/** Reads the headless profile patch file safely without spawning CLI commands. */
 export async function enrichDsh(_context: DashboardEnrichmentContext): Promise<DashboardEnrichment> {
-  return {};
+  try {
+    const file = path.join(process.env.DSH_HOME ?? path.join(homedir(), '.dsh'), 'profiles', 'headless', 'cordis.patch.yml');
+    if (!existsSync(file)) return {};
+    const content = readFileSync(file, 'utf8');
+    if (content.length > 256_000) return {};
+    const model = profileModel(content);
+    if (!model || /[\r\n\u0000-\u001f]|eyJ|sk-/i.test(model)) return {};
+    return { currentModel: { id: model, label: model } };
+  } catch {
+    return {};
+  }
 }

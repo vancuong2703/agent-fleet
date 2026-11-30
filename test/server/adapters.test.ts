@@ -161,12 +161,18 @@ describe('agy parser', () => {
       state: 'ERROR', step_type: 'tool', tool_name: 'run_command',
       tool_info: { error: { type: 'TOOL_ERROR', message } },
     } });
+    // One denied command is a warning: the runner decides at the end whether the turn failed.
     expect(parse(line, 'stdout')).toEqual([
       { kind: 'raw', stream: 'stdout', text: line },
-      { kind: 'error', category: 'permission', text: message },
+      { kind: 'warning', code: 'command_denied', text: message },
     ]);
+    const withCommand = JSON.stringify({ event: 'step_update', step_update: {
+      state: 'ERROR', step_type: 'tool', tool_name: 'run_command',
+      tool_info: { parameters: { CommandLine: 'node check.cjs' }, error: { type: 'TOOL_ERROR', message } },
+    } });
+    expect(parse(withCommand, 'stdout')).toContainEqual(expect.objectContaining({ kind: 'warning', code: 'command_denied', command: 'node check.cjs' }));
     const stderr = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.';
-    expect(parse(stderr, 'stderr')).toContainEqual({ kind: 'error', category: 'permission', text: stderr });
+    expect(parse(stderr, 'stderr')).toContainEqual({ kind: 'warning', code: 'denied_turn_end', text: stderr });
     // Quoted content on stdout is not a CLI permission diagnostic.
     expect(parse(stderr, 'stdout')).toEqual([{ kind: 'raw', stream: 'stdout', text: stderr }]);
   });
@@ -188,6 +194,11 @@ describe('agy parser', () => {
       state: 'DONE', step_type: 'tool', tool_name: 'run_command',
       tool_info: { parameters: { CommandLine: 'node check.cjs' } },
     } }), 'stdout')).toEqual([{ kind: 'tool', name: 'run_command', detail: 'node check.cjs' }]);
+    const out = 'Created At: x\nCommand exited with code 1.\n\nFAIL';
+    expect(parse(JSON.stringify({ event: 'step_update', step_update: {
+      state: 'DONE', step_type: 'tool', tool_name: 'run_command',
+      tool_info: { parameters: { CommandLine: 'npm test' }, output: out },
+    } }), 'stdout')).toEqual([{ kind: 'command', cmd: 'npm test', exitCode: 1, output: out }]);
   });
 
   test('accumulates text deltas into one message and still keeps every chunk', () => {

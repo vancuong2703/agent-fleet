@@ -81,6 +81,8 @@ export function reduceFleet(state: FleetState, message: BusMsg): FleetState {
       const rows = mergeUsageRows(existing, [message.row]);
       return { ...state, modelUsageByTask: { ...state.modelUsageByTask, [message.taskId]: rows } };
     }
+    case 'dashboardUpdated':
+      return state;
   }
 }
 
@@ -135,7 +137,7 @@ export interface TaskCounts {
 export const FILTER_STATUSES = {
   review: ['review'],
   running: ['running'],
-  waiting: ['queued'],
+  waiting: ['queued', 'waiting_capacity'],
   failed: ['failed', 'timeout', 'interrupted'],
 } as const satisfies Record<string, readonly TaskStatus[]>;
 
@@ -161,7 +163,7 @@ export function taskCounts(tasks: Task[]): TaskCounts {
   let done = 0;
   for (const task of tasks) {
     if (task.status === 'running') running += 1;
-    else if (task.status === 'queued') waiting += 1;
+    else if (task.status === 'queued' || task.status === 'waiting_capacity') waiting += 1;
     else if ((FILTER_STATUSES.failed as readonly TaskStatus[]).includes(task.status)) failed += 1;
     if (task.status === 'review') review += 1;
     if (task.status === 'done' || task.status === 'merged') done += 1;
@@ -333,6 +335,8 @@ export interface FleetStore {
   runErrors: Record<string, string>;
   /** Runs load state shortcut. */
   runsLoadState?: RunsLoadState;
+  /** Incremented whenever the server pushes a `dashboardUpdated` message. */
+  dashboardRevision?: number;
   /** Re-read the run history of one task only or all runs. */
   retryRuns: (taskId?: string) => Promise<void> | void;
   /** Load state of one run's log; a task without runs is "nothing to load". */
@@ -353,6 +357,7 @@ export class FleetStoreClass implements FleetStore {
   tasksLoaded = false;
   runErrors: Record<string, string> = {};
   logStates: Record<string, LoadState> = {};
+  dashboardRevision = 0;
 
   hydrating = false;
   pendingFrames: BusMsg[] = [];
@@ -408,6 +413,11 @@ export class FleetStoreClass implements FleetStore {
   }
 
   handleMessage(message: BusMsg): void {
+    if (message.type === 'dashboardUpdated') {
+      this.dashboardRevision += 1;
+      this.emit();
+      return;
+    }
     if (this.hydrating) {
       this.pendingFrames.push(message);
     }
@@ -667,6 +677,7 @@ export function useFleet(apiClient = api): FleetStore {
 
   useEffect(() => {
     let mounted = true;
+    let sawDisconnect = false;
     const unsub = store.subscribe(() => {
       if (mounted) setTick((v) => v + 1);
     });
@@ -676,9 +687,13 @@ export function useFleet(apiClient = api): FleetStore {
       onOpen: () => {
         store.connected = true;
         store.emit();
-        void store.bootstrap();
+        if (sawDisconnect) {
+          sawDisconnect = false;
+          void store.bootstrap();
+        }
       },
       onClose: () => {
+        sawDisconnect = true;
         store.connected = false;
         store.emit();
       },

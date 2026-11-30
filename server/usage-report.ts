@@ -1,6 +1,6 @@
 import { canonicalModel, estimateMarketCost, evalIdentity, type EvalTokens, type ModelPrices } from '../shared/eval.js';
 import type { AgentId } from '../shared/types.js';
-import type { UsageReport, UsageReportMetrics } from '../shared/usage-report.js';
+import type { UsageReport, UsageReportAgent, UsageReportMetrics, UsageReportModel } from '../shared/usage-report.js';
 import type { Store } from './store.js';
 import { usageDay } from './usage-recorder.js';
 
@@ -36,21 +36,34 @@ function metrics(agg: Aggregate): UsageReportMetrics {
   };
 }
 
+type AgentMap = Map<AgentId, Aggregate>;
+type ModelMap = Map<string, { agent: AgentId; model: string; provider: string | null; agg: Aggregate }>;
+interface DayBucket {
+  agg: Aggregate;
+  byAgent: AgentMap;
+  byModel: ModelMap;
+}
+const emptyDayBucket = (): DayBucket => ({ agg: aggregate(), byAgent: new Map(), byModel: new Map() });
+const formatAgents = (map: AgentMap): UsageReportAgent[] =>
+  [...map].sort(([a], [b]) => a.localeCompare(b)).map(([agent, agg]) => ({ agent, ...metrics(agg) }));
+const formatModels = (map: ModelMap): UsageReportModel[] =>
+  [...map].sort(([a], [b]) => a.localeCompare(b)).map(([, { agent, model, provider, agg }]) => ({ agent, model, provider, ...metrics(agg) }));
+
 /** Calendar-day usage attribution; never joins review/benchmark or writes billed costs. */
 export function computeUsageReport(store: Store, prices: ModelPrices, days: number, now = Date.now()): UsageReport {
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new RangeError('days must be an integer between 1 and 365');
-  const daily = new Map<string, Aggregate>();
+  const daily = new Map<string, DayBucket>();
   const date = new Date(now);
   // Calendar arithmetic preserves local dates across daylight saving changes.
   date.setHours(12, 0, 0, 0);
   date.setDate(date.getDate() - days + 1);
   for (let i = 0; i < days; i += 1) {
-    daily.set(usageDay(date.getTime()), aggregate());
+    daily.set(usageDay(date.getTime()), emptyDayBucket());
     date.setDate(date.getDate() + 1);
   }
   const totals = aggregate();
-  const byAgent = new Map<AgentId, Aggregate>();
-  const byModel = new Map<string, { agent: AgentId; model: string; provider: string | null; agg: Aggregate }>();
+  const byAgent: AgentMap = new Map();
+  const byModel: ModelMap = new Map();
   const add = (entry: Entry): void => {
     const day = daily.get(entry.day);
     if (!day) return;
@@ -65,7 +78,14 @@ export function computeUsageReport(store: Store, prices: ModelPrices, days: numb
       group = { agent: entry.agent, model, provider: entry.provider, agg: aggregate() };
       byModel.set(key, group);
     }
-    for (const target of [totals, day, agent, group.agg]) accumulate(target, entry, marketUsd);
+    let dayAgent = day.byAgent.get(entry.agent);
+    if (!dayAgent) { dayAgent = aggregate(); day.byAgent.set(entry.agent, dayAgent); }
+    let dayGroup = day.byModel.get(key);
+    if (!dayGroup) {
+      dayGroup = { agent: entry.agent, model, provider: entry.provider, agg: aggregate() };
+      day.byModel.set(key, dayGroup);
+    }
+    for (const target of [totals, day.agg, agent, group.agg, dayAgent, dayGroup.agg]) accumulate(target, entry, marketUsd);
   };
 
   // Fetch all usage, including out-of-range rows, to decide whether run fallback is allowed.
@@ -84,8 +104,15 @@ export function computeUsageReport(store: Store, prices: ModelPrices, days: numb
   }
   return {
     days, generatedAt: now, totals: metrics(totals),
-    byAgent: [...byAgent].sort(([a], [b]) => a.localeCompare(b)).map(([agent, agg]) => ({ agent, ...metrics(agg) })),
-    byModel: [...byModel].sort(([a], [b]) => a.localeCompare(b)).map(([, { agent, model, provider, agg }]) => ({ agent, model, provider, ...metrics(agg) })),
-    daily: [...daily].map(([day, agg]) => ({ day, ...metrics(agg) })),
+    byAgent: formatAgents(byAgent),
+    byModel: formatModels(byModel),
+    daily: [...daily].map(([day, bucket]) => ({
+      day,
+      ...metrics(bucket.agg),
+      ...(bucket.agg.totalEntries > 0 ? {
+        byAgent: formatAgents(bucket.byAgent),
+        byModel: formatModels(bucket.byModel),
+      } : {}),
+    })),
   };
 }

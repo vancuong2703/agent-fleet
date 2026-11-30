@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import { TaskActions } from '../../web/src/components/TaskActions.js';
 import { JobCheck } from '../../web/src/ui/JobCheck.js';
-import { RunResultChip, Status, jobStatusFilters } from '../../web/src/ui/Jobs.js';
+import { Jobs, RunResultChip, Status, jobStatusFilters } from '../../web/src/ui/Jobs.js';
+import { runClock } from '../../web/src/ui/model.js';
 
 vi.mock('../../web/src/components/TerminalPanel.js', () => ({ TerminalPanel: () => null }));
 
@@ -235,11 +236,78 @@ describe('review status', () => {
     expect(merged).toBe('');
   });
 
+  test('renders waiting_capacity as "Chờ chỗ" with warn tone and retry details', () => {
+    const retryAt = new Date(2026, 10, 23, 14, 25, 0).getTime();
+    const withDetails = renderToStaticMarkup(createElement(Status, {
+      task: makeTask('t-cap', {
+        status: 'waiting_capacity',
+        capacityRetryCount: 1,
+        capacityMaxRetries: 3,
+        capacityRetryAt: retryAt,
+      }),
+    }));
+    expect(withDetails).toContain('Chờ chỗ (1/3 · 14:25)');
+    expect(withDetails).toContain('badge warn');
+    expect(withDetails).not.toContain('badge bad');
+    expect(withDetails).not.toContain('Lỗi');
+
+    const bare = renderToStaticMarkup(createElement(Status, { task: taskWith('waiting_capacity') }));
+    expect(bare).toContain('Chờ chỗ');
+    expect(bare).toContain('badge warn');
+    expect(bare).not.toContain('badge bad');
+
+    expect(runClock('waiting_capacity', null, null, retryAt, retryAt)).toBe('14:25');
+    expect(runClock('waiting_capacity', null, null, retryAt)).toBeNull();
+  });
+
   test('puts the review filter first after All and keeps legacy done separate', () => {
     expect(jobStatusFilters.map(filter => filter.id)).toEqual(['all', 'review', 'running', 'waiting', 'queued', 'done', 'failed']);
     expect(jobStatusFilters[1]!.match('review')).toBe(true);
     expect(jobStatusFilters[1]!.match('done')).toBe(false);
     expect(jobStatusFilters.find(filter => filter.id === 'done')!.match('done')).toBe(true);
+    expect(jobStatusFilters.find(filter => filter.id === 'queued')!.match('waiting_capacity')).toBe(true);
+    expect(jobStatusFilters.find(filter => filter.id === 'failed')!.match('waiting_capacity')).toBe(false);
+  });
+
+  test('renders waiting_capacity banner in Jobs detail panel and counts it under waiting', () => {
+    const retryAt = new Date(2026, 10, 23, 14, 25, 9).getTime();
+    const waitTask = makeTask('t-cap', {
+      agent: 'agy',
+      status: 'waiting_capacity',
+      capacityRetryCount: 2,
+      capacityMaxRetries: 3,
+      capacityRetryAt: retryAt,
+      capacityReason: '503 No capacity available',
+    });
+    const state = {
+      ...initialFleetState(),
+      plans: [makePlan('p-1')],
+      tasks: [waitTask],
+      runsByTask: {
+        't-cap': [makeRun('r-1', { taskId: 't-cap', agent: 'agy', status: 'failed', errorCategory: 'capacity' })],
+      },
+    };
+    const html = renderToStaticMarkup(createElement(Jobs, {
+      state,
+      selectedId: 't-cap',
+      onSelect: () => {},
+      onCreate: () => {},
+      loaded: true,
+      error: null,
+      reload: () => {},
+      loadEvents: () => {},
+      logState: () => ({ loaded: true, error: null }),
+      snapshot: null,
+    }));
+    expect(html).toContain('capacity-wait-banner');
+    expect(html).toContain('Chờ chỗ (2/3) · Tự động thử lại lúc 14:25:09 — 503 No capacity available');
+    expect(taskCounts([waitTask, taskWith('queued', 't-q')])).toEqual({
+      running: 0,
+      waiting: 2,
+      failed: 0,
+      review: 0,
+      done: 0,
+    });
   });
 });
 
@@ -407,13 +475,14 @@ describe('eventText', () => {
 });
 
 describe('taskActions', () => {
-  test.each(['queued', 'merged', 'discarded', 'running', 'taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'] as const)('terminal button visibility for %s', (status) => {
+  test.each(['queued', 'waiting_capacity', 'merged', 'discarded', 'running', 'taken_over', 'review', 'done', 'failed', 'timeout', 'interrupted'] as const)('terminal button visibility for %s', (status) => {
     const html = renderToStaticMarkup(createElement(TaskActions, { task: taskWith(status), baseBranch: 'main' }));
     const label = status === 'running' ? 'Tiếp quản terminal' : 'Mở terminal';
-    expect(html.includes(label)).toBe(!['queued', 'merged', 'discarded'].includes(status));
+    expect(html.includes(label)).toBe(!['queued', 'waiting_capacity', 'merged', 'discarded'].includes(status));
   });
   test('maps each status to the actions the task supports', () => {
     expect(taskActions('running')).toEqual(['stop']);
+    expect(taskActions('waiting_capacity')).toEqual(['stop', 'discard']);
     expect(taskActions('taken_over')).toEqual(['markDone']);
     expect(taskActions('review')).toEqual(['merge', 'discard']);
     expect(taskActions('done')).toEqual(['merge', 'discard']);
@@ -421,6 +490,14 @@ describe('taskActions', () => {
     expect(taskActions('timeout')).toEqual(['merge', 'discard']);
     expect(taskActions('quota')).toEqual(['merge', 'discard']);
     expect(taskActions('interrupted')).toEqual(['discard']);
+  });
+
+  test('renders Stop, Retry and overflow Discard controls for waiting_capacity', () => {
+    const html = renderToStaticMarkup(createElement(TaskActions, { task: taskWith('waiting_capacity'), baseBranch: 'main' }));
+    expect(html).toContain('Dừng');
+    expect(html).toContain('Thử lại');
+    expect(html).toContain('Thao tác khác');
+    expect(html).not.toContain('Mở terminal');
   });
 
   test('a review run with a failed check or agent error needs explicit force', () => {

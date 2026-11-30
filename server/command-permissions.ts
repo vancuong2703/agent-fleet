@@ -42,6 +42,71 @@ function rulePath(cwd: string, value: string): string {
   return path.win32.resolve(cwd, value).replaceAll('\\', '/');
 }
 
+/** Escape text for AGY `command(regex:...)` rules (Go RE2 syntax). */
+export function escapeRe2(text: string): string {
+  return text.replace(/[\\^$.|?*+()[\]{}]/g, (ch) => `\\${ch}`);
+}
+
+/** A Windows path as RE2, accepting `\` or `/` separators and any letter case. */
+function pathRe2(dir: string): string {
+  const parts = path.win32.resolve(dir).replace(/[\\/]+$/, '').split(/[\\/]+/).map(escapeRe2);
+  return `(?i:${parts.join('[\\\\/]')})`;
+}
+
+/**
+ * Optional `Set-Location '<worktree>'; ` prefix. AGY headless may start
+ * run_command shells outside the worktree (seen as C:\ under secondary
+ * accounts), so Fleet's brief tells the agent to prefix every command and each
+ * allow rule accepts the command with or without that prefix.
+ */
+export function agyCwdPrefixRe2(cwd: string): string {
+  return `(?:(?:Set-Location|Push-Location|sl|cd)(?: -LiteralPath| -Path)? ['"]?${pathRe2(cwd)}[\\\\/]?['"]?\\s*;\\s*)?`;
+}
+
+/** The exact prefix Fleet asks AGY to put before every shell command. */
+export function agyCwdPrefix(cwd: string): string {
+  return `Set-Location -LiteralPath '${path.win32.resolve(cwd).replaceAll("'", "''")}'; `;
+}
+
+/** Argument tail without chaining, redirection, subexpressions or script blocks. */
+const SAFE_ARGS = '(?: [^;&|<>`$(){}\\r\\n]*)?';
+const PS_READ = `(?:Get-Location|Test-Path|Get-ChildItem|Get-Content|Get-Item|Resolve-Path|Select-String|Select-Object|Measure-Object|Format-List|Format-Table)${SAFE_ARGS}`;
+const GIT_READ = `git (?:status|diff|log|show|rev-parse|ls-files|branch --show-current)${SAFE_ARGS}`;
+/** One path segment that can never be `.` or `..`. */
+const SEGMENT = '[\\w@][\\w@.-]*';
+
+function repoScripts(dir: string): string[] {
+  try {
+    const pkg = JSON.parse(readFileSync(path.win32.join(dir, 'package.json'), 'utf8').replace(/^\uFEFF/, '')) as { scripts?: unknown };
+    if (!pkg.scripts || typeof pkg.scripts !== 'object') return [];
+    return Object.keys(pkg.scripts).filter((name) => /^[\w:.@/-]+$/.test(name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Default `check-only` commands for AGY: read-only PowerShell and git, `node`
+ * on a script inside the worktree or the main repo's node_modules, and
+ * `npm run <script>` for the repo's own scripts. Each accepts the cwd prefix.
+ */
+export function agyDefaultCommandRules(cwd: string, repoPath?: string): string[] {
+  const prefix = agyCwdPrefixRe2(cwd);
+  const relScript = `(?:\\.[\\\\/])?(?:${SEGMENT}[\\\\/])*${SEGMENT}\\.(?:m?js|cjs)`;
+  const roots = [pathRe2(cwd), ...(repoPath ? [`${pathRe2(repoPath)}[\\\\/]node_modules`] : [])];
+  const absScript = `['"]?(?:${roots.join('|')})(?:[\\\\/]${SEGMENT})+['"]?`;
+  const rules = [
+    `command(regex:^${prefix}${PS_READ}(?:\\s*[;|]\\s*(?:${PS_READ}|${GIT_READ}))*$)`,
+    `command(regex:^${prefix}${GIT_READ}(?:\\s*[;|]\\s*(?:${PS_READ}|${GIT_READ}))*$)`,
+    `command(regex:^${prefix}node (?:${relScript}|${absScript})${SAFE_ARGS}$)`,
+  ];
+  const scripts = [...new Set([...repoScripts(cwd), ...(repoPath ? repoScripts(repoPath) : [])])];
+  if (scripts.length > 0) {
+    rules.push(`command(regex:^${prefix}npm run (?:${scripts.map(escapeRe2).join('|')})${SAFE_ARGS}$)`);
+  }
+  return rules;
+}
+
 /** AGY's allow rules are session settings, never written to global settings.
  * read_file(directory) covers descendants without a glob suffix.
  * https://antigravity.google/docs/permissions?tab=cli
@@ -49,8 +114,13 @@ function rulePath(cwd: string, value: string): string {
 export function agyCommandArgs(args: string[], options: CommandOptions, checkCmd: string | null, cwd: string, repoPath?: string, allowedReadDirs?: readonly string[]): { args: string[]; rules: string[] } {
   validateCommandOptions(options);
   const policy = options.commandPolicy ?? 'ask';
-  const commandRules = policy === 'ask' ? [] : policy === 'auto' ? ['command(*)'] : [...new Set([checkCmd, ...(options.allowedCommands ?? [])]
-    .filter((value): value is string => Boolean(value?.trim())).map(command => `command(${command})`))];
+  const explicit = [...new Set([checkCmd, ...(options.allowedCommands ?? [])].filter((value): value is string => Boolean(value?.trim())))];
+  // An entry that already is a rule body (`regex:...`) is passed through as-is.
+  const explicitRules = explicit.flatMap((command) => command.startsWith('regex:')
+    ? [`command(${command})`]
+    : [`command(${command})`, `command(regex:^${agyCwdPrefixRe2(cwd)}${escapeRe2(command)}$)`]);
+  const commandRules = policy === 'ask' ? [] : policy === 'auto' ? ['command(*)']
+    : [...new Set([...explicitRules, ...agyDefaultCommandRules(cwd, repoPath)])];
   const extraReadDirs = validateAllowedReadDirs(allowedReadDirs ?? options.allowedReadDirs ?? []);
   const readDirRules = [...new Set([...(repoPath ? [repoPath] : []), ...extraReadDirs].map(dir => `read_file(${rulePath(cwd, dir)})`))];
   const rules = [...readDirRules, ...commandRules];

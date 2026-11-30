@@ -1,5 +1,5 @@
 /* =========================================================================
-   Terminal page — page-scoped styles on top of reference.css.
+   Terminal page — page-scoped Zinc Cockpit styles on top of reference.css.
    Keeps long content from widening the page, and preserves fixed dark
    terminal palette.
    ========================================================================= */
@@ -17,9 +17,9 @@
 .toolbar .tlabel {
   font-family: var(--sans);
   font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-transform: none;
   color: var(--muted);
 }
 .hint { margin: 0 0 12px; }
@@ -28,11 +28,12 @@
 .sessions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   border-bottom: 1px solid var(--border);
   margin-bottom: 18px;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 1px;
 }
 .stablist { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
@@ -49,7 +50,7 @@
   --t-ok: #5ee08a;
   background: var(--t-bg);
   border: 1px solid var(--t-line);
-  border-radius: 12px;
+  border-radius: var(--panel-radius, 10px);
   padding: 14px 16px;
   overflow-x: auto;
   overflow-y: auto;
@@ -75,17 +76,17 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
   background: var(--warn-soft);
-  border-radius: var(--r);
-  padding: 12px 14px;
+  border-radius: var(--panel-radius, var(--r, 10px));
+  padding: 10px 14px;
 }
 .notice[hidden] { display: none; }
-.notice .ic { color: var(--warn); }
+.notice .ic { color: var(--warn-text, var(--warn)); }
 .notice .txt { flex: 1; min-width: 160px; color: var(--ink); font: 500 0.8125rem var(--sans); line-height: 1.45; }
-.notice.error { border-color: var(--bad); background: var(--bad-soft); }
-.notice.error .ic { color: var(--bad); }
-.notice.error .txt { color: var(--bad); }
+.notice.error { border-color: color-mix(in srgb, var(--bad) 32%, var(--border)); background: var(--bad-soft); }
+.notice.error .ic { color: var(--bad-text, var(--bad)); }
+.notice.error .txt { color: var(--bad-text, var(--bad)); }
 .toolbar .btn:disabled { opacity: 0.45; cursor: default; }
 .toolbar .btn:disabled:hover { background: transparent; }
 
@@ -96,7 +97,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 14px;
-  padding: 9px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border);
 }
 .kv .k:last-child { border-bottom: 0; }
@@ -104,12 +105,18 @@
   flex: none;
   font-family: var(--sans);
   font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted);
 }
-.kv .v { font: 500 0.75rem var(--mono); text-align: right; overflow-wrap: anywhere; }
+.kv .v {
+  font: 500 0.75rem var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 
 /* ---- narrow screens ---- */
 @media (max-width: 640px) { .topbar .tbtn span { display: none; } }

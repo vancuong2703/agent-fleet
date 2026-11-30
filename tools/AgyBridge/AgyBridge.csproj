@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AgyBridge</AssemblyName>
+    <RootNamespace>AgyBridge</RootNamespace>
+    <Version>2.7.77</Version>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RollForward>LatestMajor</RollForward>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgyBridge.Tests" />
+  </ItemGroup>
+</Project>

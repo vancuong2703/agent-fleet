@@ -266,12 +266,17 @@ export async function ensureServer(options: { startTimeoutMs?: number } = {}): P
   child.unref();
 
   const timeoutMs = options.startTimeoutMs ?? 10_000;
-  const deadline = Date.now() + timeoutMs;
+  const spawnedAt = Date.now();
+  const deadline = spawnedAt + timeoutMs;
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
-    await delay(Math.min(200, deadline - Date.now()));
+    const pollDelay = Date.now() - spawnedAt < 600 ? 40 : 150;
+    await delay(Math.min(pollDelay, Math.max(0, deadline - Date.now())));
     const remaining = deadline - Date.now();
-    if (remaining > 0 && await healthy(baseUrl, Math.min(500, remaining))) return baseUrl;
+    if (remaining <= 0) break;
+    const freshInfo = readServerInfo(dataDir());
+    const targetUrl = freshInfo && (freshInfo.startedAt ?? 0) >= spawnedAt - 500 ? freshInfo.url : baseUrl;
+    if (await healthy(targetUrl, Math.min(500, remaining))) return targetUrl;
   }
   throw new Error(`Fleet server did not become healthy at ${baseUrl} within ${Math.round(timeoutMs / 1000)} seconds.${await startupErrorSummary()}`);
 }

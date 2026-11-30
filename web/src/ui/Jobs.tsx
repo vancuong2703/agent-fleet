@@ -14,12 +14,12 @@ import { progressOf, progressText } from '../stuck.js';
 import { mergeUsageRows, useTaskDiff, useTaskFileCounts, useTaskModelUsage, useTaskUsageSummaries, type FleetState } from '../store.js';
 import { Logo, Notice } from './Common.js';
 import { useLanguage } from './language.js';
-import { agentNames, assignedAt, compact, duration, fileCountLabel, fileCountTitle, runClock } from './model.js';
+import { agentNames, assignedAt, clock, compact, duration, fileCountLabel, fileCountTitle, runClock } from './model.js';
 import { UNKNOWN_GROUP_ID, groupJobs, type JobGroup } from './job-groups.js';
 import { TokenTab } from './TokenTab.js';
 import { summarizeTaskUsage, type RunModelUsage, type TaskUsageSummary } from '../../../shared/model-data.js';
 import { summarizeFiles, type TaskFileCount } from '../../../shared/file-counts.js';
-import { modelDisplaySummary } from '../../../shared/run-diagnostics.js';
+import { modelDisplaySummary, runDiagnostic } from '../../../shared/run-diagnostics.js';
 import { runOutcomeChip, statusTone } from '../store.js';
 
 const EMPTY_RUNS: Run[] = [];
@@ -31,7 +31,7 @@ export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match
   { id: 'review', en: 'Review', vi: 'Chờ duyệt', match: status => status === 'review' },
   { id: 'running', en: 'Running', vi: 'Đang chạy', match: status => status === 'running' },
   { id: 'waiting', en: 'Waiting', vi: 'Chờ thao tác', match: status => status === 'taken_over' },
-  { id: 'queued', en: 'Queued', vi: 'Đang chờ', match: status => status === 'queued' },
+  { id: 'queued', en: 'Queued', vi: 'Đang chờ', match: status => status === 'queued' || status === 'waiting_capacity' },
   // `done` also covers tasks stored by older servers before the review state existed.
   { id: 'done', en: 'Done', vi: 'Hoàn tất', match: status => status === 'merged' || status === 'done' },
   { id: 'failed', en: 'Failed', vi: 'Lỗi', match: status => ['failed', 'timeout', 'quota', 'interrupted'].includes(status) },
@@ -39,9 +39,9 @@ export const jobStatusFilters: Array<{ id: string; en: string; vi: string; match
 
 const GROUPING_KEY = 'fleet.jobs.groupByPlan';
 const COLLAPSED_GROUPS_KEY = 'fleet.jobs.collapsedGroups';
-const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'quota', 'interrupted', 'discarded'];
+const GROUP_STATUS_ORDER: TaskStatus[] = ['running', 'queued', 'waiting_capacity', 'review', 'taken_over', 'merged', 'done', 'failed', 'timeout', 'quota', 'interrupted', 'discarded'];
 const GROUP_STATUS_LABELS: Record<TaskStatus, [en: string, vi: string]> = {
-  running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
+  running: ['running', 'đang chạy'], queued: ['queued', 'đang chờ'], waiting_capacity: ['waiting capacity', 'chờ chỗ'], review: ['review', 'chờ duyệt'], taken_over: ['waiting', 'tiếp quản'],
   merged: ['merged', 'đã merge'], done: ['done', 'hoàn tất'], failed: ['failed', 'lỗi'], timeout: ['timeout', 'hết giờ'], quota: ['quota', 'hết quota'], interrupted: ['interrupted', 'bị ngắt'], discarded: ['discarded', 'đã bỏ'],
 };
 
@@ -114,10 +114,10 @@ const JobRow = memo(function JobRow({ entry, planName, groupColor, showPlan = tr
   const running = entry.status === 'running';
   // The shared 1s tick only reaches running rows, so a session clock advances without redrawing the list.
   const assigned = assignedAt(entry.createdAt, now ?? Date.now());
-  const runText = runClock(entry.status, latest?.startedAt, latest?.durationMs, now) ?? t('waiting', 'chờ');
+  const runText = runClock(entry.status, latest?.startedAt, latest?.durationMs, now, entry.capacityRetryAt) ?? (entry.status === 'waiting_capacity' ? t('waiting capacity', 'chờ chỗ') : t('waiting', 'chờ'));
   return <tr className={`job-row${selected ? ' sel' : ''}${groupColor ? ' grouped' : ''}`} data-task-id={entry.id} style={groupColor ? { '--job-group-color': groupColor } as CSSProperties : undefined} onClick={select}>
     <td className="job-tool">
-      <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}</span>
+      <span className="agentchip"><Logo agent={entry.agent} small />{shortAgentNames[entry.agent]}{entry.agent === 'agy' && entry.account ? ` · ${entry.account}` : ''}</span>
     </td>
     <td className="job-name">
       <button className="rowbtn task-row" aria-pressed={selected} onClick={select} title={entry.title}><span className="task-row-title">{entry.title}</span></button>
@@ -254,7 +254,7 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
   // A status or finishedAt change re-reads the counts at once instead of waiting for the poll.
   const statusRevision = useMemo(() => tasks.map(entry => `${entry.id}:${entry.status}:${entry.finishedAt ?? ''}`).join('|'), [tasks]);
   const hasRunning = tasks.some(entry => entry.status === 'running');
-  const hasLive = tasks.some(entry => entry.status === 'running' || entry.status === 'queued');
+  const hasLive = tasks.some(entry => entry.status === 'running' || entry.status === 'queued' || entry.status === 'waiting_capacity');
   const fileCounts = useTaskFileCounts(true, hasLive, statusRevision);
   // One 1s tick for the whole list: only running rows receive `now`, so the rest skip redraws.
   const [now, setNow] = useState(() => Date.now());
@@ -321,9 +321,9 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <h1 className="title sm">{t('Jobs', 'Công việc')}</h1>
       </div>
       <div className="filters jbar" role="group" aria-label={t('Job status', 'Trạng thái công việc')}>{jobStatusFilters.map(status => <button className="chip" key={status.id} aria-pressed={filter === status.id} onClick={() => setFilter(status.id)}>{t(status.en, status.vi)}</button>)}<span className="count">{countText} {t('jobs', 'công việc')}</span></div>
-      <button type="button" className="chip group-toggle" aria-pressed={grouped} title={t('Group jobs by batch', 'Nhóm công việc theo đợt')} onClick={() => setGrouped(value => !value)}><Icon name={grouped ? 'chevron-down' : 'chevron-right'} size={13} />{t('Group by batch', 'Nhóm theo đợt')}</button>
+      <button type="button" className="chip group-toggle" aria-pressed={grouped} aria-label={t('Group by batch', 'Nhóm theo đợt')} title={t('Group jobs by batch', 'Nhóm công việc theo đợt')} onClick={() => setGrouped(value => !value)}><Icon name={grouped ? 'chevron-down' : 'chevron-right'} size={13} />{t('Group by batch', 'Nhóm theo đợt')}</button>
       <label className="job-search"><Icon name="search" size={14} /><input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('Find a job', 'Tìm công việc hoặc dự án')} placeholder={t('Search jobs…', 'Tìm công việc…')} /></label>
-      <button className="btn primary" onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
+      <button className="btn primary" aria-label={t('New job', 'Công việc mới')} onClick={onCreate}><Icon name="plus" size={14} />{t('New job', 'Công việc mới')}</button>
     </header>
     {pageError && <Notice message={pageError} error onRetry={reload} />}
     <div className={`split jobs-split${zoom ? ' zoom' : ''}`} ref={listPane.containerRef} style={listPane.custom !== null ? { '--jobs-list-width': `${listPane.custom}px` } as CSSProperties : undefined}><section className="panel list" aria-label={t('Job list', 'Danh sách công việc')}><div className="tablewrap" ref={listRef}><table className="table jobs"><thead><tr><th>{t('Title', 'Tiêu đề')}</th><th>Agent</th><th>{t('Status', 'Trạng thái')}</th><th className="job-time-th">{t('Time', 'Thời gian')}</th><th className="num">{t('Files', 'Tệp')}</th></tr></thead><tbody className="rows">
@@ -334,14 +334,14 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         return <Fragment key={group.planId}>
           <tr className="job-group" data-plan={group.planId}>
             <td colSpan={5}>
-              <div className="job-group-head" onClick={() => toggleGroup(group.planId)} style={{ '--job-group-color': group.color } as CSSProperties}>
-                <button type="button" className="job-group-toggle" aria-expanded={!collapsed} aria-label={collapsed ? t('Expand batch', 'Mở rộng đợt') : t('Collapse batch', 'Thu gọn đợt')}><Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} /></button>
+              <button type="button" className="job-group-head job-group-toggle" aria-expanded={!collapsed} aria-label={collapsed ? t('Expand batch', 'Mở rộng đợt') : t('Collapse batch', 'Thu gọn đợt')} onClick={() => toggleGroup(group.planId)} style={{ '--job-group-color': group.color } as CSSProperties}>
+                <span className="job-group-chevron" aria-hidden="true"><Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} /></span>
                 <span className="job-group-dot" aria-hidden="true" />
                 <span className="job-group-name">{name}</span>
                 <span className="job-group-count">{group.tasks.length} {t('jobs', 'công việc')}</span>
                 <span className="job-group-summary">{groupSummary(group.counts, t)}</span>
                 {totalMs > 0 && <span className="job-group-time">{duration(totalMs)}</span>}
-              </div>
+              </button>
             </td>
           </tr>
           {!collapsed && group.tasks.map(entry => renderJob(entry, group.color))}
@@ -352,10 +352,12 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
     <section className="panel detail" aria-label={t('Selected job', 'Công việc đã chọn')}>{task ? <>
       <div className="detail-top">
         <h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">{task.title}</span></h4>
-        <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span>{task.actualBranch && task.actualBranch !== task.branch && <span className="branch-diff" title={t(`Agent worked on branch ${task.actualBranch} (expected ${task.branch})`, `Agent làm việc trên nhánh ${task.actualBranch} (dự kiến ${task.branch})`)}> · <span className="branch-warning-text">{task.actualBranch}</span></span>}</p>
-        <p className="model-chip" title={`${agentNames[task.agent]} · ${detailSummary?.mismatch ? `${detailSummary.requested} -> thật: ${detailSummary.actual}` : detailModel}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}</span><span className="chip-sep" aria-hidden="true">·</span>{detailSummary?.mismatch && detailSummary.requested && detailSummary.actual ? <code className="model-mismatch"><span>{detailSummary.requested}</span> → <span className="model-actual" title={t('Actual model used', 'Model thực tế được dùng')}>{t('actual: ', 'thật: ')}{detailSummary.actual}</span></code> : <code>{detailModel}</code>}<span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
+        <p className="cellsub jobmeta">{task.id} · {task.status.toUpperCase()} · {agentNames[task.agent]}{task.agent === 'agy' && task.account ? ` · ${task.account}` : ''} · <span title={task.branch}>{plan?.name}/{plan?.baseBranch}</span>{task.actualBranch && task.actualBranch !== task.branch && <span className="branch-diff" title={t(`Agent worked on branch ${task.actualBranch} (expected ${task.branch})`, `Agent làm việc trên nhánh ${task.actualBranch} (dự kiến ${task.branch})`)}> · <span className="branch-warning-text">{task.actualBranch}</span></span>}</p>
+        <p className="model-chip" title={`${agentNames[task.agent]}${task.agent === 'agy' && task.account ? ` · ${task.account}` : ''} · ${detailSummary?.mismatch ? `${detailSummary.requested} -> thật: ${detailSummary.actual}` : detailModel}`}><span className="agentchip"><Logo agent={task.agent} small />{agentNames[task.agent]}{task.agent === 'agy' && task.account ? ` · ${task.account}` : ''}</span><span className="chip-sep" aria-hidden="true">·</span>{detailSummary?.mismatch && detailSummary.requested && detailSummary.actual ? <code className="model-mismatch"><span>{detailSummary.requested}</span> → <span className="model-actual" title={t('Actual model used', 'Model thực tế được dùng')}>{t('actual: ', 'thật: ')}{detailSummary.actual}</span></code> : <code>{detailModel}</code>}<span className="job-thinking"> · thinking {latest?.reasoningEffort ?? (latest?.model?.split('#')[1] || t('CLI default', 'mặc định CLI'))}</span>{latest?.model != null && <span className="pin-flag" role="img" aria-label={t('Model selected by hand', 'Model được chọn tay')} title={t('Model selected by hand', 'Model được chọn tay')}>★</span>}</p>
         <div className="detail-title"><h2>{task.title}</h2><Status task={task} /><RunResultChip task={task} run={latest} /></div>
         {taskRunError !== undefined && <div className="banner banner-warn run-history-warning" role="alert"><Icon name="warning" size={14} /><span>{t('Run history could not be loaded', 'Không tải được lịch sử chạy')}: {taskRunError}</span>{retryRuns && <button type="button" className="banner-retry" onClick={() => retryRuns(task.id)}>{t('Retry', 'Thử lại')}</button>}</div>}
+        {task.status === 'waiting_capacity' && <div className="banner banner-warn capacity-wait-banner" role="status"><Icon name="warning" size={14} /><span>{t(`Waiting capacity (${task.capacityRetryCount ?? 1}/${task.capacityMaxRetries ?? 3})${task.capacityRetryAt ? ` · Auto retry at ${clock(task.capacityRetryAt)}` : ''}${task.capacityReason ? ` — ${task.capacityReason}` : ''}`, `Chờ chỗ (${task.capacityRetryCount ?? 1}/${task.capacityMaxRetries ?? 3})${task.capacityRetryAt ? ` · Tự động thử lại lúc ${clock(task.capacityRetryAt)}` : ''}${task.capacityReason ? ` — ${task.capacityReason}` : ''}`)}</span></div>}
+        {task.status === 'failed' && latest?.errorCategory === 'capacity' && <div className="banner banner-warn capacity-error-banner" role="alert"><Icon name="warning" size={14} /><span>{(() => { const diag = runDiagnostic(latest); if (diag && task.capacityReason && !diag.includes(task.capacityReason)) return `${diag} (${task.capacityReason})`; return diag ?? task.capacityReason ?? t('Server capacity unavailable (503).', 'Model tạm hết chỗ trên máy chủ (503).'); })()}</span></div>}
         {detailSummary?.mismatch && detailSummary.requested && detailSummary.actual && <div className="banner banner-warn model-mismatch-banner" role="alert"><Icon name="warning" size={14} /><span>{t(`Model mismatch: requested ${detailSummary.requested}, CLI ran ${detailSummary.actual}`, `Lệch model: yêu cầu ${detailSummary.requested}, nhưng CLI chạy thực tế bằng ${detailSummary.actual}`)}</span></div>}
         {latest?.quotaResetText && <div className="banner banner-warn quota-reset-banner" role="status"><Icon name="warning" size={14} /><span>{t(`Quota resets at: ${latest.quotaResetText}`, `Hạn mức mở lại: ${latest.quotaResetText}`)}</span></div>}
         {latest?.branchWarning && <div className="banner banner-warn branch-warning-banner" role="alert"><Icon name="warning" size={14} /><span>{latest.branchWarning}</span></div>}
@@ -365,7 +367,7 @@ export function Jobs({ state, selectedId, onSelect, onCreate, loaded, error, rel
         <JobCheck run={latest} /><TaskActions key={task.id} task={task} run={latest} baseBranch={plan?.baseBranch ?? ''} terminalHeight={320} onTerminalHeight={() => {}} />
       </div>
       <div className="task-tabs-row"><div className="jtabs" role="tablist" aria-label={t('Job details', 'Chi tiết công việc')}>{tabs.map((item, index) => <button className="stab" id={`task-tab-${item.id}`} key={item.id} role="tab" tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls="task-tab-panel" onClick={() => setTab(item.id)} onKeyDown={event => moveTab(event, index)}>{item.label}</button>)}</div><button type="button" className="btn ghost sm zoom-toggle" aria-pressed={zoom} aria-label={zoom ? t('Shrink the log', 'Thu nhỏ nhật ký') : t('Expand the log', 'Phóng to nhật ký')} title={zoom ? t('Back to the two-column split (Esc)', 'Trở lại chia hai cột (Esc)') : t('Hide the header and widen the log', 'Ẩn đầu trang và mở rộng nhật ký')} onClick={toggleZoom}><Icon name={zoom ? 'minimize' : 'maximize'} size={13} /><span>{zoom ? t('Shrink', 'Thu nhỏ') : t('Expand', 'Phóng to')}</span></button></div>
-      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : tab === 'token' ? <TokenTab agent={task.agent} rows={usageRows} loading={!taskUsage.loaded} error={taskUsage.error} onRetry={taskUsage.reload} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
+      <div className="panes" ref={panesRef}><div className={`pane ${tab === 'log' ? 'logbox' : tab === 'diff' ? 'diffbox' : 'scroll'}`} id="task-tab-panel" role="tabpanel" aria-labelledby={`task-tab-${tab}`}>{tab === 'log' ? <LogView runs={runs} events={events} runId={selectedRun?.id ?? null} loading={!log.loaded} error={log.error} onRetry={() => selectedRun && loadEvents(selectedRun.id, true)} onSelectRun={id => setSelectedRuns(current => ({ ...current, [task.id]: id }))} /> : tab === 'diff' ? <DiffView key={task.id} files={diff.diff?.files ?? []} patch={diff.diff?.patch ?? ''} loading={!diff.loaded} error={diff.error} onRetry={diff.reload} taskId={task.id} worktreePath={task.worktreePath} /> : tab === 'token' ? <TokenTab agent={task.agent} rows={usageRows} loading={!taskUsage.loaded} error={taskUsage.error} onRetry={taskUsage.reload} /> : <><BriefView runs={runs} /><div className="request-location"><code>{task.worktreePath}</code><button className="btn" aria-label={isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')} onClick={() => void pathAction()}><Icon name="folder" size={14} />{isDesktop() ? t('Open worktree', 'Mở worktree') : t('Copy worktree path', 'Sao chép đường dẫn worktree')}</button>{locationError && <p role="alert">{locationError}</p>}</div>{snapshot?.runs.find(row => row.taskId === task.id)?.models.map(model => <code className="model-note" key={model.name}>{model.name} · {model.source}</code>)}</>}</div></div>
     </> : <><h4>{t('Selected job', 'Công việc đã chọn')}<span className="spacer">—</span></h4><div className="empty">{t('Select a job to see its log, changes and request.', 'Chọn công việc để xem nhật ký, thay đổi và yêu cầu.')}</div></>}</section></div>
   </div>;
 }

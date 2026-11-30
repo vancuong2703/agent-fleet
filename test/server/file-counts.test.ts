@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -182,4 +182,65 @@ test('at most two worktree diffs run at once', async () => {
   expect(Object.keys(response.json<TaskFileCountsResponse>().counts)).toHaveLength(5);
   expect(diff).toHaveBeenCalledTimes(5);
   expect(peak).toBe(2);
+});
+
+test('/api/tasks/file-counts passes includePatch: false while /api/tasks/:id/diff returns full patch', async () => {
+  const wt = await makeWorktree('patch-free');
+  await writeFile(path.join(wt, 'README.md'), 'Changed line\n');
+  const task = makeTask(wt, 'review');
+  const diffSpy = vi.spyOn(worktree, 'diffWorktree');
+
+  const countsRes = await get();
+  expect(countsRes.statusCode).toBe(200);
+  expect(countsRes.json<TaskFileCountsResponse>().counts[task.id]).toMatchObject({
+    files: 1, added: 1, removed: 1, source: 'live',
+  });
+  expect(diffSpy).toHaveBeenCalledTimes(1);
+  expect(diffSpy).toHaveBeenCalledWith(wt, 'main', { includePatch: false });
+
+  const fullRes = await app.inject({ url: `/api/tasks/${task.id}/diff`, headers });
+  expect(fullRes.statusCode).toBe(200);
+  const fullBody = fullRes.json<{ files: Array<{ path: string }>; patch: string }>();
+  expect(fullBody.files).toHaveLength(1);
+  expect(fullBody.patch).toContain('Changed line');
+  expect(diffSpy).toHaveBeenCalledTimes(2);
+  expect(diffSpy).toHaveBeenLastCalledWith(wt, 'main', { includePatch: true });
+});
+
+test('sidecar cache hydrates a new server with 0 diffWorktree calls and invalidates on status or run change', async () => {
+  const wt = await makeWorktree('sidecar');
+  await writeFile(path.join(wt, 'README.md'), 'Sidecar line\n');
+  const task = makeTask(wt, 'review');
+
+  const firstRes = await get();
+  expect(firstRes.statusCode).toBe(200);
+  const firstCount = firstRes.json<TaskFileCountsResponse>().counts[task.id];
+  expect(firstCount).toMatchObject({ files: 1, added: 1, removed: 1, source: 'live' });
+
+  const sidecarRaw = await readFile(path.join(root, 'file-counts-node-cache.json'), 'utf8');
+  const sidecar = JSON.parse(sidecarRaw) as { version: number; entries: Record<string, { key: string; count: unknown; savedAt: number }> };
+  expect(sidecar.version).toBe(1);
+  expect(sidecar.entries[task.id]).toBeDefined();
+
+  await app.close();
+  await service.close();
+  const bus2 = new Bus();
+  service = new TaskService({ store, bus: bus2, config: JSON.parse(await readFile(files.config(), 'utf8')) as FleetConfig });
+  app = buildServer({ service, store, bus: bus2, token });
+
+  const diffSpy = vi.spyOn(worktree, 'diffWorktree');
+  const warmRes = await get();
+  expect(warmRes.statusCode).toBe(200);
+  expect(diffSpy).toHaveBeenCalledTimes(0);
+  expect(warmRes.json<TaskFileCountsResponse>().counts[task.id]).toEqual(firstCount);
+
+  store.updateTask(task.id, { status: 'failed' });
+  const afterStatus = await get();
+  expect(afterStatus.statusCode).toBe(200);
+  expect(diffSpy).toHaveBeenCalledTimes(1);
+
+  store.createRun({ taskId: task.id, agent: 'fake', brief: '', note: null });
+  const afterRun = await get();
+  expect(afterRun.statusCode).toBe(200);
+  expect(diffSpy).toHaveBeenCalledTimes(2);
 });

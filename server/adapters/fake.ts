@@ -21,6 +21,7 @@ const SCENARIO_PREFIX = /^\[\[([^\]\r\n]+)\]\]/;
 
 const ERROR_CATEGORIES: ReadonlySet<string> = new Set<ErrorCategory>([
   'quota',
+  'capacity',
   'auth',
   'agent',
   'system',

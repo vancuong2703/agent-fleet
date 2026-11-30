@@ -272,9 +272,9 @@ function Overlay({ label, onClose, children, className = '' }: { label: string; 
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('keydown', key, true); previous?.focus?.(); };
   }, []);
-  return <div className="eval-scrim" onClick={onClose}>
-    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={`eval-modal ${className}`} onClick={event => event.stopPropagation()}>{children}</div>
-  </div>;
+  return <section className="eval-scrim" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={`eval-modal ${className}`}>{children}</div>
+  </section>;
 }
 
 function AgentCell({ row, language }: { row: EvalRow; language: string }) {
@@ -669,14 +669,14 @@ function PricesDialog({ initialKey, initialGeneric, evalRows, onClose, onSaved, 
         <button type="button" className="btn ghost" onClick={onClose} aria-label={vi ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button>
       </div>
     </header>
-    {!loaded && <p role="status">{vi ? 'Đang tải...' : 'Loading...'}</p>}
+    {!loaded && <p role="status">{vi ? 'Đang tải…' : 'Loading…'}</p>}
     {error && !prices && <Notice message={error} error />}
     {prices && (advanced
       ? <textarea className="eval-json" aria-label={vi ? 'JSON giá model' : 'Model prices JSON'} value={text} onChange={event => setText(event.target.value)} spellCheck={false} />
       : <PriceEditor key={editorKey} value={prices} onChange={next => { setPrices(next); setText(JSON.stringify(next, null, 2)); }} focusKey={initialKey ?? null} language={language} onValidityChange={setValid} evalRows={evalRows} />)}
     {error && prices && <p className="eval-error" role="alert">{error}</p>}
     {saved && <p className="eval-success" role="status">{vi ? 'Đã lưu giá.' : 'Prices saved.'}</p>}
-    <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{vi ? 'Đóng' : 'Close'}</button><button type="button" className="btn" disabled={!prices || busy || (!advanced && !valid)} onClick={save}>{busy ? '...' : vi ? 'Lưu giá' : 'Save prices'}</button></div>
+    <div className="eval-form-actions"><button type="button" className="btn ghost" onClick={onClose}>{vi ? 'Đóng' : 'Close'}</button><button type="button" className="btn" disabled={!prices || busy || (!advanced && !valid)} onClick={save}>{busy ? '…' : vi ? 'Lưu giá' : 'Save prices'}</button></div>
   </Overlay>;
 }
 
@@ -739,7 +739,7 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
     {result.loaded && !result.error && rows.length > 0 && <>
       <div className="eval-grid">
         <section className="panel eval-panel eval-rank" aria-label={language === 'vi' ? 'Bảng xếp hạng' : 'Ranking'}>
-          <h4 title={formula}>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
+          <h4 title={formula}>{language === 'vi' ? 'Xếp hạng model' : 'Model ranking'}<span className="spacer">{result.data ? `${rows.length} ${language === 'vi' ? 'model' : 'models'}` : ''}</span>{rows.length > 8 && <button type="button" className="btn ghost" aria-expanded={expanded} aria-label={language === 'vi' ? 'Mở rộng' : 'Expand'} onClick={() => setExpanded(true)}><Icon name="maximize" size={14} />{language === 'vi' ? 'Mở rộng' : 'Expand'}</button>}</h4>
           <RankRows rows={shown} sort={sort} onSort={onSort} onSelect={setSelected} language={language} onSelectTask={onSelectTask} onEditPrice={openPrices} />
           <p className="tablenote">{language === 'vi'
             ? 'Xếp hạng chính thức cần ≥3 run và có điểm đánh giá; dưới ngưỡng đó là “tạm thời”. Thiếu thành phần nào thì chia lại trọng số.'
@@ -752,7 +752,7 @@ export function EvalPage({ onSelectTask }: EvalPageProps) {
       </div>
     </>}
     {expanded && <Overlay label={language === 'vi' ? 'Bảng xếp hạng đầy đủ' : 'Full ranking'} onClose={() => setExpanded(false)} className="eval-expand-modal">
-      <header className="eval-modal-head"><h3>{language === 'vi' ? 'Tất cả model' : 'All models'}</h3><button type="button" className="btn ghost" onClick={() => setExpanded(false)} aria-label={language === 'vi' ? 'Đóng' : 'Close'}><Icon name="close" size={14} /></button></header>
+      <header className="eval-modal-head"><h3>{language === 'vi' ? 'Tất cả model' : 'All models'}</h3><button type="button" className="btn ghost" aria-label={language === 'vi' ? 'Đóng' : 'Close'} onClick={() => setExpanded(false)}><Icon name="close" size={14} /></button></header>
       <RankRows rows={rows} sort={sort} onSort={onSort} onSelect={row => { setSelected(row); setExpanded(false); }} language={language} onSelectTask={onSelectTask} onEditPrice={openPrices} />
     </Overlay>}
     <DetailPanel state={detail} language={language} onSelectTask={onSelectTask} onClose={() => setSelected(null)} onRetry={() => setDetailNonce(value => value + 1)} />

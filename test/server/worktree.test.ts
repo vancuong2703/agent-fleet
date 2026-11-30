@@ -2,13 +2,14 @@ import { mkdir, access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { DepsMode } from '../../shared/types.js';
 import * as gitModule from '../../server/git.js';
 import { git, withRepoLock } from '../../server/git.js';
 import {
-  commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch, reconcileWorktreeOnFinish,
-  removeWorktree, setupWorktreeDeps, stripBom,
+  branchMergedInto, commitAll, createWorktree, currentBranch, diffWorktree, mergeBranch,
+  reconcileWorktreeOnFinish, removeWorktree, setupWorktreeDeps, stripBom,
 } from '../../server/worktree.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
@@ -145,14 +146,56 @@ describe('git worktree manager', () => {
     const wt = await create();
     const original = gitModule.git;
     const calls = vi.spyOn(gitModule, 'git').mockImplementation((cwd, args, env) => {
-      if (args[0] === 'worktree' && args[1] === 'remove') return Promise.resolve({ code: 1, stdout: '', stderr: 'cannot remove worktree' });
+      if (args.includes('worktree') && args.includes('remove')) return Promise.resolve({ code: 1, stdout: '', stderr: 'cannot remove worktree' });
       return original(cwd, args, env);
     });
-    await removeWorktree({ repoPath: repo, ...wt, deleteBranch: true });
+    const result = await removeWorktree({ repoPath: repo, ...wt, deleteBranch: true });
     created.splice(created.indexOf(wt), 1);
-    expect(calls).toHaveBeenCalledWith(repo, ['worktree', 'prune']);
+    expect(result).toEqual({ removed: true, leftover: null });
+    expect(calls).toHaveBeenCalledWith(repo, ['-c', 'core.longpaths=true', 'worktree', 'prune']);
     await expect(access(wt.path)).rejects.toThrow();
     expect((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${wt.branch}`])).code).toBe(1);
+  });
+
+  test('removeWorktree deletes trees containing paths longer than 300 characters', async () => {
+    const wt = await create('t-long');
+    let deepDir = wt.path;
+    while (path.join(deepDir, 'deep.txt').length <= 310) {
+      deepDir = path.join(deepDir, 'a');
+    }
+    const deepFile = path.join(deepDir, 'deep.txt');
+    expect(deepFile.length).toBeGreaterThan(300);
+
+    const nsDeepDir = process.platform === 'win32' ? path.win32.toNamespacedPath(deepDir) : deepDir;
+    const nsDeepFile = process.platform === 'win32' ? path.win32.toNamespacedPath(deepFile) : deepFile;
+    await mkdir(nsDeepDir, { recursive: true });
+    await writeFile(nsDeepFile, 'deep\n', 'utf8');
+
+    const result = await removeWorktree({ repoPath: repo, ...wt, deleteBranch: true });
+    created.splice(created.indexOf(wt), 1);
+    expect(result).toEqual({ removed: true, leftover: null });
+
+    const nsWt = process.platform === 'win32' ? path.win32.toNamespacedPath(wt.path) : wt.path;
+    expect(existsSync(nsWt)).toBe(false);
+
+    const list = await checkedGit(repo, ['worktree', 'list', '--porcelain']);
+    expect(list).not.toContain(wt.branch);
+    expect(list).not.toContain(wt.path.replace(/\\/g, '/'));
+  });
+
+  test.skipIf(process.platform !== 'win32')('removeWorktree reports leftover when a locked file prevents deletion on Windows', async () => {
+    const wt = await create('t-locked');
+    const db = new DatabaseSync(path.join(wt.path, 'locked.db'));
+    try {
+      db.exec('CREATE TABLE t(x INT);');
+      const result = await removeWorktree({ repoPath: repo, ...wt, deleteBranch: false });
+      expect(result).toEqual({ removed: false, leftover: path.win32.resolve(wt.path) });
+    } finally {
+      db.close();
+      await removeWorktree({ repoPath: repo, ...wt, deleteBranch: true });
+      const idx = created.indexOf(wt);
+      if (idx !== -1) created.splice(idx, 1);
+    }
   });
 
   test('diffWorktree ignores commits added to the base after the fork', async () => {
@@ -473,6 +516,46 @@ describe('git worktree manager', () => {
     const result = await mergeBranch({ repoPath: repo, baseBranch: 'main', branch: wt.branch, allowDirtyUnrelated: true });
     expect(result).toMatchObject({ ok: false, reason: 'dirty', files: ['staged.txt'], overlapping: [] });
     expect(existsSync(path.join(repo, 'feature.txt'))).toBe(false);
+  });
+
+  test('branchMergedInto detects ancestor, cherry-picked equivalent, unmerged, modified squash, and missing branches', async () => {
+    // 1) Branch is an ancestor of main
+    const ancestorWt = await create('t-ancestor');
+    await writeFile(path.join(ancestorWt.path, 'ancestor.txt'), 'ancestor\n');
+    await commitAll(ancestorWt.path, 'fleet: ancestor commit');
+    expect(await mergeBranch({ repoPath: repo, baseBranch: 'main', branch: ancestorWt.branch })).toEqual({ ok: true });
+    expect(await branchMergedInto({ repoPath: repo, branch: ancestorWt.branch, base: 'main' })).toBe('ancestor');
+
+    // 2) Branch commit was cherry-picked onto an advanced main -> equivalent
+    const equivWt = await create('t-equiv');
+    await writeFile(path.join(equivWt.path, 'equiv.txt'), 'equiv\n');
+    await commitAll(equivWt.path, 'fleet: equiv commit');
+    const equivSha = await checkedGit(equivWt.path, ['rev-parse', 'HEAD']);
+    await writeFile(path.join(repo, 'main-advance.txt'), 'advance\n');
+    await checkedGit(repo, ['add', 'main-advance.txt']);
+    await checkedGit(repo, ['commit', '-m', 'main advances']);
+    await checkedGit(repo, ['cherry-pick', equivSha]);
+    expect(await branchMergedInto({ repoPath: repo, branch: equivWt.branch, base: 'main' })).toBe('equivalent');
+
+    // 3) Branch has a commit not yet in main -> no
+    const unmergedWt = await create('t-unmerged');
+    await writeFile(path.join(unmergedWt.path, 'unmerged.txt'), 'unmerged\n');
+    await commitAll(unmergedWt.path, 'fleet: unmerged commit');
+    expect(await branchMergedInto({ repoPath: repo, branch: unmergedWt.branch, base: 'main' })).toBe('no');
+
+    // 4) Branch was squashed onto main with a slight edit so git cherry still sees '+' -> no
+    const squashWt = await create('t-squash');
+    await writeFile(path.join(squashWt.path, 'squash.txt'), 'line 1\n');
+    await commitAll(squashWt.path, 'fleet: squash part 1');
+    await writeFile(path.join(squashWt.path, 'squash.txt'), 'line 1\nline 2\n');
+    await commitAll(squashWt.path, 'fleet: squash part 2');
+    await writeFile(path.join(repo, 'squash.txt'), 'line 1\nline 2\nslight edit on main\n');
+    await checkedGit(repo, ['add', 'squash.txt']);
+    await checkedGit(repo, ['commit', '-m', 'squash with tweak']);
+    expect(await branchMergedInto({ repoPath: repo, branch: squashWt.branch, base: 'main' })).toBe('no');
+
+    // 5) Missing branch -> missing
+    expect(await branchMergedInto({ repoPath: repo, branch: 'fleet/test/does-not-exist', base: 'main' })).toBe('missing');
   });
 });
 

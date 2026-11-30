@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AgentId } from '../../../shared/types.js';
 import type { DashboardAgent, DashboardTool } from '../../../shared/dashboard.js';
-import type { AgentModel, AgentModelList, ModelRates, RateUnit } from '../../../shared/model-data.js';
+import type { AgentModel, AgentModelList, CalibratedRate, ConversionSource, ModelRates, RateUnit } from '../../../shared/model-data.js';
 import { api } from '../api.js';
 import { ModelRows } from './Dashboard.js';
 import { RATE_UNIT_LABELS, modelTokensLabel } from '../components/ModelPicker.js';
@@ -46,6 +46,56 @@ export function rateView(agent: AgentId, model: AgentModel, unit: RateUnit): Rat
   const per1M = calibrated?.per1M ?? null;
   const deltaPct = manual !== null && per1M !== null && per1M !== 0 ? ((manual - per1M) / per1M) * 100 : null;
   return { manual, calibrated: per1M, enough: calibrated?.enough ?? false, samples: calibrated?.samples ?? 0, deltaPct };
+}
+
+/** Resolve tokens consumed per 1% quota from manual or calibrated rate (per1M = % per 1M tokens). */
+export function tokensPerPctFromRate(
+  manual: number | null,
+  calibrated: CalibratedRate | null | undefined,
+): { tokensPerPct: number; source: ConversionSource; samples: number } | null {
+  if (manual !== null && Number.isFinite(manual) && manual > 0) {
+    return { tokensPerPct: Math.round(1_000_000 / manual), source: 'manual', samples: calibrated?.samples ?? 0 };
+  }
+  if (calibrated && calibrated.samples >= 1) {
+    const resolved =
+      typeof calibrated.tokensPerPct === 'number' && Number.isFinite(calibrated.tokensPerPct) && calibrated.tokensPerPct > 0
+        ? calibrated.tokensPerPct
+        : (typeof calibrated.per1M === 'number' && Number.isFinite(calibrated.per1M) && calibrated.per1M > 0
+          ? Math.round(1_000_000 / calibrated.per1M)
+          : null);
+    if (resolved !== null && resolved > 0) {
+      return { tokensPerPct: resolved, source: calibrated.enough ? 'calibrated' : 'provisional', samples: calibrated.samples };
+    }
+  }
+  return null;
+}
+
+/** Compact token formatting without trailing .0 or .00 zeros. */
+export function formatCompactTokens(tokens: number): string {
+  if (!Number.isFinite(tokens)) return '—';
+  const abs = Math.abs(tokens);
+  if (abs < 1000) return `${Math.round(tokens)}`;
+  if (abs < 1_000_000) return `${+(tokens / 1000).toFixed(1)}k`;
+  return `${+(tokens / 1_000_000).toFixed(2)}M`;
+}
+
+const CONVERSION_BADGES: Record<ConversionSource, { en: string; vi: string }> = {
+  manual: { en: 'Manual', vi: 'Nhập tay' },
+  calibrated: { en: 'Calibrated', vi: 'Ổn định' },
+  provisional: { en: 'Provisional', vi: 'Tạm tính' },
+};
+
+/** Format 1% -> token conversion readout and source badge. */
+export function formatRateConversion(
+  info: { tokensPerPct: number; source: ConversionSource } | null,
+  lang: 'en' | 'vi' = 'vi',
+): { rateText: string; badgeText: string; source: ConversionSource } | null {
+  if (!info || !Number.isFinite(info.tokensPerPct) || info.tokensPerPct <= 0) return null;
+  return {
+    rateText: `1% ≈ ${formatCompactTokens(info.tokensPerPct)} tok`,
+    badgeText: CONVERSION_BADGES[info.source][lang],
+    source: info.source,
+  };
 }
 
 /** Single write path for pin/hide/rate changes; the component uses it and the tests fake the client. */
@@ -167,7 +217,7 @@ export function ModelManager({ agent, tool }: ModelManagerProps) {
           {filters.map((item) => <button type="button" key={item.id} className="chip model-filter" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}</button>)}
         </div>
         <label className="model-search"><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm model..." aria-label="Tìm model quản lý" /></label>
-        <button type="button" className="text-button model-refresh" onClick={() => void load(true)} disabled={loading}>{loading ? 'Đang tải...' : 'Làm mới danh sách'}</button>
+        <button type="button" className="text-button model-refresh" onClick={() => void load(true)} disabled={loading}>{loading ? 'Đang tải…' : 'Làm mới danh sách'}</button>
       </div>
       {error && <p className="model-error" role="alert">{error}</p>}
       <div className="model-manager-list">
@@ -183,11 +233,20 @@ export function ModelManager({ agent, tool }: ModelManagerProps) {
                 <div className="model-row-units">
                   {units.map((unit) => {
                     const view = rateView(agent, model, unit);
+                    const calibratedRate = model.calibrated.find((rate) => rate.unit === unit) ?? null;
+                    const conv = unit === 'pct5h' || unit === 'pctWeek'
+                      ? formatRateConversion(tokensPerPctFromRate(view.manual, calibratedRate), 'vi')
+                      : null;
                     return (
                       <div className="model-unit" key={unit}>
                         <RateInput model={model} unit={unit} onCommit={(value) => setRate(model, unit, value)} />
                         <span className="model-calibrated">{formatNumber(view.calibrated)}{view.samples > 0 && <span className="model-samples">{view.samples} mẫu</span>}{!view.enough && <span className="model-samples">Chưa đủ mẫu</span>}</span>
                         <span className="model-delta" title={`Chênh lệch ${RATE_UNIT_LABELS[unit]}`}>{formatDelta(view.deltaPct)}</span>
+                        {conv && (
+                          <span className="model-pct-conv">
+                            {conv.rateText} <span className={`model-conv-tag is-${conv.source}`}>{conv.badgeText}</span>
+                          </span>
+                        )}
                       </div>
                     );
                   })}
@@ -200,7 +259,7 @@ export function ModelManager({ agent, tool }: ModelManagerProps) {
             </div>
           ))}
         </div>
-        {rows.length === 0 && <p className="model-empty">{loading ? 'Đang tải model...' : 'Chưa có model để hiển thị.'}</p>}
+        {rows.length === 0 && <p className="model-empty">{loading ? 'Đang tải model…' : 'Chưa có model để hiển thị.'}</p>}
       </div>
       <ModelRows tool={tool} limit={1000} />
     </div>

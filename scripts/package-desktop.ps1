@@ -21,6 +21,14 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
   & node scripts/package-desktop.mjs $publishPath $outputPath
   if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+  $agyMgrProj = Join-Path $workspacePath 'tools\AgyAccountManager\AgyAccountManager.csproj'
+  if (Test-Path -LiteralPath $agyMgrProj) {
+    & (Join-Path $PSScriptRoot 'package-agy-manager.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'AgyAccountManager packaging failed' }
+    $agyMgrDist = Join-Path $workspacePath 'dist\AgyAccountManager'
+    Copy-Item -LiteralPath (Join-Path $agyMgrDist 'AgyAccountManager.exe') -Destination $outputPath -Force
+    Copy-Item -LiteralPath (Join-Path $agyMgrDist 'AgyBridge.exe') -Destination $outputPath -Force
+  }
   if (!$SkipArchive) {
     $version = (Get-Content -LiteralPath (Join-Path $workspacePath 'package.json') -Raw | ConvertFrom-Json).version
     if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') { throw 'Invalid package version' }

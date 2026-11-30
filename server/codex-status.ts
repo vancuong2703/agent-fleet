@@ -5,8 +5,21 @@ import type { QuotaWindow } from '../shared/dashboard.js';
 const command = 'codex app-server account/rateLimits/read';
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
+export interface CodexQuotaResult {
+  windows: QuotaWindow[];
+  credits: number | null;
+  planType: string | null;
+  ordinaryUsageAllowed: boolean | null;
+  rateLimitReachedType: string | null;
+  creditsUnlimited: boolean | null;
+  resetCreditsAvailable: number | null;
+}
+
+const safeToken = (value: unknown, pattern: RegExp): string | null =>
+  typeof value === 'string' && pattern.test(value) && !/eyJ|sk-/i.test(value) ? value : null;
+
 /** Keep quota fields only. The RPC also returns account IDs and opaque reset-credit IDs. */
-export function codexQuotaData(value: unknown): { windows: QuotaWindow[]; credits: number | null } {
+export function codexQuotaData(value: unknown): CodexQuotaResult {
   const result = record(value);
   const buckets = record(result?.rateLimitsByLimitId);
   const entries = buckets && Object.keys(buckets).length ? Object.entries(buckets) : [['codex', result?.rateLimits]];
@@ -24,10 +37,26 @@ export function codexQuotaData(value: unknown): { windows: QuotaWindow[]; credit
       windows.push({ group: id === 'codex' ? 'Codex' : id, window: duration === 300 ? '5h' : 'week', remainingPct: 100 - used, unit: 'percent', resetAt: reset });
     }
   }
-  const credit = record(record(result?.rateLimits)?.credits);
+  const primaryLimits = record(result?.rateLimits);
+  const firstEntryLimits = record(entries[0]?.[1]);
+  const credit = record(primaryLimits?.credits);
   const rawBalance = credit?.balance;
   const balance = typeof rawBalance === 'number' || typeof rawBalance === 'string' && /^\d+(?:\.\d+)?$/.test(rawBalance) ? Number(rawBalance) : NaN;
-  return { windows, credits: Number.isFinite(balance) && balance >= 0 ? balance : null };
+  const planType = safeToken(primaryLimits?.planType ?? firstEntryLimits?.planType, /^[a-z0-9_-]{1,32}$/i);
+  const ordinaryUsageAllowed = typeof result?.ordinaryUsageAllowed === 'boolean' ? result.ordinaryUsageAllowed : null;
+  const rateLimitReachedType = safeToken(primaryLimits?.rateLimitReachedType, /^[a-z0-9_-]{1,64}$/i);
+  const creditsUnlimited = typeof credit?.unlimited === 'boolean' ? credit.unlimited : null;
+  const rawResetCredits = record(result?.rateLimitResetCredits)?.availableCount;
+  const resetCreditsAvailable = typeof rawResetCredits === 'number' && Number.isSafeInteger(rawResetCredits) && rawResetCredits >= 0 ? rawResetCredits : null;
+  return {
+    windows,
+    credits: Number.isFinite(balance) && balance >= 0 ? balance : null,
+    planType,
+    ordinaryUsageAllowed,
+    rateLimitReachedType,
+    creditsUnlimited,
+    resetCreditsAvailable,
+  };
 }
 
 /** Read quota over the documented stdio RPC. No thread, prompt, login or PTY. */

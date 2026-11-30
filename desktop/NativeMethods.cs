@@ -16,6 +16,36 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern SafeFileHandle CreateToolhelp32Snapshot(uint flags, uint processId);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool Process32FirstW(SafeFileHandle snapshot, ref ProcessEntry entry);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool Process32NextW(SafeFileHandle snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool K32GetProcessMemoryInfo(SafeProcessHandle process, out ProcessMemoryCountersEx2 counters, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessMemoryCountersEx2
+    {
+        internal uint cb;
+        internal uint PageFaultCount;
+        internal nuint PeakWorkingSetSize;
+        internal nuint WorkingSetSize;
+        internal nuint QuotaPeakPagedPoolUsage;
+        internal nuint QuotaPagedPoolUsage;
+        internal nuint QuotaPeakNonPagedPoolUsage;
+        internal nuint QuotaNonPagedPoolUsage;
+        internal nuint PagefileUsage;
+        internal nuint PeakPagefileUsage;
+        internal nuint PrivateUsage;
+        internal nuint PrivateWorkingSetSize;
+        internal ulong SharedCommitUsage;
+    }
+
+    internal static bool TryGetPrivateWorkingSet(SafeProcessHandle processHandle, out long bytes)
+    {
+        bytes = 0;
+        if (processHandle.IsInvalid || processHandle.IsClosed) return false;
+        var counters = new ProcessMemoryCountersEx2 { cb = (uint)Marshal.SizeOf<ProcessMemoryCountersEx2>() };
+        if (!K32GetProcessMemoryInfo(processHandle, out counters, counters.cb) || counters.PrivateWorkingSetSize == 0)
+            return false;
+        bytes = (long)counters.PrivateWorkingSetSize;
+        return true;
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct ProcessEntry
     {

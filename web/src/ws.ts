@@ -90,11 +90,31 @@ export function connectBus(handlers: BusHandlers): () => void {
     };
   };
 
+  const onBeforeUnload = (): void => {
+    closed = true;
+    window.clearTimeout(reconnectTimer);
+    try {
+      socket?.close();
+    } catch {
+      // Ignore close errors while unloading.
+    }
+  };
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', onBeforeUnload);
+  }
+
   open();
 
   return () => {
     closed = true;
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    }
     window.clearTimeout(reconnectTimer);
-    socket?.close();
+    try {
+      socket?.close();
+    } catch {
+      // Ignore close errors on cleanup.
+    }
   };
 }

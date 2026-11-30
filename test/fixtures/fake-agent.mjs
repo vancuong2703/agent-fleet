@@ -7,7 +7,7 @@
 // Scenarios: success | fail | hang | spawn-child-hang | quota | slow | raw
 
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 const scenario = process.argv[2] || 'success';
 
@@ -33,8 +33,14 @@ function hangForever() {
 switch (scenario) {
   case 'success': {
     const brief = await readBrief();
-    emit({ type: 'message', text: brief });
-    writeFileSync('fake.txt', 'fake agent completed\n', 'utf8');
+    if (brief.includes('.fleet/probe.json')) {
+      mkdirSync('.fleet', { recursive: true });
+      writeFileSync('.fleet/probe.json', JSON.stringify({ cwd: process.cwd(), node: process.version }), 'utf8');
+      emit({ type: 'message', text: 'probe done' });
+    } else {
+      emit({ type: 'message', text: brief });
+      writeFileSync('fake.txt', 'fake agent completed\n', 'utf8');
+    }
     process.exit(0);
   }
 

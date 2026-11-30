@@ -2,6 +2,11 @@ import type { Task } from '../../../shared/types.js';
 import { statusTone } from '../store.js';
 import { useLanguage } from './language.js';
 
+function formatHourMinute(ts: number): string {
+  const date = new Date(ts);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
 export function Status({ task }: { task: Task }) {
   const { t } = useLanguage();
   let label: string;
@@ -21,6 +26,18 @@ export function Status({ task }: { task: Task }) {
     case 'queued':
       label = t('Queued', 'Đang chờ');
       break;
+    case 'waiting_capacity': {
+      const parts: string[] = [];
+      if (task.capacityRetryCount != null) {
+        parts.push(`${task.capacityRetryCount}/${task.capacityMaxRetries ?? 3}`);
+      }
+      if (task.capacityRetryAt != null) {
+        parts.push(formatHourMinute(task.capacityRetryAt));
+      }
+      const suffix = parts.length ? ` (${parts.join(' · ')})` : '';
+      label = `${t('Waiting capacity', 'Chờ chỗ')}${suffix}`;
+      break;
+    }
     case 'taken_over':
       label = t('Waiting', 'Tiếp quản');
       break;

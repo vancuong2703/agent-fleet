@@ -178,15 +178,15 @@
 @keyframes check-pulse-ring {
   0% {
     opacity: 0.3;
-    box-shadow: 0 0 0 1px var(--accent, #2563eb), 0 0 4px rgba(37, 99, 235, 0.2);
+    box-shadow: 0 0 0 1px var(--accent, #0284c7), 0 0 4px rgba(2, 132, 199, 0.2);
   }
   50% {
     opacity: 0.9;
-    box-shadow: 0 0 0 1.5px var(--accent, #2563eb), 0 0 8px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 0 0 1.5px var(--accent, #0284c7), 0 0 8px rgba(2, 132, 199, 0.35);
   }
   100% {
     opacity: 0.3;
-    box-shadow: 0 0 0 1px var(--accent, #2563eb), 0 0 4px rgba(37, 99, 235, 0.2);
+    box-shadow: 0 0 0 1px var(--accent, #0284c7), 0 0 4px rgba(2, 132, 199, 0.2);
   }
 }
 

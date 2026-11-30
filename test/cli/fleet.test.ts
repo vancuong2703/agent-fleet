@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
@@ -8,8 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ensureServer } from '../../cli/client.js';
-import type { Plan, Run, StoredEvent, Task, TaskResult } from '../../shared/types.js';
+import type { AgyAccountInfo, AgyAccountsRegistryFile } from '../../shared/agy-accounts.js';
+import type { GcEntry, Plan, ProbeResult, Run, StoredEvent, SyncResult, Task, TaskResult } from '../../shared/types.js';
 import type { BenchScore, EvalResponse, TaskReview } from '../../shared/eval.js';
+import type { FleetAgentModelsStatus, FleetStatusResponse } from '../../shared/status.js';
+import { git } from '../../server/git.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
 const bin = fileURLToPath(new URL('../../cli/fleet-bin.cjs', import.meta.url));
@@ -312,6 +315,50 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect((await cli('doctor')).stdout).toContain('opencode');
   });
 
+  test('status and quota commands return live status JSON and formatted human output', async () => {
+    const status = await json<FleetStatusResponse>('status');
+    const apiStatus = await api<FleetStatusResponse>('/api/status');
+    expect(status.agents).toEqual(apiStatus.agents);
+    expect(status.startupCheck).toEqual(apiStatus.startupCheck);
+    expect(status.agents.map((a) => a.agent)).toEqual(expect.arrayContaining(['codex', 'qodercli', 'agy', 'opencode', 'dsh']));
+    expect(status).toMatchObject({
+      generatedAt: expect.any(Number),
+      startupCheck: expect.objectContaining({ state: expect.any(String) }),
+      session: expect.objectContaining({
+        startedAt: apiStatus.session.startedAt,
+        runCount: expect.any(Number),
+        activeRunCount: expect.any(Number),
+        uptimeMs: expect.any(Number),
+      }),
+    });
+
+    const human = await cli('status');
+    expect(human.code, human.stderr).toBe(0);
+    expect(human.stdout).toContain('Session:');
+    for (const id of ['codex', 'qodercli', 'agy', 'opencode', 'dsh']) {
+      expect(human.stdout).toContain(id);
+    }
+
+    const quotaCodex = await json<FleetStatusResponse>('quota', '--agent', 'codex');
+    const apiCodex = await api<FleetStatusResponse>('/api/status?agent=codex');
+    expect(quotaCodex.agents).toEqual(apiCodex.agents);
+    expect(quotaCodex.agents.map((a) => a.agent)).toEqual(['codex']);
+  });
+
+  test('models command returns model catalog JSON with agent and all filters', async () => {
+    const allAgents = await json<FleetAgentModelsStatus[]>('models');
+    expect(allAgents).toEqual(await api('/api/models'));
+    expect(allAgents.map((entry) => entry.agent)).toEqual(expect.arrayContaining(['codex', 'qodercli', 'agy', 'opencode', 'dsh']));
+
+    const codexAll = await json<FleetAgentModelsStatus[]>('models', '--agent', 'codex', '--all');
+    expect(codexAll).toEqual(await api('/api/models?agent=codex&all=1'));
+    expect(codexAll.map((entry) => entry.agent)).toEqual(['codex']);
+
+    const human = await cli('models', '--agent', 'codex');
+    expect(human.code, human.stderr).toBe(0);
+    expect(human.stdout).toContain('codex');
+  });
+
   test('merge refusal is a nonzero exit with its raw API response', async () => {
     const task = await run();
     await wait(task.id);
@@ -328,6 +375,285 @@ describe('fleet CLI', { timeout: 30_000 }, () => {
     expect(body).toMatchObject({ error: 'not_found', message: expect.stringContaining('missing') });
     expect(response.stdout).toBe(JSON.stringify(body, null, 2) + '\n');
     expect((await cli('result', 'missing')).stderr).toContain('missing');
+  });
+
+  test('agy-accounts --json and --agent agy2 / --account shorthand normalization', async () => {
+    const regDir = path.join(dataDir, 'agy-accounts');
+    await mkdir(regDir, { recursive: true });
+    const registry: AgyAccountsRegistryFile = {
+      version: 1,
+      updatedAt: Date.now(),
+      accounts: [{
+        id: 'agy2',
+        label: 'Account 2',
+        windowsUser: 'agy2_synthetic',
+        binPath: process.execPath,
+        targetAgyBin: process.execPath,
+        userCreated: true,
+        agyInstalled: true,
+        enabled: true,
+        createdAt: Date.now(),
+      }],
+    };
+    await writeFile(path.join(regDir, 'accounts.json'), JSON.stringify(registry), 'utf8');
+
+    const accounts = await json<AgyAccountInfo[]>('agy-accounts');
+    expect(accounts.map((a) => ({ id: a.id, isPrimary: a.isPrimary, installed: a.installed }))).toEqual([
+      { id: 'agy', isPrimary: true, installed: false },
+      { id: 'agy2', isPrimary: false, installed: true },
+    ]);
+
+    const humanAccounts = await cli('agy-accounts');
+    expect(humanAccounts.code, humanAccounts.stderr).toBe(0);
+    expect(humanAccounts.stdout).toContain('agy (primary)');
+    expect(humanAccounts.stdout).toContain('agy2');
+
+    const plan = await createPlan();
+    const shorthandTask = await json<Task>('run', '--plan', plan.id, '--agent', 'agy2', '--title', 'AGY2 shorthand', '--brief-text', 'hi agy2');
+    expect(shorthandTask.agent).toBe('agy');
+    expect(shorthandTask.account).toBe('agy2');
+    await cli('wait', shorthandTask.id, '--timeout', '5s');
+
+    const listOutput = await cli('list', '--plan', plan.id);
+    expect(listOutput.code, listOutput.stderr).toBe(0);
+    expect(listOutput.stdout).toContain('agy(agy2)');
+
+    const explicitTask = await json<Task>('run', '--plan', plan.id, '--agent', 'agy', '--account', 'agy2', '--title', 'AGY2 explicit', '--brief-text', 'hi agy2 explicit');
+    expect(explicitTask.agent).toBe('agy');
+    expect(explicitTask.account).toBe('agy2');
+    await cli('wait', explicitTask.id, '--timeout', '5s');
+
+    const badAccount = await cli('run', '--plan', plan.id, '--agent', 'fake', '--account', 'agy2', '--title', 'Bad', '--brief-text', 'x');
+    expect(badAccount.code).toBe(1);
+  });
+
+  test('run, retry and continue forward --no-retry-on-capacity and --retry-on-capacity only when passed', async () => {
+    const requests: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
+    await writeFile(path.join(dataDir, 'token'), 'test-token');
+    const server = createHttpServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk) => chunks.push(chunk));
+      request.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+        requests.push({ method: request.method ?? 'GET', url: request.url ?? '', body });
+        response.setHeader('content-type', 'application/json');
+        if (request.url === '/api/health') {
+          response.end(JSON.stringify({ ok: true, service: 'agent-fleet', instanceId: 'inst-1' }));
+        } else if (request.url === '/api/tasks' && request.method === 'POST') {
+          response.end(JSON.stringify({
+            id: 't-cap1', planId: 'p-1', title: 'Cap', agent: body?.agent ?? 'agy', status: 'queued',
+            branch: 'fleet/p-1/t-cap1', worktreePath: 'C:\\wt\\t-cap1', checkCmd: null, createdAt: 1, finishedAt: null,
+          }));
+        } else if (request.url?.endsWith('/retry') && request.method === 'POST') {
+          response.end(JSON.stringify({
+            id: 'r-2', taskId: 't-cap1', attempt: 2, agent: 'agy', model: null, brief: 'hi', note: body?.note ?? '',
+            status: 'queued', pid: null, exitCode: null, startedAt: null, endedAt: null, durationMs: null,
+            checkPassed: null, inputTokens: null, outputTokens: null, costUsd: null, finalMessage: null,
+            errorCategory: null, sessionId: null, retryOnCapacity: body?.retryOnCapacity,
+          }));
+        } else {
+          response.statusCode = 404;
+          response.end(JSON.stringify({ error: 'not_found', message: 'not found' }));
+        }
+      });
+    });
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+    try {
+      await json('run', '--plan', 'p-1', '--agent', 'agy', '--title', 'Cap', '--brief-text', 'hi', '--no-retry-on-capacity');
+      await json('run', '--plan', 'p-1', '--agent', 'codex', '--title', 'Codex', '--brief-text', 'hi');
+      await json('retry', 't-cap1', '--note', 'try again', '--no-retry-on-capacity');
+      await json('continue', 't-cap1', '--note', 'keep going', '--no-retry-on-capacity');
+      await json('continue', 't-cap1', '--note', 're-enable', '--retry-on-capacity');
+
+      const postCalls = requests.filter((r) => r.method === 'POST');
+      expect(postCalls).toHaveLength(5);
+      expect(postCalls[0]!.body).toMatchObject({ agent: 'agy', retryOnCapacity: false });
+      expect('retryOnCapacity' in postCalls[1]!.body!).toBe(false);
+      expect(postCalls[2]!.body).toMatchObject({ note: 'try again', retryOnCapacity: false });
+      expect(postCalls[3]!.body).toMatchObject({ note: 'keep going', retryOnCapacity: false });
+      expect(postCalls[4]!.body).toMatchObject({ note: 're-enable', retryOnCapacity: true });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  test('result, list and log --follow render waiting_capacity status and follow auto-retry attempts', async () => {
+    const retryAt = new Date(2026, 10, 23, 14, 25, 9).getTime();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const retryDate = new Date(retryAt);
+    const expectedClock = `${pad(retryDate.getHours())}:${pad(retryDate.getMinutes())}:${pad(retryDate.getSeconds())}`;
+
+    let followPolls = 0;
+    const baseTask: Task = {
+      id: 't-cap', planId: 'p-1', title: 'Capacity Task', agent: 'agy', status: 'waiting_capacity',
+      branch: 'fleet/p-1/t-cap', worktreePath: 'C:\\wt\\t-cap', checkCmd: null, createdAt: 1, finishedAt: null,
+      capacityRetryCount: 1, capacityMaxRetries: 3, capacityRetryAt: retryAt, capacityReason: '503 Model capacity exhausted',
+    };
+    const run1: Run = {
+      id: 'r-1', taskId: 't-cap', attempt: 1, agent: 'agy', model: 'gemini-3-pro', brief: 'hi', note: null,
+      status: 'failed', pid: null, exitCode: 1, startedAt: 10, endedAt: 1010, durationMs: 1000,
+      checkPassed: null, inputTokens: 0, outputTokens: 0, costUsd: null, finalMessage: null,
+      errorCategory: 'capacity', sessionId: null,
+    };
+    const run2: Run = {
+      id: 'r-2', taskId: 't-cap', attempt: 2, agent: 'agy', model: 'gemini-3-pro', brief: 'hi', note: 'auto capacity retry',
+      status: 'done', pid: null, exitCode: 0, startedAt: 2000, endedAt: 3000, durationMs: 1000,
+      checkPassed: true, inputTokens: 10, outputTokens: 20, costUsd: null, finalMessage: 'Attempt 2 succeeded',
+      errorCategory: null, sessionId: null,
+    };
+
+    await writeFile(path.join(dataDir, 'token'), 'test-token');
+    const server = createHttpServer((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      const url = request.url ?? '';
+      if (url === '/api/health') {
+        response.end(JSON.stringify({ ok: true, service: 'agent-fleet', instanceId: 'inst-1' }));
+        return;
+      }
+      if (url === '/api/tasks' || url.startsWith('/api/tasks?')) {
+        response.end(JSON.stringify([baseTask]));
+        return;
+      }
+      if (url === '/api/tasks/t-cap') {
+        const transitioned = followPolls >= 2;
+        const currentTask: Task = transitioned ? { ...baseTask, status: 'review', finishedAt: 3000 } : baseTask;
+        const currentRun = transitioned ? run2 : run1;
+        response.end(JSON.stringify({ task: currentTask, run: currentRun, files: [] }));
+        return;
+      }
+      if (url === '/api/tasks/t-cap/runs') {
+        followPolls += 1;
+        const runs = followPolls >= 2 ? [run1, run2] : [run1];
+        response.end(JSON.stringify(runs));
+        return;
+      }
+      if (url.startsWith('/api/runs/r-1/events')) {
+        const isAfter = url.includes('afterSeq=');
+        const evs: StoredEvent[] = isAfter ? [] : [{ runId: 'r-1', seq: 1, ts: 100, event: { kind: 'error', text: '503 capacity', category: 'capacity' } }];
+        response.end(JSON.stringify(evs));
+        return;
+      }
+      if (url.startsWith('/api/runs/r-2/events')) {
+        const afterZero = url.includes('afterSeq=0');
+        const evs: StoredEvent[] = afterZero ? [
+          { runId: 'r-2', seq: 1, ts: 2100, event: { kind: 'message', text: 'Attempt 2 succeeded' } },
+          { runId: 'r-2', seq: 2, ts: 3000, event: { kind: 'status', status: 'done' } },
+        ] : [];
+        response.end(JSON.stringify(evs));
+        return;
+      }
+      response.statusCode = 404;
+      response.end(JSON.stringify({ error: 'not_found', message: 'not found' }));
+    });
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+    try {
+      const listed = await cli('list');
+      expect(listed.code, listed.stderr).toBe(0);
+      expect(listed.stdout).toContain(`Chờ chỗ (1/3 · thử lại ${expectedClock})`);
+      expect(listed.stdout).not.toContain('failed');
+      expect(listed.stdout).not.toContain('error capacity');
+
+      const resultOut = await cli('result', 't-cap');
+      expect(resultOut.code, resultOut.stderr).toBe(0);
+      expect(resultOut.stdout).toContain(`Chờ chỗ (1/3), thử lại lúc ${expectedClock}`);
+      expect(resultOut.stdout).toContain('503 Model capacity exhausted');
+      expect(resultOut.stdout).toContain('fleet log t-cap');
+
+      followPolls = 0;
+      const logFollow = await cli('log', 't-cap', '--follow');
+      expect(logFollow.code, logFollow.stderr).toBe(0);
+      expect(logFollow.stdout).toContain(`Chờ chỗ (1/3, thử lại lúc ${expectedClock}) — 503 Model capacity exhausted`);
+      expect(logFollow.stdout).toContain('--- Attempt 2 ---');
+      expect(logFollow.stdout).toContain('Attempt 2 succeeded');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  test('sync and gc commands dry-run, apply, and reject invalid older durations', async () => {
+    const plan = await createPlan();
+    const t1 = await json<Task>('run', '--plan', plan.id, '--agent', 'fake', '--title', 'Merged branch', '--brief-text', 'one');
+    const t2 = await json<Task>('run', '--plan', plan.id, '--agent', 'fake', '--title', 'Unmerged branch', '--brief-text', 'two');
+    await wait(t1.id);
+    await wait(t2.id);
+
+    await writeFile(path.join(t2.worktreePath, 'unmerged.txt'), 'unmerged\n');
+    expect((await git(t2.worktreePath, ['add', '-A'])).code).toBe(0);
+    expect((await git(t2.worktreePath, ['commit', '-m', 'unmerged work'])).code).toBe(0);
+    expect((await git(repo, ['merge', '--ff-only', t1.branch])).code).toBe(0);
+
+    const syncDry = await cli('sync', '--plan', plan.id);
+    expect(syncDry.code, syncDry.stderr).toBe(0);
+    expect(syncDry.stdout).toContain(`${t1.id}  ancestor  would mark`);
+    expect(syncDry.stdout).toContain(`${t2.id}  no  kept`);
+
+    const syncApplied = await json<SyncResult[]>('sync', '--plan', plan.id, '--apply');
+    expect(syncApplied).toEqual([
+      { taskId: t1.id, branch: t1.branch, verdict: 'ancestor', marked: true },
+      { taskId: t2.id, branch: t2.branch, verdict: 'no', marked: false },
+    ]);
+
+    const badGc = await cli('gc', '--plan', plan.id, '--older', 'invalid');
+    expect(badGc.code).toBe(1);
+    expect(badGc.stderr).toContain('Invalid duration');
+
+    const gcDry = await cli('gc', '--plan', plan.id, '--older', '0m');
+    expect(gcDry.code, gcDry.stderr).toBe(0);
+    expect(gcDry.stdout).toContain(`${t1.id}  would_remove  ${t1.worktreePath}`);
+
+    const gcApplied = await json<GcEntry[]>('gc', '--plan', plan.id, '--older', '0m', '--apply');
+    expect(gcApplied).toEqual([
+      { taskId: t1.id, path: t1.worktreePath, action: 'removed' },
+    ]);
+  });
+
+  test('probe command verifies fake agent', async () => {
+    const humanOk = await cli('probe', '--repo', repo, '--agent', 'fake');
+    expect(humanOk.code, humanOk.stderr).toBe(0);
+    expect(humanOk.stdout).toMatch(/^ok  t-[a-z0-9]+  cwdMatches=true  commandRan=true  checkPassed=true/);
+
+    const jsonOk = await json<ProbeResult>('probe', '--repo', repo, '--agent', 'fake');
+    expect(jsonOk).toMatchObject({
+      ok: true,
+      cwdMatches: true,
+      commandRan: true,
+      checkPassed: true,
+    });
+  });
+
+  test('probe command exits 1 when API returns ok: false', async () => {
+    await writeFile(path.join(dataDir, 'token'), 'test-token');
+    const server = createHttpServer((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      if (request.url === '/api/health') {
+        response.end(JSON.stringify({ ok: true, service: 'agent-fleet', instanceId: 'inst-1' }));
+        return;
+      }
+      if (request.url === '/api/probe' && request.method === 'POST') {
+        const failedProbe: ProbeResult = {
+          taskId: 't-probe-fail',
+          ok: false,
+          cwdMatches: false,
+          commandRan: false,
+          checkPassed: false,
+          reportedModel: null,
+          detail: 'probe did not produce .fleet/probe.json',
+        };
+        response.end(JSON.stringify(failedProbe));
+        return;
+      }
+      response.statusCode = 404;
+      response.end(JSON.stringify({ error: 'not_found', message: 'not found' }));
+    });
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+    try {
+      const failed = await cli('probe', '--repo', repo, '--agent', 'fake');
+      expect(failed.code).toBe(1);
+      expect(failed.stdout).toContain('failed  t-probe-fail  cwdMatches=false  commandRan=false  checkPassed=false');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
   });
 
   test('run requires exactly one brief source and invalid durations fail', async () => {

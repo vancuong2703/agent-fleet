@@ -1,6 +1,6 @@
 {
   "name": "agent-fleet",
-  "version": "2.7.46",
+  "version": "2.7.77",
   "description": "Lightweight Windows workspace for local coding agents",
   "scripts": {
     "test": "vitest run",
@@ -11,7 +11,8 @@
     "fleet": "tsx cli/fleet.ts",
     "typecheck": "tsc --noEmit",
     "desktop:build": "powershell -ExecutionPolicy Bypass -File scripts/package-desktop.ps1",
-    "desktop:check": "dotnet build desktop/AgentFleet.csproj -c Release"
+    "desktop:check": "dotnet build desktop/AgentFleet.csproj -c Release",
+    "agy-manager:installer": "powershell -ExecutionPolicy Bypass -File scripts/package-agy-manager-installer.ps1"
   },
   "keywords": [],
   "author": "",

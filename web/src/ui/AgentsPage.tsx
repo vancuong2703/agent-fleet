@@ -62,8 +62,8 @@ export function AgentsPage({ visible = true, cli, tasks, onDetails, onTask }: Ag
     setFocusedCardId(null);
   };
 
-  return <div className="wrap agents-page" data-page="agents" onClick={handlePageClick}>
-    <PageHead title="AGENT" accent="CLI" large label={t('Agent CLI', 'Agent CLI')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} actions={<><span className="stamp">{checks.length ? clock(Math.max(...checks)) : '—'}</span><button className={`check-all${cli.checkingAll.active ? ' is-checking' : ''}`} aria-busy={cli.checkingAll.active || undefined} disabled={!tools.length || Boolean(cli.checking) || cli.checkingAll.active} onClick={() => void cli.checkAll()}><svg className="check-pill-beam" aria-hidden="true"><rect pathLength={100} /></svg><span className={cli.checkingAll.active ? 'spin' : ''}><Icon name="refresh" size={16} /></span><span>{cli.checkingAll.active ? `${t('Checking', 'Đang kiểm tra')} ${cli.checkingAll.done}/${cli.checkingAll.total}` : t('Check all', 'Kiểm tra tất cả')}</span></button></>} />
+  return <section className="wrap agents-page" data-page="agents" onClick={handlePageClick}>
+    <PageHead title="AGENT" accent="CLI" large label={t('Agent CLI', 'Agent CLI')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} actions={<><span className="stamp">{checks.length ? clock(Math.max(...checks)) : '—'}</span><button className={`check-all${cli.checkingAll.active ? ' is-checking' : ''}`} aria-busy={cli.checkingAll.active || undefined} aria-label={cli.checkingAll.active ? `${t('Checking', 'Đang kiểm tra')} ${cli.checkingAll.done}/${cli.checkingAll.total}` : t('Check all', 'Kiểm tra tất cả')} disabled={!tools.length || Boolean(cli.checking) || cli.checkingAll.active} onClick={() => void cli.checkAll()}><svg className="check-pill-beam" aria-hidden="true"><rect pathLength={100} /></svg><span className={cli.checkingAll.active ? 'spin' : ''}><Icon name="refresh" size={16} /></span><span>{cli.checkingAll.active ? `${t('Checking', 'Đang kiểm tra')} ${cli.checkingAll.done}/${cli.checkingAll.total}` : t('Check all', 'Kiểm tra tất cả')}</span></button></>} />
     {cli.message && <Notice message={cli.message} error={cli.messageKind === 'error'} onRetry={cli.messageKind === 'error' ? () => void cli.checkAll() : undefined} />}
     {stats.error && <Notice message={stats.error} error onRetry={stats.retry} />}
     <div className="zones">
@@ -160,5 +160,5 @@ export function AgentsPage({ visible = true, cli, tasks, onDetails, onTask }: Ag
       {!cli.snapshot && [0, 1, 2, 3].map(index => <article className="card skeleton-card" key={index}><div /><div /><div /></article>)}
     </div>
     <div className="noterow"><p className="tablenote">{t('Each card is one tool zone. The dot shows the latest quota and key health.', 'Mỗi thẻ là một công cụ. Chấm trạng thái theo lần kiểm tra hạn mức và key gần nhất.')}</p><Legend /></div>
-  </div>;
+  </section>;
 }

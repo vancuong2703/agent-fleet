@@ -2,10 +2,13 @@ import { describe, expect, test, vi } from 'vitest';
 
 import type { AgentModel, ModelRates } from '../../shared/model-data.js';
 import {
+  formatCompactTokens,
+  formatRateConversion,
   rateUnits,
   rateView,
   replaceModel,
   toggleModelPref,
+  tokensPerPctFromRate,
   visibleManagerModels,
 } from '../../web/src/ui/ModelManager.js';
 
@@ -65,5 +68,62 @@ describe('toggleModelPref', () => {
     const client = { patchAgentModel: vi.fn().mockResolvedValue(model('m')) };
     await toggleModelPref(client, 'codex', 'm', { rates: null satisfies ModelRates | null });
     expect(client.patchAgentModel).toHaveBeenCalledWith('codex', 'm', { rates: null });
+  });
+});
+
+describe('tokensPerPctFromRate', () => {
+  test('prefers manual rate over calibrated rate and converts per1M to tokens per 1%', () => {
+    const result = tokensPerPctFromRate(50, { unit: 'pct5h', per1M: 25, samples: 8, enough: true });
+    expect(result).toEqual({ tokensPerPct: 20_000, source: 'manual', samples: 8 });
+  });
+
+  test('returns provisional when calibrated has 1 to 4 samples (enough is false)', () => {
+    const result = tokensPerPctFromRate(null, { unit: 'pct5h', per1M: 40, samples: 3, enough: false });
+    expect(result).toEqual({ tokensPerPct: 25_000, source: 'provisional', samples: 3 });
+  });
+
+  test('uses precomputed tokensPerPct when provided on calibrated rate', () => {
+    const result = tokensPerPctFromRate(null, { unit: 'pctWeek', per1M: 10, tokensPerPct: 120_000, samples: 2, enough: false });
+    expect(result).toEqual({ tokensPerPct: 120_000, source: 'provisional', samples: 2 });
+  });
+
+  test('returns calibrated when enough is true (>= 5 samples)', () => {
+    const result = tokensPerPctFromRate(null, { unit: 'pct5h', per1M: 2, samples: 6, enough: true });
+    expect(result).toEqual({ tokensPerPct: 500_000, source: 'calibrated', samples: 6 });
+  });
+
+  test('returns null when manual is missing and calibrated has 0 samples', () => {
+    expect(tokensPerPctFromRate(null, { unit: 'pct5h', per1M: 10, samples: 0, enough: false })).toBeNull();
+    expect(tokensPerPctFromRate(null, null)).toBeNull();
+    expect(tokensPerPctFromRate(0, undefined)).toBeNull();
+  });
+});
+
+describe('formatCompactTokens & formatRateConversion', () => {
+  test('formats compact tokens across ranges without trailing zeros', () => {
+    expect(formatCompactTokens(850)).toBe('850');
+    expect(formatCompactTokens(20_000)).toBe('20k');
+    expect(formatCompactTokens(25_400)).toBe('25.4k');
+    expect(formatCompactTokens(1_000_000)).toBe('1M');
+    expect(formatCompactTokens(1_500_000)).toBe('1.5M');
+  });
+
+  test('formats conversion text and localized badges for manual, provisional and calibrated', () => {
+    expect(formatRateConversion({ tokensPerPct: 20_000, source: 'manual' }, 'vi')).toEqual({
+      rateText: '1% ≈ 20k tok',
+      badgeText: 'Nhập tay',
+      source: 'manual',
+    });
+    expect(formatRateConversion({ tokensPerPct: 25_000, source: 'provisional' }, 'vi')).toEqual({
+      rateText: '1% ≈ 25k tok',
+      badgeText: 'Tạm tính',
+      source: 'provisional',
+    });
+    expect(formatRateConversion({ tokensPerPct: 500_000, source: 'calibrated' }, 'en')).toEqual({
+      rateText: '1% ≈ 500k tok',
+      badgeText: 'Calibrated',
+      source: 'calibrated',
+    });
+    expect(formatRateConversion(null, 'vi')).toBeNull();
   });
 });

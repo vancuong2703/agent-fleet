@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 vi.mock('../../server/agy-status.js', async () => ({ ...await vi.importActual<typeof import('../../server/agy-status.js')>('../../server/agy-status.js'), agyVersion: vi.fn(async () => '1.5.8'), agyStatusReports: vi.fn() }));
 
 import { agyStatusReports } from '../../server/agy-status.js';
-import { agyQuotaSnapshot, buildQuotaSamples, readCodexRollout } from '../../server/quota-sampler.js';
+import {
+  agyQuotaSnapshot,
+  buildQuotaSamples,
+  clearAgyQuotaCache,
+  mergeCodexBeforeWithRollout,
+  readCodexRollout,
+} from '../../server/quota-sampler.js';
 import type { QuotaSample } from '../../shared/model-data.js';
 
 const fixture = (name: string) => readFileSync(new URL(`../../server/adapters/__fixtures__/codex/${name}`, import.meta.url), 'utf8');
@@ -137,5 +143,56 @@ describe('agyQuotaSnapshot', () => {
 
     await agyQuotaSnapshot(bin, NOW + 61_000);
     expect(agyStatusReports).toHaveBeenCalledTimes(2);
+  });
+
+  test('bypasses the 60s cache when fresh: true', async () => {
+    vi.mocked(agyStatusReports).mockResolvedValue([agyStatus]);
+    clearAgyQuotaCache();
+    const bin = path.join(dir, 'agy-fresh.exe');
+
+    await agyQuotaSnapshot(bin, NOW);
+    await agyQuotaSnapshot(bin, NOW + 5_000, { fresh: true });
+
+    expect(agyStatusReports).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('mergeCodexBeforeWithRollout', () => {
+  test('fills beforeUsedPct from pre-run Codex snapshot for 1-turn runs', () => {
+    const before = {
+      at: NOW - 30_000,
+      windows: [
+        { group: 'Codex', window: '5h' as const, remainingPct: 63, unit: 'percent' as const, resetAt: null },
+        { group: 'Codex', window: 'week' as const, remainingPct: 24, unit: 'percent' as const, resetAt: null },
+      ],
+    };
+    const rollout = [
+      { window: '5h' as const, beforeUsedPct: 40, afterUsedPct: 40, beforeAt: NOW, afterAt: NOW, resetAt: null },
+      { window: 'week' as const, beforeUsedPct: 76, afterUsedPct: 78, beforeAt: NOW - 20_000, afterAt: NOW, resetAt: null },
+    ];
+
+    const merged = mergeCodexBeforeWithRollout(before, rollout);
+
+    expect(merged[0]).toEqual({
+      window: '5h',
+      beforeUsedPct: 37,
+      afterUsedPct: 40,
+      beforeAt: NOW - 30_000,
+      afterAt: NOW,
+      resetAt: null,
+    });
+    expect(merged[0]!.beforeUsedPct).toBeLessThan(merged[0]!.afterUsedPct);
+    expect(merged[1]).toEqual(rollout[1]);
+  });
+
+  test('keeps rollout unchanged when before is null or preUsed exceeds afterUsedPct', () => {
+    const rollout = [
+      { window: '5h' as const, beforeUsedPct: 10, afterUsedPct: 10, beforeAt: NOW, afterAt: NOW, resetAt: null },
+    ];
+    expect(mergeCodexBeforeWithRollout(null, rollout)).toEqual(rollout);
+    expect(mergeCodexBeforeWithRollout({
+      at: NOW - 10_000,
+      windows: [{ group: 'Codex', window: '5h', remainingPct: 80, unit: 'percent', resetAt: null }],
+    }, rollout)).toEqual(rollout);
   });
 });

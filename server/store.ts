@@ -35,6 +35,7 @@ const TASK_COLUMNS = [
   'planId',
   'title',
   'agent',
+  'account',
   'status',
   'branch',
   'worktreePath',
@@ -46,6 +47,10 @@ const TASK_COLUMNS = [
   'depsMode',
   'timeoutMin',
   'actualBranch',
+  'capacityRetryAt',
+  'capacityRetryCount',
+  'capacityMaxRetries',
+  'capacityReason',
 ] as const;
 
 const RUN_COLUMNS = [
@@ -53,6 +58,7 @@ const RUN_COLUMNS = [
   'taskId',
   'attempt',
   'agent',
+  'account',
   'model',
   'reasoningEffort',
   'brief',
@@ -77,6 +83,8 @@ const RUN_COLUMNS = [
   'quotaResetAt',
   'quotaResetText',
   'retryOnQuota',
+  'retryOnCapacity',
+  'baseSessionId',
   'reportedModel',
   'branchWarning',
   'wipCommitted',
@@ -241,9 +249,12 @@ export class Store {
     if (!runColumns.some(column => column.name === 'quotaResetAt')) this.db.exec('ALTER TABLE runs ADD COLUMN quotaResetAt INTEGER');
     if (!runColumns.some(column => column.name === 'quotaResetText')) this.db.exec('ALTER TABLE runs ADD COLUMN quotaResetText TEXT');
     if (!runColumns.some(column => column.name === 'retryOnQuota')) this.db.exec('ALTER TABLE runs ADD COLUMN retryOnQuota INTEGER');
+    if (!runColumns.some(column => column.name === 'retryOnCapacity')) this.db.exec('ALTER TABLE runs ADD COLUMN retryOnCapacity INTEGER');
+    if (!runColumns.some(column => column.name === 'baseSessionId')) this.db.exec('ALTER TABLE runs ADD COLUMN baseSessionId TEXT');
     if (!runColumns.some(column => column.name === 'reportedModel')) this.db.exec('ALTER TABLE runs ADD COLUMN reportedModel TEXT');
     if (!runColumns.some(column => column.name === 'branchWarning')) this.db.exec('ALTER TABLE runs ADD COLUMN branchWarning TEXT');
     if (!runColumns.some(column => column.name === 'wipCommitted')) this.db.exec('ALTER TABLE runs ADD COLUMN wipCommitted INTEGER');
+    if (!runColumns.some(column => column.name === 'account')) this.db.exec('ALTER TABLE runs ADD COLUMN account TEXT');
 
     const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Row[];
     if (!taskColumns.some(column => column.name === 'filesSnapshot')) this.db.exec('ALTER TABLE tasks ADD COLUMN filesSnapshot TEXT');
@@ -251,6 +262,11 @@ export class Store {
     if (!taskColumns.some(column => column.name === 'depsMode')) this.db.exec('ALTER TABLE tasks ADD COLUMN depsMode TEXT');
     if (!taskColumns.some(column => column.name === 'timeoutMin')) this.db.exec('ALTER TABLE tasks ADD COLUMN timeoutMin REAL');
     if (!taskColumns.some(column => column.name === 'actualBranch')) this.db.exec('ALTER TABLE tasks ADD COLUMN actualBranch TEXT');
+    if (!taskColumns.some(column => column.name === 'account')) this.db.exec('ALTER TABLE tasks ADD COLUMN account TEXT');
+    if (!taskColumns.some(column => column.name === 'capacityRetryAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityRetryAt INTEGER');
+    if (!taskColumns.some(column => column.name === 'capacityRetryCount')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityRetryCount INTEGER');
+    if (!taskColumns.some(column => column.name === 'capacityMaxRetries')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityMaxRetries INTEGER');
+    if (!taskColumns.some(column => column.name === 'capacityReason')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityReason TEXT');
 
     const planColumns = this.db.prepare('PRAGMA table_info(plans)').all() as Row[];
     if (!planColumns.some(column => column.name === 'depsMode')) this.db.exec('ALTER TABLE plans ADD COLUMN depsMode TEXT');
@@ -316,11 +332,13 @@ export class Store {
   // ── tasks ────────────────────────────────────────────────────────────────
 
   createTask(t: Omit<Task, 'id' | 'createdAt' | 'finishedAt' | 'status'> & { id?: string }): Task {
+    const account = t.account && t.account !== 'agy' ? t.account : undefined;
     const task: Task = {
       id: t.id ?? newId('t'),
       planId: t.planId,
       title: t.title,
       agent: t.agent,
+      ...(account ? { account } : {}),
       status: 'queued',
       branch: t.branch,
       worktreePath: t.worktreePath,
@@ -367,7 +385,8 @@ export class Store {
   }
 
   updateTask(id: string, patch: Partial<Task>): Task {
-    const entries = patchEntries(patch, TASK_PATCHABLE);
+    const normalized = patch.account === 'agy' ? { ...patch, account: null } : patch;
+    const entries = patchEntries(normalized, TASK_PATCHABLE);
     if (entries.length > 0) {
       const assignments = entries.map(([column]) => `${column} = ?`).join(', ');
       this.db
@@ -386,6 +405,7 @@ export class Store {
       Partial<
         Pick<
           Run,
+          | 'account'
           | 'commandPolicy'
           | 'allowedCommands'
           | 'sessionId'
@@ -396,6 +416,8 @@ export class Store {
           | 'quotaResetAt'
           | 'quotaResetText'
           | 'retryOnQuota'
+          | 'retryOnCapacity'
+          | 'baseSessionId'
           | 'reportedModel'
           | 'branchWarning'
           | 'wipCommitted'
@@ -406,12 +428,14 @@ export class Store {
       .prepare('SELECT MAX(attempt) AS maxAttempt FROM runs WHERE taskId = ?')
       .get(r.taskId) as Row | undefined;
     const attempt = Number(maxRow?.maxAttempt ?? 0) + 1;
+    const account = r.account && r.account !== 'agy' ? r.account : undefined;
 
     const run: Run = {
       id: newId('r'),
       taskId: r.taskId,
       attempt,
       agent: r.agent,
+      ...(account ? { account } : {}),
       model: r.model ?? null,
       reasoningEffort: r.reasoningEffort ?? null,
       brief: r.brief,
@@ -436,6 +460,8 @@ export class Store {
       ...(r.quotaResetAt !== null && r.quotaResetAt !== undefined ? { quotaResetAt: r.quotaResetAt } : {}),
       ...(r.quotaResetText ? { quotaResetText: r.quotaResetText } : {}),
       ...(r.retryOnQuota ? { retryOnQuota: true } : {}),
+      ...(r.retryOnCapacity !== undefined ? { retryOnCapacity: r.retryOnCapacity } : {}),
+      ...(r.baseSessionId !== undefined && r.baseSessionId !== null ? { baseSessionId: r.baseSessionId } : {}),
       ...(r.reportedModel ? { reportedModel: r.reportedModel } : {}),
       ...(r.branchWarning ? { branchWarning: r.branchWarning } : {}),
       ...(r.wipCommitted ? { wipCommitted: true } : {}),
@@ -481,7 +507,8 @@ export class Store {
   }
 
   updateRun(id: string, patch: Partial<Run>): Run {
-    const entries = patchEntries(patch, RUN_PATCHABLE);
+    const normalized = patch.account === 'agy' ? { ...patch, account: null } : patch;
+    const entries = patchEntries(normalized, RUN_PATCHABLE);
     if (entries.length > 0) {
       const assignments = entries.map(([column]) => `${column} = ?`).join(', ');
       this.db
@@ -491,6 +518,54 @@ export class Store {
     const run = this.getRun(id);
     if (!run) throw new Error(`run not found: ${id}`);
     return run;
+  }
+
+  /** Atomically claim one waiting_capacity task when its retry time has arrived. */
+  claimCapacityRetry(taskId: string, now: number): { task: Task; run: Run } | null {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const task = this.getTask(taskId);
+      if (!task || task.status !== 'waiting_capacity') {
+        this.db.exec('ROLLBACK');
+        return null;
+      }
+      if (task.capacityRetryAt === undefined || task.capacityRetryAt === null || task.capacityRetryAt > now) {
+        this.db.exec('ROLLBACK');
+        return null;
+      }
+      const prev = this.latestRun(taskId);
+      if (!prev) {
+        this.db.exec('ROLLBACK');
+        return null;
+      }
+      const run = this.createRun({
+        taskId: prev.taskId,
+        agent: prev.agent,
+        ...(prev.account ? { account: prev.account } : {}),
+        model: prev.model,
+        reasoningEffort: prev.reasoningEffort ?? null,
+        brief: prev.brief,
+        note: prev.note,
+        commandPolicy: prev.agent === 'agy' && prev.commandPolicy === 'ask' ? 'check-only' : prev.commandPolicy,
+        allowedCommands: prev.allowedCommands,
+        ...(prev.allowedReadDirs && prev.allowedReadDirs.length > 0 ? { allowedReadDirs: prev.allowedReadDirs } : {}),
+        sessionId: prev.baseSessionId ?? null,
+        ...(prev.timeoutMin !== undefined ? { timeoutMin: prev.timeoutMin } : {}),
+        ...(prev.retryOnQuota ? { retryOnQuota: true } : {}),
+        ...(prev.retryOnCapacity !== undefined ? { retryOnCapacity: prev.retryOnCapacity } : {}),
+        ...(prev.baseSessionId !== undefined && prev.baseSessionId !== null ? { baseSessionId: prev.baseSessionId } : {}),
+      });
+      const updatedTask = this.updateTask(taskId, {
+        status: 'queued',
+        capacityRetryAt: null,
+        finishedAt: null,
+      });
+      this.db.exec('COMMIT');
+      return { task: updatedTask, run };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   // ── model usage and quota samples ────────────────────────────────────────
@@ -658,7 +733,7 @@ export class Store {
 
   /** Walk history without allocating a whole log file and all its parsed events. */
   *iterateEvents(runId: string): Generator<StoredEvent> {
-    const file = files.log(runId);
+    const file = files.logReadOnly(runId);
     if (!existsSync(file)) return;
     const fd = openSync(file, 'r');
     const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -681,7 +756,7 @@ export class Store {
   }
 
   readEvents(runId: string, o?: { afterSeq?: number; tail?: number }): StoredEvent[] {
-    const logPath = files.log(runId);
+    const logPath = files.logReadOnly(runId);
     if (!existsSync(logPath)) return [];
     // Tail reads (the live UI) only need the end of a possibly large log.
     if (o?.tail !== undefined) return o.tail <= 0 ? [] : readTailEvents(logPath, o.tail, o.afterSeq);
@@ -801,14 +876,21 @@ function toPlan(row: Row): Plan {
 }
 
 function toTask(row: Row): Task {
+  const rawAccount = nullableString(row.account);
+  const account = rawAccount && rawAccount !== 'agy' ? rawAccount : undefined;
   const depsMode = nullableString(row.depsMode) as DepsMode | null;
   const timeoutMin = nullableNumber(row.timeoutMin);
   const actualBranch = nullableString(row.actualBranch);
+  const capacityRetryAt = nullableNumber(row.capacityRetryAt);
+  const capacityRetryCount = nullableNumber(row.capacityRetryCount);
+  const capacityMaxRetries = nullableNumber(row.capacityMaxRetries);
+  const capacityReason = nullableString(row.capacityReason);
   return {
     id: String(row.id),
     planId: String(row.planId),
     title: String(row.title),
     agent: String(row.agent) as Task['agent'],
+    ...(account ? { account } : {}),
     status: String(row.status) as TaskStatus,
     branch: String(row.branch),
     worktreePath: String(row.worktreePath),
@@ -820,15 +902,23 @@ function toTask(row: Row): Task {
     ...(depsMode ? { depsMode } : {}),
     ...(timeoutMin !== null && timeoutMin !== undefined ? { timeoutMin } : {}),
     ...(actualBranch ? { actualBranch } : {}),
+    ...(capacityRetryAt !== null ? { capacityRetryAt } : {}),
+    ...(capacityRetryCount !== null ? { capacityRetryCount } : {}),
+    ...(capacityMaxRetries !== null ? { capacityMaxRetries } : {}),
+    ...(capacityReason !== null ? { capacityReason } : {}),
   };
 }
 
 function toRun(row: Row): Run {
+  const rawAccount = nullableString(row.account);
+  const account = rawAccount && rawAccount !== 'agy' ? rawAccount : undefined;
   const timeoutMin = nullableNumber(row.timeoutMin);
   const allowedReadDirs = parseCommands(row.allowedReadDirs);
   const quotaResetAt = nullableNumber(row.quotaResetAt);
   const quotaResetText = nullableString(row.quotaResetText);
   const retryOnQuota = nullableBoolean(row.retryOnQuota);
+  const retryOnCapacity = nullableBoolean(row.retryOnCapacity);
+  const baseSessionId = nullableString(row.baseSessionId);
   const reportedModel = nullableString(row.reportedModel);
   const branchWarning = nullableString(row.branchWarning);
   const wipCommitted = nullableBoolean(row.wipCommitted);
@@ -837,6 +927,7 @@ function toRun(row: Row): Run {
     taskId: String(row.taskId),
     attempt: Number(row.attempt),
     agent: String(row.agent) as Run['agent'],
+    ...(account ? { account } : {}),
     model: nullableString(row.model),
     reasoningEffort: nullableString(row.reasoningEffort),
     brief: String(row.brief),
@@ -861,6 +952,8 @@ function toRun(row: Row): Run {
     ...(quotaResetAt !== null && quotaResetAt !== undefined ? { quotaResetAt } : {}),
     ...(quotaResetText ? { quotaResetText } : {}),
     ...(retryOnQuota ? { retryOnQuota: true } : {}),
+    ...(retryOnCapacity !== null ? { retryOnCapacity } : {}),
+    ...(baseSessionId !== null ? { baseSessionId } : {}),
     ...(reportedModel ? { reportedModel } : {}),
     ...(branchWarning ? { branchWarning } : {}),
     ...(wipCommitted ? { wipCommitted: true } : {}),

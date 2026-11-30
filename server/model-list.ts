@@ -12,6 +12,7 @@ import { dataDir, files } from './paths.js';
 import { cleanupProcessTree } from './process.js';
 import { Store } from './store.js';
 import { dshChatLaunch } from './dsh-chat.js';
+import { agyModelsCached, isAgyWarmEligible } from './agy-warm-worker.js';
 
 interface ModelList { ids: { id: string; label: string; reasoningLevels?: string[]; reasoningDefault?: string }[]; verified: boolean; fetchedAt: number | null }
 const cache = new Map<string, ModelList>();
@@ -95,22 +96,29 @@ export async function listAgentModels(agent: DashboardAgent, bin: string, opts: 
           finally { store.close(); }
         }
       } else {
-        const launch = agent === 'dsh' ? dshChatLaunch(bin) : { cmd: bin, args: [] };
-        const args = agent === 'dsh' ? [launch.args[0]!, 'models', ...launch.args.slice(1), '--json'] : agent === 'qodercli' ? ['--list-models'] : ['models'];
-        const env = agent === 'opencode' ? opencodeNoMcpEnv() : agent === 'dsh' ? { DSH_CHAT_FLEET: '1' } : undefined;
-        const startedAt = Date.now();
-        let pid: number | undefined;
-        const stdout = await new Promise<string>((resolve, reject) => {
-          if (!bin) { reject(new Error('Missing executable')); return; }
-          const child = execFile(launch.cmd, args, { timeout: agent === 'dsh' ? 50_000 : 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
-            ...(env ? { env: { ...process.env, ...env } } : {}),
-          }, (error, stdout) => {
-            if (error) reject(error); else resolve(String(stdout));
+        let stdout: string;
+        if (agent === 'agy' && isAgyWarmEligible(bin)) {
+          const probe = await agyModelsCached(bin, dataDir(), { forceRefresh: Boolean(opts.refresh), maxAgeMs: CACHE_MS, now });
+          if (!probe.ok) throw new Error(probe.stderr || 'Failed to list AGY models');
+          stdout = probe.stdout;
+        } else {
+          const launch = agent === 'dsh' ? dshChatLaunch(bin) : { cmd: bin, args: [] };
+          const args = agent === 'dsh' ? [launch.args[0]!, 'models', ...launch.args.slice(1), '--json'] : agent === 'qodercli' ? ['--list-models'] : ['models'];
+          const env = agent === 'opencode' ? opencodeNoMcpEnv() : agent === 'dsh' ? { DSH_CHAT_FLEET: '1' } : undefined;
+          const startedAt = Date.now();
+          let pid: number | undefined;
+          stdout = await new Promise<string>((resolve, reject) => {
+            if (!bin) { reject(new Error('Missing executable')); return; }
+            const child = execFile(launch.cmd, args, { timeout: agent === 'dsh' ? 50_000 : 20_000, shell: false, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL',
+              ...(env ? { env: { ...process.env, ...env } } : {}),
+            }, (error, stdout) => {
+              if (error) reject(error); else resolve(String(stdout));
+            });
+            pid = child.pid;
+          }).finally(async () => {
+            if (agent === 'opencode' && pid !== undefined) await cleanupProcessTree(pid, startedAt);
           });
-          pid = child.pid;
-        }).finally(async () => {
-          if (agent === 'opencode' && pid !== undefined) await cleanupProcessTree(pid, startedAt);
-        });
+        }
         if (agent === 'dsh') {
           const result = JSON.parse(stdout) as { items?: { id?: unknown; label?: unknown; reasoningLevels?: unknown; reasoningDefault?: unknown }[]; warning?: unknown };
           if (!Array.isArray(result.items)) throw new Error('Invalid DSH model catalog');

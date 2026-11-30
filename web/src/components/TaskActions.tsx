@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 
+import type { AgyAccountInfo } from '../../../shared/agy-accounts.js';
 import type { CommandPolicy, MergeResult, Run, Task } from '../../../shared/types.js';
 import type { AgentModelList } from '../../../shared/model-data.js';
 import { parseDurationMinutes } from '../../../shared/run-diagnostics.js';
@@ -51,6 +52,8 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
   const [triedAllowDirty, setTriedAllowDirty] = useState(false);
   const [retryTimeout, setRetryTimeout] = useState('');
   const [retryAllowedReadDirs, setRetryAllowedReadDirs] = useState('');
+  const [retryAccount, setRetryAccount] = useState<string>(run?.account ?? task.account ?? 'agy');
+  const [agyAccounts, setAgyAccounts] = useState<AgyAccountInfo[]>([]);
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -74,6 +77,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     setResumeSession(true);
     setRetryModel(run?.model ?? null);
     setRetryEffort(run?.reasoningEffort ?? null);
+    setRetryAccount(run?.account ?? task.account ?? 'agy');
   }, [task.id, run?.id]);
 
   // The retry box reuses the same model picker as the composer; it preselected
@@ -86,6 +90,19 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
       (list) => { if (active) { setRetryModels(list); setRetryModelsError(null); } },
       (cause) => { if (active) setRetryModelsError(cause instanceof Error ? cause.message : String(cause)); },
     ).finally(() => { if (active) setRetryModelsLoading(false); });
+    return () => { active = false; };
+  }, [retryOpen, task.agent]);
+
+  useEffect(() => {
+    if (!retryOpen || task.agent !== 'agy') {
+      setAgyAccounts([]);
+      return;
+    }
+    let active = true;
+    void api.agyAccounts().then(
+      (list) => { if (active && Array.isArray(list)) setAgyAccounts(list); },
+      () => { if (active) setAgyAccounts([]); },
+    );
     return () => { active = false; };
   }, [retryOpen, task.agent]);
 
@@ -201,7 +218,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
     return null;
   })();
 
-  const terminalAvailable = task.status !== 'queued' && task.status !== 'merged' && task.status !== 'discarded';
+  const terminalAvailable = task.status !== 'queued' && task.status !== 'waiting_capacity' && task.status !== 'merged' && task.status !== 'discarded';
   const currentDiff = mergeDiff?.taskId === task.id && mergeDiff.runId === run?.id ? mergeDiff : null;
   const mergeDisabledReason = busy ? 'Đang xử lý thao tác.'
     : currentDiff?.failed ? 'Không đọc được thay đổi, chưa thể Merge.'
@@ -217,7 +234,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
               {task.status === 'running' ? t('Take over terminal', 'Tiếp quản terminal') : t('Open CLI', 'Mở terminal')}
             </button>
           )}
-          {['review', 'done', 'merged', 'failed', 'timeout', 'quota', 'interrupted'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
+          {['review', 'done', 'merged', 'failed', 'timeout', 'quota', 'interrupted', 'waiting_capacity'].includes(task.status) && <button type="button" className="action-btn" disabled={busy} onClick={() => setRetryOpen((open) => !open)}>{task.status === 'merged' ? t('Continue', 'Tiếp tục') : t('Retry', 'Thử lại')}</button>}
           {actions.includes('discard') && <div className="task-overflow">
             <button ref={menuButton} type="button" className="action-btn task-overflow-trigger" aria-label="Thao tác khác" title="Thao tác khác" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={busy}
               onClick={() => setMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMenuOpen(true); } }}>
@@ -303,6 +320,8 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
             }
             const allowed = retryAllowed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
             const allowedReadDirs = retryAllowedReadDirs.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+            const previousAccount = run?.account ?? task.account ?? 'agy';
+            const includeRetryAccount = task.agent === 'agy' && ((retryAccount ?? 'agy') !== previousAccount || retryAccount !== 'agy');
             void invoke(async () => {
               await api.retry(task.id, {
                 note: retryNote,
@@ -311,6 +330,7 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
                 reasoningEffort: retryEffort,
                 ...(parsedTimeout !== undefined ? { timeoutMin: parsedTimeout } : {}),
                 ...(task.agent === 'agy' ? {
+                  ...(includeRetryAccount ? { account: retryAccount === 'agy' ? null : retryAccount } : {}),
                   commandPolicy: retryPolicy,
                   ...(retryPolicy === 'check-only' && allowed.length > 0 ? { allowedCommands: allowed } : {}),
                   ...(allowedReadDirs.length > 0 ? { allowedReadDirs } : {}),
@@ -357,6 +377,32 @@ export function TaskActions({ task, baseBranch, run, terminalHeight, onTerminalH
           )}
           {(task.agent === 'agy' || task.agent === 'dsh') && (
             <div className="command-policy">
+              {task.agent === 'agy' && (agyAccounts.length > 1 || retryAccount !== 'agy') && (() => {
+                const installed = agyAccounts.filter((entry) => entry.installed);
+                const options: Array<{ id: string; label: string }> = installed.length
+                  ? installed.map((entry) => ({ id: entry.id, label: `${entry.id} · ${entry.label}` }))
+                  : [{ id: 'agy', label: 'agy' }];
+                if (!options.some((opt) => opt.id === retryAccount)) {
+                  options.push({ id: retryAccount, label: retryAccount });
+                }
+                return (
+                  <div className="field-card">
+                    <div className="field-card-head">
+                      <label htmlFor="retry-agy-account" className="field-card-label">{t('AGY account', 'Tài khoản AGY')}</label>
+                    </div>
+                    <select
+                      id="retry-agy-account"
+                      aria-label={t('AGY account', 'Tài khoản AGY')}
+                      value={retryAccount}
+                      onChange={(event) => setRetryAccount(event.target.value)}
+                    >
+                      {options.map((opt) => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
               <div className="field-card">
                 <div className="field-card-head">
                   <label htmlFor="retry-policy-select" className="field-card-label">

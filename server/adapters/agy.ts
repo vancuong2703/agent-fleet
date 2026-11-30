@@ -1,4 +1,5 @@
-import type { FleetEvent } from '../../shared/types.js';
+import type { ErrorCategory, FleetEvent } from '../../shared/types.js';
+import { isQuotaErrorText, parseQuotaResetHint } from './codex.js';
 import { defaultFinalMessage, rawEvent, type AgentAdapter, type LineParser } from './types.js';
 import { asNumber, asRecord, asString, detectCli, parseJsonRecord, usageFrom } from './util.js';
 
@@ -11,8 +12,88 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'sed_file',
 ]);
 
+const AGY_ERROR_LINE = /^\s*AGY_ERROR:\s*(.+)$/;
+const BRIDGE_LINE_RE = /\[agy\d*\]|AgyBridge worker error/i;
+const BRIDGE_AUTH_RE = /Mật khẩu đã lưu không khớp|\b(?:1326|1909|1331|1385|1069|1317)\b/i;
+const AUTH_TEXT_RE = /\b(?:401|403)\b|UNAUTHENTICATED|PERMISSION_DENIED/i;
+const QUOTA_STATUS_RE = /\bRESOURCE_EXHAUSTED\b/i;
+const BAD_REQUEST_TEXT_RE = /\b400\b|INVALID_ARGUMENT/i;
+const CAPACITY_CODE_RE = /\bcode\s*503\b/i;
+const CAPACITY_MSG_RE = /no\s+capacity\s+available/i;
+
 function permissionDenied(text: string): boolean {
   return /permission check failed|user denied permission|headless mode cannot prompt|auto-denied/i.test(text);
+}
+
+function buildErrorEvent(category: ErrorCategory, text: string): Extract<FleetEvent, { kind: 'error' }> {
+  if (category !== 'quota') return { kind: 'error', category, text };
+  const hint = parseQuotaResetHint(text);
+  return {
+    kind: 'error',
+    category,
+    text,
+    ...(hint?.resetAt !== undefined ? { resetAt: hint.resetAt } : {}),
+    ...(hint?.resetText !== undefined ? { resetText: hint.resetText } : {}),
+  };
+}
+
+function classifyBridgeCategory(text: string): ErrorCategory | null {
+  const isBridge = BRIDGE_LINE_RE.test(text);
+  if ((isBridge || /Mật khẩu đã lưu không khớp/i.test(text)) && BRIDGE_AUTH_RE.test(text)) {
+    return 'auth';
+  }
+  return isBridge ? 'system' : null;
+}
+
+function isQuotaText(text: string): boolean {
+  return QUOTA_STATUS_RE.test(text) || isQuotaErrorText(text);
+}
+
+function isCapacityText(text: string): boolean {
+  return CAPACITY_CODE_RE.test(text) && CAPACITY_MSG_RE.test(text);
+}
+
+function classifyAgyText(text: string): ErrorCategory {
+  const bridge = classifyBridgeCategory(text);
+  if (bridge) return bridge;
+  if (permissionDenied(text)) return 'permission';
+  if (AUTH_TEXT_RE.test(text)) return 'auth';
+  if (isQuotaText(text)) return 'quota';
+  if (BAD_REQUEST_TEXT_RE.test(text)) return 'agent';
+  if (isCapacityText(text)) return 'capacity';
+  return 'agent';
+}
+
+function classifyFallbackText(text: string): ErrorCategory | null {
+  const bridge = classifyBridgeCategory(text);
+  if (bridge) return bridge;
+  if (permissionDenied(text)) return 'permission';
+  if (AUTH_TEXT_RE.test(text)) return 'auth';
+  if (isQuotaText(text)) return 'quota';
+  if (BAD_REQUEST_TEXT_RE.test(text)) return 'agent';
+  if (isCapacityText(text)) return 'capacity';
+  return null;
+}
+
+function classifyStructuredAgyError(record: Record<string, unknown>, rawLine: string): { category: ErrorCategory; text: string } {
+  const status = asString(record.status);
+  const errorCode = asNumber(record.error_code) ?? asNumber(record.errorCode);
+  const retryable = typeof record.retryable === 'boolean' ? record.retryable : undefined;
+  const shortError = asString(record.short_error) ?? asString(record.message) ?? rawLine;
+
+  let category: ErrorCategory = 'agent';
+  if (errorCode === 401 || errorCode === 403 || status === 'UNAUTHENTICATED' || status === 'PERMISSION_DENIED') {
+    category = 'auth';
+  } else if (permissionDenied(shortError)) {
+    category = 'permission';
+  } else if (errorCode === 429 || status === 'RESOURCE_EXHAUSTED' || isQuotaErrorText(shortError)) {
+    category = 'quota';
+  } else if (errorCode === 400 || status === 'INVALID_ARGUMENT') {
+    category = 'agent';
+  } else if (retryable === true && (errorCode === 503 || status === 'UNAVAILABLE') && (errorCode === undefined || errorCode === 503)) {
+    category = 'capacity';
+  }
+  return { category, text: shortError };
 }
 
 function parameterPath(parameters: Record<string, unknown> | null): string | undefined {
@@ -34,14 +115,47 @@ function parameterPath(parameters: Record<string, unknown> | null): string | und
 function createAgyParser(): LineParser {
   const pendingByStep = new Map<number, string>();
   let emittedMessage = false;
+  let structuredError: { category: ErrorCategory; text: string } | null = null;
 
   return (line, stream): FleetEvent[] => {
+    const agyErrorMatch = AGY_ERROR_LINE.exec(line);
+    if (agyErrorMatch) {
+      const payload = agyErrorMatch[1]!.trim();
+      const parsed = parseJsonRecord(payload);
+      if (parsed) {
+        const classified = classifyStructuredAgyError(parsed, line);
+        structuredError = classified;
+        return [rawEvent(line, stream), buildErrorEvent(classified.category, classified.text)];
+      }
+      const fallbackCategory = classifyFallbackText(payload);
+      if (fallbackCategory) {
+        structuredError ??= { category: fallbackCategory, text: line };
+        return [rawEvent(line, stream), buildErrorEvent(fallbackCategory, line)];
+      }
+      return [rawEvent(line, stream)];
+    }
+
     const record = parseJsonRecord(line);
     if (!record) {
       // Print mode can exit 0 after denying a tool. Keep the original diagnostic
       // and surface the failure instead of hiding it inside collapsed raw logs.
       if (stream === 'stderr' && /^jetski:/.test(line) && permissionDenied(line)) {
-        return [rawEvent(line, stream), { kind: 'error', category: 'permission', text: line }];
+        return [rawEvent(line, stream), { kind: 'warning', code: 'denied_turn_end', text: line }];
+      }
+      if (!structuredError) {
+        const bridge = classifyBridgeCategory(line);
+        if (bridge) {
+          return [rawEvent(line, stream), buildErrorEvent(bridge, line)];
+        }
+        if (AUTH_TEXT_RE.test(line)) {
+          return [rawEvent(line, stream), buildErrorEvent('auth', line)];
+        }
+        if (isQuotaText(line)) {
+          return [rawEvent(line, stream), buildErrorEvent('quota', line)];
+        }
+        if (!BAD_REQUEST_TEXT_RE.test(line) && isCapacityText(line)) {
+          return [rawEvent(line, stream), buildErrorEvent('capacity', line)];
+        }
       }
       return [rawEvent(line, stream)];
     }
@@ -90,7 +204,15 @@ function createAgyParser(): LineParser {
             const error = toolInfo ? asRecord(toolInfo.error) : null;
             const message = error ? asString(error.message) : undefined;
             if (message && permissionDenied(message)) {
-              return [...usageEvents, rawEvent(line, stream), { kind: 'error', category: 'permission', text: message }];
+              // A single denied command must not fail the whole turn: AGY can keep
+              // working with other tools. The runner decides at the end of the run.
+              const params = toolInfo ? asRecord(toolInfo.parameters) : null;
+              const command = params ? asString(params.CommandLine) ?? asString(params.command) : undefined;
+              return [...usageEvents, rawEvent(line, stream), {
+                kind: 'warning', code: 'command_denied',
+                text: command ? `Lệnh bị từ chối (headless không duyệt được): ${command}` : message,
+                ...(command ? { command } : {}),
+              }];
             }
           }
           if (state !== 'DONE') return [...usageEvents, rawEvent(line, stream)];
@@ -102,7 +224,16 @@ function createAgyParser(): LineParser {
           if (path !== undefined && WRITE_TOOLS.has(toolName)) {
             return [...usageEvents, { kind: 'file_edit', path }];
           }
-          const detail = path ?? (parameters ? asString(parameters.CommandLine) ?? asString(parameters.command) : undefined);
+          const commandLine = parameters ? asString(parameters.CommandLine) ?? asString(parameters.command) : undefined;
+          const output = toolInfo ? asString(toolInfo.output) : undefined;
+          if (commandLine !== undefined && output !== undefined) {
+            const exit = /Command exited with code (-?\d+)/.exec(output);
+            return [...usageEvents, {
+              kind: 'command', cmd: commandLine, output: output.slice(0, 20_000),
+              ...(exit ? { exitCode: Number(exit[1]) } : {}),
+            }];
+          }
+          const detail = path ?? commandLine;
           return [...usageEvents, detail === undefined
             ? { kind: 'tool', name: toolName }
             : { kind: 'tool', name: toolName, detail }];
@@ -144,7 +275,8 @@ function createAgyParser(): LineParser {
             const error = asRecord(result.error);
             const message = (error ? asString(error.message) : undefined)
               ?? asString(result.error) ?? response ?? `AGY ended with status ${status}`;
-            events.push({ kind: 'error', category: permissionDenied(message) ? 'permission' : 'agent', text: message });
+            const category = structuredError?.category ?? classifyAgyText(message);
+            events.push(buildErrorEvent(category, message));
           }
         }
         return events.length > 0 ? events : [rawEvent(line, stream)];

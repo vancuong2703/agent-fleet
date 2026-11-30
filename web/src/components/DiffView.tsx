@@ -501,11 +501,11 @@ export function DiffView({ files, patch, error, taskId, worktreePath, loading = 
                 >
                   <div className="diff-body" id={bodyId}>
                     {section === null ? (
-                      <div className="placeholder" onClick={() => toggleFile(file.path)} style={{ cursor: 'pointer' }}>
+                      <button type="button" className="placeholder" onClick={() => toggleFile(file.path)}>
                         {!hasPatch && (file.added > 0 || file.removed > 0 || file.binary)
                           ? t('Diff lines are no longer stored after merging or discarding.', 'Nội dung dòng thay đổi không còn lưu sau khi đã gộp hoặc hủy.')
                           : t('No changes for this file.', 'Không có thay đổi cho tệp này.')}
-                      </div>
+                      </button>
                     ) : <DiffLines lines={section.lines} />}
                   </div>
                 </div>

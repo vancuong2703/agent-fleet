@@ -112,6 +112,7 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
         Client.DefaultRequestHeaders.Remove("x-fleet-token");
         Client.DefaultRequestHeaders.Add("x-fleet-token", Token);
         var start = new ProcessStartInfo(runtime) { WorkingDirectory = application, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WindowStyle = ProcessWindowStyle.Hidden };
+        start.ArgumentList.Add("--max-old-space-size=160");
         start.ArgumentList.Add(Path.Combine(application, "server", "main.js"));
         start.Environment["FLEET_DATA_DIR"] = dataDir;
         start.Environment["FLEET_DESKTOP"] = "1";
@@ -135,7 +136,7 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
         {
             if (server.HasExited) { server.WaitForExit(2000); throw new InvalidOperationException($"Server dừng với mã {server.ExitCode}."); }
             // Never send a bearer token to a different process racing for the port.
-            if (!NativeMethods.ListenerOwnedBy(port, server.Id)) { await Task.Delay(100); continue; }
+            if (!NativeMethods.ListenerOwnedBy(port, server.Id)) { await Task.Delay(25); continue; }
             using var attemptTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(500, Math.Max(1, 30_000 - readiness.ElapsedMilliseconds))));
             try
             {
@@ -147,21 +148,29 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
                 }
             }
             catch (HttpRequestException) { } catch (TaskCanceledException) { } catch (JsonException) { }
-            await Task.Delay(250);
+            await Task.Delay(25);
         }
         throw new TimeoutException("Server chưa sẵn sàng sau 30 giây.");
     }
 
+    private async Task<string> GetBoundedStringAsync(string url, CancellationToken cancellationToken)
+    {
+        using var response = await Client.GetAsync(url, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancellationToken);
+    }
+
     internal async Task<int> ActiveTaskCountAsync()
     {
-        using var response = await Client.GetAsync($"{BaseUrl}/api/tasks"); response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+        var tasksBodyTask = GetBoundedStringAsync($"{BaseUrl}/api/tasks", timeout.Token);
+        var dashboardBodyTask = GetBoundedStringAsync($"{BaseUrl}/api/dashboard", timeout.Token);
+        await Task.WhenAll(tasksBodyTask, dashboardBodyTask);
+        using var document = JsonDocument.Parse(await tasksBodyTask);
         var count = document.RootElement.EnumerateArray().Count(task => task.GetProperty("status").GetString() is "running" or "queued" or "taken_over");
         // Dashboard CLIs are interactive sessions, independent of tracked tasks.
         // Closing the host must never silently terminate one of these sessions.
-        using var dashboard = await Client.GetAsync($"{BaseUrl}/api/dashboard");
-        dashboard.EnsureSuccessStatusCode();
-        using var snapshot = JsonDocument.Parse(await dashboard.Content.ReadAsStringAsync());
+        using var snapshot = JsonDocument.Parse(await dashboardBodyTask);
         if (snapshot.RootElement.TryGetProperty("terminalSessions", out var terminals) && terminals.ValueKind == JsonValueKind.Array) count += terminals.GetArrayLength();
         return count;
     }
@@ -180,7 +189,12 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
         var ownedServer = server;
         if (serverStarted && ownedServer is { HasExited: false })
         {
-            try { using var response = await Client.PostAsJsonAsync($"{BaseUrl}/api/shutdown", new { }); await ownedServer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(12)); }
+            try
+            {
+                using var shutdownTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                using var response = await Client.PostAsJsonAsync($"{BaseUrl}/api/shutdown", new { }, shutdownTimeout.Token);
+                await ownedServer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            }
             catch { try { if (!ownedServer.HasExited) ownedServer.Kill(entireProcessTree: true); } catch { } }
         }
         job?.Dispose();

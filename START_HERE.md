@@ -2,8 +2,8 @@
 
 Thư mục dự án: `C:\Qoder\agent-fleet-upgrade`.
 
-**Bản làm việc hiện tại: Agent Fleet Desktop 2.7.46.** Mở
-`dist/AgentFleet-2.7.46/AgentFleet.exe`; xem [ghi chú 2.7.46](docs/releases/2.7.46.md) và
+**Bản làm việc hiện tại: Agent Fleet Desktop 2.7.77.** Mở
+`dist/AgentFleet-2.7.77/AgentFleet.exe` (hoặc cài đặt trình quản lý tài khoản AGY độc lập qua `dist/AntiCliTool-Setup-2.7.75.exe`, hay mở trực tiếp `dist/AgentFleet-2.7.77/AgyAccountManager.exe`); xem [ghi chú 2.7.77](docs/releases/2.7.77.md), [ghi chú 2.7.76](docs/releases/2.7.76.md) và
 [hướng dẫn desktop](desktop/README.md). UI đã xây lại theo toàn bộ bố cục OpenCode;
 mục **Hướng dẫn leader** sao chép kết nối hiện tại và quy trình vào hội thoại.
 Mục tiêu tổng gói <115 MB vẫn **chưa đạt** vì Node và .NET portable.

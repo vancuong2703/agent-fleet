@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { ModelOffer, PlanInfo, Tier } from '../../../shared/dashboard.js';
 import type { CommandProbeResult } from '../../dashboard.js';
 import { AGY_AUTH_REQUIRED } from '../../agy-status.js';
+import { parseAgyJsonEnvelope } from '../../agy-warm-worker.js';
 import { createParseContext, amount, lastMatch, unknown, type ParsedCliStatus, type DashboardEnrichment, type DashboardEnrichmentContext } from './common.js';
 
 export function parseAgyStatus(results: CommandProbeResult[], redact: (text: string) => string): ParsedCliStatus {
@@ -9,16 +10,49 @@ export function parseAgyStatus(results: CommandProbeResult[], redact: (text: str
   const text = stripVTControlCharacters(raw);
   const { quotas } = result;
   let { account, quota, credits } = result;
+  const nonJsonRows: CommandProbeResult[] = [];
+  for (const row of results) {
+    const envelope = parseAgyJsonEnvelope(row.stdout);
+    if (envelope?.kind === 'usage') {
+      for (const bucket of envelope.buckets) {
+        const windowLabel = bucket.window === '5h' ? '5 giờ' : 'Tuần';
+        const quotaRow = { group: bucket.group, window: windowLabel, remaining: bucket.remainingPct, reset: bucket.resetAt };
+        const existing = quotas.findIndex(item => item.group === quotaRow.group && item.window === quotaRow.window);
+        if (existing < 0) quotas.push(quotaRow);
+        else quotas[existing] = quotaRow;
+      }
+      continue;
+    }
+    if (envelope?.kind === 'credits') {
+      if (envelope.remainingCredits !== null) {
+        credits = { remaining: envelope.remainingCredits, unit: 'credits', resetAt: null, source, reason: null };
+      }
+      if (envelope.upgradeUri) add('Nâng cấp gói', redact(envelope.upgradeUri));
+      continue;
+    }
+    nonJsonRows.push(row);
+  }
+
+  const nonJsonText = stripVTControlCharacters(nonJsonRows.map(row => `${row.stdout}\n${row.stderr}`).join('\n'));
   {
     if (text.includes(AGY_AUTH_REQUIRED)) account = { state: 'unauthenticated', label: null, source, reason: AGY_AUTH_REQUIRED };
-    const identity=lastMatch(text,/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})([^\r\n]*)/g)?.[0];
+    else if (/^[ \t]*Account:[ \t]*Đã đăng nhập \(AGY CLI\)/im.test(nonJsonText)) account = { state: 'authenticated', label: 'Đã đăng nhập (AGY CLI)', source, reason: null };
+    const identity=lastMatch(nonJsonText,/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})([^\r\n]*)/g)?.[0];
     if(identity)account={state:'authenticated',label:redact(identity).slice(0,150),source,reason:null};
-    const credit=lastMatch(text,/Remaining[ \t]*(?:AI[ \t]*)?Credits(?:[ \t]*:[ \t]*|\t+)([\d,.]+)/gi);
-    if(credit&&Number.isFinite(amount(credit[1]!)))credits={remaining:amount(credit[1]!),unit:'credits',resetAt:null,source,reason:null};
-    else if(/AI\s*Credits\s*not\s*enabled/i.test(text))credits=unknown(source,'AI Credits chưa được bật trong tài khoản AGY.');
-    const model=lastMatch(text,/((?:Gemini|Claude|GPT|Qwen|DeepSeek)[^\r\n·]{0,65})\s*·\s*(low|medium|high|max)/g);if(model)add('Model CLI',`${model[1]!.trim()} · ${model[2]}`);
+    if (credits.remaining === null) {
+      const credit=lastMatch(nonJsonText,/Remaining[ \t]*(?:AI[ \t]*)?Credits(?:[ \t]*:[ \t]*|\t+)([\d,.]+)/gi);
+      if(credit&&Number.isFinite(amount(credit[1]!)))credits={remaining:amount(credit[1]!),unit:'credits',resetAt:null,source,reason:null};
+      else if(/AI\s*Credits\s*not\s*enabled/i.test(nonJsonText))credits=unknown(source,'AI Credits chưa được bật trong tài khoản AGY.');
+    }
+    const model=lastMatch(nonJsonText,/((?:Gemini|Claude|GPT|Qwen|DeepSeek)[^\r\n·]{0,65})\s*·\s*(low|medium|high|xhigh|max)/gi);
+    if(model){
+      const id=model[1]!.trim();
+      const effort=model[2]!.toLowerCase();
+      add('Model CLI',`${id} · ${effort}`);
+      result.currentModel={id,label:id,effort};
+    }
     let group = '';
-    const lines = text.split(/\r?\n/);
+    const lines = nonJsonText.split(/\r?\n/);
     for (let index=0;index<lines.length;index++) {
       const line=lines[index]!.trim();
       // Print mode in 1.5.8 returns one TSV row per bucket, unlike the TUI below.
@@ -59,15 +93,25 @@ export function parseAgyStatus(results: CommandProbeResult[], redact: (text: str
     const selectedGroup=/Argon/i.test(model?.[1]??'')?'GEMINI 4 ARGON':/Claude|GPT/i.test(model?.[1]??'')?'CLAUDE AND GPT MODELS':/Gemini/i.test(model?.[1]??'')?'GEMINI MODELS':null;
     const primary=quotas.find(item=>item.group===selectedGroup&&item.window==='Tuần');
     if(primary)quota={remaining:primary.remaining,unit:'percent',resetAt:primary.reset,source,reason:null};
+    if (quota.remaining === null && quotas.length > 0) {
+      const lowest = quotas.reduce((min, item) => item.remaining < min.remaining ? item : min);
+      quota = { remaining: lowest.remaining, unit: 'percent', resetAt: lowest.reset, source, reason: null };
+    }
+    if (quotas.length > 0 && !text.includes(AGY_AUTH_REQUIRED) && (!account || account.state === 'unknown')) {
+      account = { state: 'authenticated', label: 'Đã đăng nhập (AGY CLI)', source, reason: null };
+    }
+    const upgrade = lastMatch(nonJsonText, /^[ \t]*Upgrade\t(https?:\/\/[^\s]+)/gim);
+    if (upgrade) add('Nâng cấp gói', redact(upgrade[1]!));
   }
   result.quotaWindows = quotas.map(row => ({ group: row.group, window: row.window === '5 giờ' ? '5h' : 'week', remainingPct: row.remaining, unit: 'percent', resetAt: row.reset }));
-  result.plan = explicitPlan(text, source, redact);
+  result.plan = explicitPlan(nonJsonText, source, redact);
   return { ...result, account, quota, credits };
 }
 
 function explicitPlan(text: string, source: string, redact: (text: string) => string): PlanInfo {
   // Match account/subscription headers only. Explanatory quota prose mentions Pro/Ultra too.
   const header = lastMatch(text, /^[ \t]*(?:Plan|Subscription|Account plan)[ \t]*:[ \t]*([^\r\n]+)/gim)?.[1]
+    ?? lastMatch(text, /^[ \t]*(?:Plan|Subscription|Account plan|Tier)\t([^\r\n]+)/gim)?.[1]
     ?? lastMatch(text, /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}[ \t]+\(([^\r\n)]+)\)/g)?.[1];
   const name = header ? redact(header.trim()).slice(0, 100) : 'Chưa rõ gói';
   let tier: Tier = 'unknown';

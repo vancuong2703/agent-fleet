@@ -7,9 +7,11 @@ import {
   costCoverage,
   coverageLabel,
   dailyBarMax,
+  formatFullDay,
   formatMoney,
   formatUsd,
   formatVnd,
+  hasDayActivity,
   hasUsageEntries,
   parseVndRate,
   readStoredRate,
@@ -165,5 +167,22 @@ describe('reportForWindow never shows a stale range', () => {
     expect(reportForWindow(report({ days: 7 }), 7)?.days).toBe(7);
     expect(reportForWindow(report({ days: 7 }), 30)).toBeNull();
     expect(reportForWindow(null, 30)).toBeNull();
+  });
+});
+
+describe('formatFullDay and hasDayActivity', () => {
+  test('formatFullDay formats ISO calendar days as DD/MM/YYYY and preserves invalid strings', () => {
+    expect(formatFullDay('2026-11-13')).toBe('13/11/2026');
+    expect(formatFullDay('2026-01-05')).toBe('05/01/2026');
+    expect(formatFullDay('bad')).toBe('bad');
+  });
+
+  test('hasDayActivity detects runs or any finite token field while excluding empty days', () => {
+    expect(hasDayActivity(day())).toBe(true);
+    expect(hasDayActivity(day({ runs: 1, tokens: { input: null, cached: null, output: null, total: null } }))).toBe(true);
+    expect(hasDayActivity(day({ runs: 0, tokens: { input: 0, cached: null, output: null, total: null } }))).toBe(true);
+    expect(hasDayActivity(day({ runs: 0, tokens: { input: null, cached: 50, output: null, total: null } }))).toBe(true);
+    expect(hasDayActivity(day({ runs: 0, tokens: { input: null, cached: null, output: 10, total: null } }))).toBe(true);
+    expect(hasDayActivity(day({ runs: 0, tokens: { input: null, cached: null, output: null, total: null } }))).toBe(false);
   });
 });

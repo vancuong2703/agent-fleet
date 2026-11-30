@@ -3,7 +3,7 @@ import type { TaskFileCount } from '../../../shared/file-counts.js';
 import { progressOf } from '../stuck.js';
 
 /** Status strip order, kept from the old Jobs-today panel. */
-export const SEGMENT_STATUSES: readonly TaskStatus[] = ['running', 'review', 'done', 'queued', 'failed', 'merged', 'interrupted'];
+export const SEGMENT_STATUSES: readonly TaskStatus[] = ['running', 'review', 'done', 'queued', 'waiting_capacity', 'failed', 'merged', 'interrupted'];
 
 export interface TodaySummary {
   total: number;
@@ -39,14 +39,15 @@ export function summarizeToday(tasks: readonly Task[], counts: Record<string, Ta
 }
 
 export function isFinished(task: Task): boolean {
-  return task.finishedAt !== null && task.status !== 'running' && task.status !== 'queued';
+  return task.finishedAt !== null && task.status !== 'running' && task.status !== 'queued' && task.status !== 'waiting_capacity';
 }
 
-/** Running first (oldest assigned first), then queued. */
+/** Running first (oldest assigned first), then queued and waiting capacity. */
 export function activeTasks(tasks: readonly Task[]): Task[] {
+  const rank = (status: TaskStatus): number => status === 'running' ? 0 : status === 'queued' ? 1 : 2;
   return tasks
-    .filter(task => task.status === 'running' || task.status === 'queued')
-    .sort((a, b) => (a.status === b.status ? a.createdAt - b.createdAt : a.status === 'running' ? -1 : 1));
+    .filter(task => task.status === 'running' || task.status === 'queued' || task.status === 'waiting_capacity')
+    .sort((a, b) => rank(a.status) - rank(b.status) || a.createdAt - b.createdAt);
 }
 
 export function recentFinished(tasks: readonly Task[], limit = 6): Task[] {

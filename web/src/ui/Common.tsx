@@ -5,7 +5,7 @@ import type { AgentId } from '../../../shared/types.js';
 import type { AgentStats } from '../api.js';
 import { Icon } from '../components/Icon.js';
 import { useLanguage } from './language.js';
-import { agentNames, clock, duration, known, planLabel, rate, tone, toolHealth } from './model.js';
+import { agentNames, clock, duration, known, planLabel, rate, tierVariant, tone, toolHealth, type TierVariant } from './model.js';
 
 const logoFiles: Record<AgentId, string | null> = { codex: 'codex', qodercli: 'qoder', agy: 'antigravity', opencode: 'opencode', dsh: 'deepseek', fake: null };
 /** Vendors whose mark is not legible on both tile beds ship one file per theme; CSS shows the matching one. */
@@ -22,7 +22,60 @@ export function ClientLogo({ toolId, small = false, fallback }: { toolId: Connec
   if (toolId === 'claude') return <span className={`logo lg-claude${small ? ' xs' : ''}`} aria-hidden="true"><img src="/agents/claude.svg" alt="" draggable={false} /></span>;
   return <>{fallback}</>;
 }
-export function Tier({ check }: { check?: DashboardCheck | null }) { const label = planLabel(check); return label ? <span className={`tier ${check?.plan?.tier}`}>{label}</span> : null; }
+const TIER_OVERRIDE_LABELS = new Map<TierVariant, string>([
+  ['ultra-x20', 'ULTRA X20'],
+  ['ultra-x5', 'ULTRA X5'],
+  ['ultra', 'ULTRA'],
+  ['pro', 'PRO'],
+  ['plus', 'PLUS'],
+  ['team', 'TEAM'],
+  ['trial', 'TRIAL'],
+  ['free', 'FREE'],
+  ['byok', 'BYOK'],
+]);
+function TierIcon({ variant }: { variant: TierVariant }) {
+  if (variant === 'ultra' || variant === 'ultra-x5' || variant === 'ultra-x20') {
+    return (
+      <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true" className="tier-ic">
+        <path d="M6 0.8L7.35 4.65L11.2 6L7.35 7.35L6 11.2L4.65 7.35L0.8 6L4.65 4.65Z" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (variant === 'pro') {
+    return (
+      <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true" className="tier-ic">
+        <path d="M6 1.2L10.5 6L6 10.8L1.5 6Z" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (variant === 'plus' || variant === 'team') {
+    return (
+      <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true" className="tier-ic">
+        <path d="M6 1.8V10.2M1.8 6H10.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return null;
+}
+export function Tier({ check, tier }: { check?: DashboardCheck | null; tier?: string | null }) {
+  let variant = tierVariant(check);
+  let label = planLabel(check);
+  if ((!variant || !label) && tier) {
+    const normalized = tier.trim().toLowerCase() as TierVariant;
+    const mappedLabel = TIER_OVERRIDE_LABELS.get(normalized);
+    if (mappedLabel) {
+      variant = normalized;
+      label = mappedLabel;
+    }
+  }
+  if (!variant || !label) return null;
+  return (
+    <span className={`tier ${variant}`} data-tier={variant}>
+      <TierIcon variant={variant} />
+      <span>{label}</span>
+    </span>
+  );
+}
 export function AgentHeader({ tool }: { tool: DashboardTool }) {
   const { t } = useLanguage(); const health = toolHealth(tool);
   const status = !tool.lastCheck ? t('Not checked', 'Chưa kiểm tra') : tool.lastCheck.status === 'ready' ? health === 'warn' ? t('Warning: low quota or exhausted key', 'Cảnh báo: hạn mức thấp hoặc key cạn') : t('Ready', 'Sẵn sàng') : tool.lastCheck.status;

@@ -2,10 +2,15 @@ import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { CommandProbeResult } from './dashboard.js';
+import { dataDir } from './paths.js';
+import { AGY_AUTH_REQUIRED, agyVersionCached, checkAgyWarm, isAgyWarmEligible, runAgyConptyPrint } from './agy-warm-worker.js';
 
-export const AGY_AUTH_REQUIRED = 'AGY authentication required. Open AGY and sign in, then check again.';
+export { AGY_AUTH_REQUIRED };
 const AUTH_REQUIRED = /authentication required|waiting for authentication|you are not logged|not logged in|please log in|login required/i;
-export function agyVersion(bin: string): Promise<string> {
+export function agyVersion(bin: string, directory?: string): Promise<string> {
+  if (isAgyWarmEligible(bin)) {
+    return agyVersionCached(bin, directory ?? dataDir());
+  }
   return new Promise(resolve => {
     const child = execFile(bin, ['--version'], { windowsHide: true, shell: false, timeout: 2000, encoding: 'utf8', maxBuffer: 64000 }, (error, stdout) => resolve(error ? '' : String(stdout).trim()));
     child.stdin?.end();
@@ -43,11 +48,29 @@ function report(bin: string, command: '/usage' | '/credits', cwd: string): Promi
   });
 }
 
-export async function agyStatusReports(bin: string, directory: string, version: string, options: { usageOnly?: boolean } = {}): Promise<CommandProbeResult[]> {
+async function runConptyJsonReports(bin: string, cwd: string, usageOnly?: boolean): Promise<CommandProbeResult[]> {
+  const usage = await runAgyConptyPrint(bin, ['-p', '/usage', '--output-format', 'json', '--print-timeout', '5s'], { cwd, cols: 4096, rows: 24 });
+  if (!usage.ok || usageOnly) return [usage];
+  return [usage, await runAgyConptyPrint(bin, ['-p', '/credits', '--output-format', 'json', '--print-timeout', '5s'], { cwd, cols: 4096, rows: 24 })];
+}
+
+export async function agyStatusReports(bin: string, directory: string, version: string, options: { usageOnly?: boolean; highPrecisionJson?: boolean } = {}): Promise<CommandProbeResult[]> {
   if (!supportsAgyReports(version)) return [{ command: 'AGY print status', kind: 'status', ok: false, exitCode: null, stdout: '', stderr: 'Fast AGY reports require CLI 1.5.8 or newer. No interactive terminal was opened.' }];
   const cwd = path.join(directory, 'status-workspaces', 'agy');
   mkdirSync(cwd, { recursive: true });
-  const usage = await report(bin, '/usage', cwd);
-  if (!usage.ok || options.usageOnly) return [usage];
-  return [usage, await report(bin, '/credits', cwd)];
+  if (!isAgyWarmEligible(bin)) {
+    const usage = await report(bin, '/usage', cwd);
+    if (!usage.ok || options.usageOnly) return [usage];
+    return [usage, await report(bin, '/credits', cwd)];
+  }
+  if (options.highPrecisionJson || options.usageOnly) {
+    return runConptyJsonReports(bin, cwd, options.usageOnly);
+  }
+  try {
+    const rows = await checkAgyWarm(bin, directory, { includeCredits: true });
+    if (rows.some(row => row.stderr.includes(AGY_AUTH_REQUIRED)) || rows.every(row => row.ok)) return rows;
+  } catch {
+    // Fall back to ConPTY JSON reports when the warm worker fails unexpectedly.
+  }
+  return runConptyJsonReports(bin, cwd, false);
 }

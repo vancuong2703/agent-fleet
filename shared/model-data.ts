@@ -3,6 +3,26 @@ import type { AgentId } from './types.js';
 export type TokenSource = 'reported' | 'measured';
 export type CreditSource = 'reported' | 'converted';
 export type RateUnit = 'credit' | 'pct5h' | 'pctWeek';
+export type ConversionSource = 'manual' | 'calibrated' | 'provisional';
+export interface QuotaTokenRate {
+  unit: 'pct5h' | 'pctWeek';
+  per1M: number;
+  tokensPerPct: number;
+  samples: number;
+  source: ConversionSource;
+  enough: boolean;
+}
+export interface QuotaWindowEstimate {
+  group: string;
+  window: '5h' | 'week';
+  remainingPct: number | null;
+  resetAt: string | null;
+  model: string | null;
+  tokensPerPct: number | null;
+  estimatedRemainingTokens: number | null;
+  rateSource: ConversionSource | null;
+  samples: number;
+}
 export interface RunModelUsage { runId: string; taskId: string; agent: AgentId; model: string; provider: string | null; day: string;
   inputTokens: number | null; cachedInputTokens: number | null; outputTokens: number | null; reasoningTokens: number | null;
   tokenSource: TokenSource; credits: number | null; billable: boolean | null; creditSource: CreditSource | null; updatedAt: number }
@@ -56,7 +76,14 @@ export interface QuotaSample { id: string; runId: string; agent: AgentId; model:
   beforeUsedPct: number; afterUsedPct: number; deltaPct: number; tokens: number; beforeAt: number; afterAt: number;
   resetAt: number | null; excluded: boolean; reason: string | null }
 export type ModelRates = Partial<Record<RateUnit, number>>;
-export interface CalibratedRate { unit: RateUnit; per1M: number | null; samples: number; enough: boolean }
+export interface CalibratedRate {
+  unit: RateUnit;
+  per1M: number | null;
+  samples: number;
+  enough: boolean;
+  tokensPerPct?: number | null;
+  provisional?: boolean;
+}
 export interface AgentModel { id: string; label: string; pinned: boolean; hidden: boolean; manualRates: ModelRates;
   calibrated: CalibratedRate[]; tokens7d: number | null }
 export interface AgentModelList { agent: AgentId; defaultModel: string | null; verified: boolean; fetchedAt: number | null; models: AgentModel[] }

@@ -1,7 +1,7 @@
 import { Activity, ArrowRight, Ban, ChartNoAxesColumnIncreasing, CircleCheck, CircleDashed, CircleDot, CirclePause, ChevronDown, ChevronRight, CircleX, Clock, Code, Copy, Download, File, Folder, GitCompareArrows, GitMerge, Hand, Info, LayoutDashboard, ListChecks, LoaderCircle, Maximize2, Minimize2, Monitor, Moon, PanelRight, Plus, RefreshCw, Search, SquareTerminal, Sun, Timer, TriangleAlert, User, X, type LucideIcon } from 'lucide-react';
 import type { AgentId } from '../../../shared/types.js';
 export type IconName = 'plus' | 'search' | 'tasks' | 'chart' | 'folder' | 'copy' | 'sun' | 'moon' | 'system' | 'terminal' | 'arrow' | 'close' | 'download' | 'panel' | 'file' | 'dashboard' | 'user' | 'info' | 'refresh' | 'commands' | 'compare' | 'activity' | 'maximize' | 'minimize' | 'chevron-right' | 'chevron-down' | 'warning'
-  | 'status-queued' | 'status-running' | 'status-review' | 'status-done' | 'status-failed' | 'status-timeout' | 'status-interrupted' | 'status-taken-over' | 'status-merged' | 'status-discarded';
+  | 'status-queued' | 'status-waiting-capacity' | 'status-running' | 'status-review' | 'status-done' | 'status-failed' | 'status-timeout' | 'status-interrupted' | 'status-taken-over' | 'status-merged' | 'status-discarded';
 const icons: Record<IconName, LucideIcon> = {
   plus: Plus, search: Search, tasks: ListChecks, chart: ChartNoAxesColumnIncreasing,
   folder: Folder, copy: Copy, sun: Sun, moon: Moon, system: Monitor,
@@ -10,7 +10,7 @@ const icons: Record<IconName, LucideIcon> = {
   refresh: RefreshCw, commands: Code, compare: GitCompareArrows, activity: Activity,
   maximize: Maximize2, minimize: Minimize2, 'chevron-right': ChevronRight, 'chevron-down': ChevronDown, warning: TriangleAlert,
   // Task statuses. Each has a distinct silhouette so colour is never the only signal.
-  'status-queued': CircleDashed, 'status-running': LoaderCircle, 'status-review': CircleDot, 'status-done': CircleCheck,
+  'status-queued': CircleDashed, 'status-waiting-capacity': Clock, 'status-running': LoaderCircle, 'status-review': CircleDot, 'status-done': CircleCheck,
   'status-failed': CircleX, 'status-timeout': Timer, 'status-interrupted': CirclePause,
   'status-taken-over': Hand, 'status-merged': GitMerge, 'status-discarded': Ban,
 };

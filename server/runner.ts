@@ -44,6 +44,18 @@ function startedNetworkStep(event: FleetEvent): string | null {
   return null;
 }
 
+/** How many times Fleet resumes an AGY turn that ended on an auto-denied command. */
+export const MAX_AGY_DENIAL_CONTINUATIONS = 2;
+
+/** Commands AGY's headless allow-list denied, in order, without duplicates. */
+export function deniedCommandsIn(events: readonly FleetEvent[]): string[] {
+  const out: string[] = [];
+  for (const e of events) {
+    if (e.kind === 'warning' && e.code === 'command_denied' && e.command && !out.includes(e.command)) out.push(e.command);
+  }
+  return out;
+}
+
 function sandboxEnvOverrides(cwd: string): Record<string, string> {
   const fleetTmp = path.join(cwd, '.fleet-tmp');
   if (!existsSync(fleetTmp)) return {};
@@ -337,8 +349,15 @@ export async function runAttempt(o: {
       const parse = withMetadata(o.adapter.createParser(), o.adapter.id, { selectedModel: model });
       const meter = o.adapter.id === 'qodercli' ? (await import('./token-meter.js')).createQoderMeter(o.brief) : null;
       result = await execute(spec, (line, stream) => {
+        const parsedLine = parseJsonRecord(line);
         // Qoder's result is a run aggregate, not another per-model delta.
-        const aggregate = o.adapter.id === 'qodercli' && parseJsonRecord(line)?.type === 'result';
+        const aggregate = o.adapter.id === 'qodercli' && parsedLine?.type === 'result';
+        const agyResultSuccess = o.adapter.id === 'agy'
+          && parsedLine?.event === 'result'
+          && typeof parsedLine.result === 'object'
+          && parsedLine.result !== null
+          && !Array.isArray(parsedLine.result)
+          && (parsedLine.result as Record<string, unknown>).status === 'SUCCESS';
         for (const event of parse(line, stream)) {
           if (
             guardModelFallback &&
@@ -361,6 +380,9 @@ export async function runAttempt(o: {
           if (abortedForAutoFallback && attemptIdx < maxAttempts - 1) continue;
           emit(aggregate && event.kind === 'usage' ? { ...event, usageScope: 'cumulative' } : event);
         }
+        if (agyResultSuccess && lastErrorCategory === 'capacity') {
+          lastErrorCategory = null;
+        }
         if (!abortedForAutoFallback && stream === 'stdout' && meter) {
           for (const event of meter(line)) emit(event);
         }
@@ -379,6 +401,45 @@ export async function runAttempt(o: {
         result = { code: 1, error: null };
       }
       break;
+    }
+
+    if (o.adapter.id === 'agy') {
+      // Headless AGY auto-denies commands outside the allow-list and may then end
+      // the turn with no answer. Resume the same conversation so the agent can
+      // finish with file tools and allowed commands instead of failing outright.
+      let roundStart = 0;
+      for (let round = 0; round < MAX_AGY_DENIAL_CONTINUATIONS; round++) {
+        const roundEvents = events.slice(roundStart);
+        const endedOnDenial = roundEvents.some((e) => e.kind === 'warning' && e.code === 'denied_turn_end');
+        const answered = roundEvents.some((e) => e.kind === 'message');
+        if (!endedOnDenial || answered || stopped || systemError || result.error || !outcome.sessionId
+          || (lastErrorCategory !== null && lastErrorCategory !== 'permission')) break;
+        const denied = deniedCommandsIn(roundEvents);
+        emit({
+          kind: 'warning', code: 'denied_continue',
+          text: `AGY dừng lượt vì lệnh bị từ chối${denied.length ? `: ${denied.join(' | ')}` : ''}; Fleet tiếp tục phiên (lần ${round + 1}/${MAX_AGY_DENIAL_CONTINUATIONS}).`,
+        });
+        roundStart = events.length;
+        lastErrorCategory = null;
+        const note = `Fleet: ${denied.length ? `the command(s) ${denied.map((c) => `\`${c}\``).join(', ')} were` : 'a command was'} auto-denied because headless mode cannot approve commands outside the allow-list. Do not retry or rephrase denied commands. Continue the original task using file tools and the allowed commands only, then give your final answer.`;
+        const spec = o.adapter.headless({
+          bin: o.bin, extraArgs: o.extraArgs, brief: note, briefFile, cwd: path.win32.resolve(o.cwd), sessionId: outcome.sessionId,
+        });
+        const parse = withMetadata(o.adapter.createParser(), o.adapter.id, { selectedModel: model });
+        result = await execute(spec, (line, stream) => {
+          for (const event of parse(line, stream)) {
+            // Each resumed process reports its own turn as "cumulative"; per-step deltas already count it.
+            if (event.kind === 'usage' && event.usageScope === 'cumulative') continue;
+            emit(event);
+          }
+        }, undefined, false);
+      }
+      const produced = events.some((e) => e.kind === 'message' || e.kind === 'file_edit');
+      const anyDenied = events.some((e) => e.kind === 'warning' && (e.code === 'command_denied' || e.code === 'denied_turn_end'));
+      if (anyDenied && !produced && lastErrorCategory === null && !stopped && !systemError) {
+        const denied = deniedCommandsIn(events);
+        emit({ kind: 'error', category: 'permission', text: `AGY không tạo được kết quả vì lệnh bị từ chối: ${denied.join(' | ') || '(không rõ lệnh)'}` });
+      }
     }
     clearTimeout(warnTimer);
     settled = true;

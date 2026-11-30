@@ -10,8 +10,11 @@ import type {
   DashboardCommand,
   DashboardSnapshot,
   DashboardTool,
+  QuotaWindow,
+  StartupCheckState,
   TerminalSessionInfo,
 } from '../shared/dashboard.js';
+import type { Bus } from './bus.js';
 import { getAdapter } from './adapters/index.js';
 import { dshCliArgs } from './adapters/dsh.js';
 import { opencodeNoMcpEnv } from './adapters/opencode.js';
@@ -21,9 +24,11 @@ import { cleanupProcessTree } from './process.js';
 import type { PtySession, PtyTarget } from './pty.js';
 import { FleetError } from './service.js';
 import { terminalStatus } from './terminal-status.js';
-import { agyStatusReports } from './agy-status.js';
+import { agyStatusReports, agyVersion } from './agy-status.js';
+import { agyModelsCached, isAgyWarmEligible } from './agy-warm-worker.js';
 import { codexStatus } from './codex-status.js';
 import { parseCliStatus, enrichDashboardStatus } from './dashboard-status.js';
+import { checkSecondaryAgyAccount, ensureAgyDirectoriesAcl, readAgyAccountsRegistry, resolveAgyAccount } from './agy-accounts.js';
 import type { Store } from './store.js';
 
 export const DASHBOARD_AGENTS: readonly DashboardAgent[] = ['codex', 'qodercli', 'agy', 'opencode', 'dsh'];
@@ -72,9 +77,20 @@ export interface DashboardOptions {
   directory?: string;
   /** Reuse a terminal manager (e.g. to clean sessions by task from the integrator). */
   terminals?: DashboardTerminals;
+  bus?: Bus;
+  refreshModels?: (agent: DashboardAgent, bin: string) => Promise<unknown>;
+  onCheck?: (agent: DashboardAgent, check: DashboardCheck) => void;
   maxSessions?: number;
   unclaimedTtlMs?: number;
   reconnectGraceMs?: number;
+}
+
+export interface DashboardController extends DashboardTerminals {
+  performCheck(agent: DashboardAgent): Promise<DashboardCheck>;
+  runStartupCheck(): Promise<StartupCheckState>;
+  updateQuotaWindows(agent: 'codex' | 'agy', windows: QuotaWindow[], checkedAt: number): void;
+  snapshot(): DashboardSnapshot;
+  getStartupCheck(): StartupCheckState;
 }
 
 export interface DashboardRouteOptions {
@@ -208,6 +224,18 @@ async function runCommand(bin: string, spec: ProbeSpec, env?: Record<string, str
 }
 
 export const defaultDashboardProbe: DashboardProbe = async (agent, bin) => {
+  if (agent === 'agy' && isAgyWarmEligible(bin)) {
+    const version = await agyVersion(bin, dataDir());
+    const versionProbe: CommandProbeResult = {
+      command: `${path.basename(bin)} --version`,
+      kind: 'version',
+      ok: Boolean(version),
+      exitCode: version ? 0 : null,
+      stdout: version,
+      stderr: version ? '' : 'AGY version unavailable.',
+    };
+    return [versionProbe, ...await agyStatusReports(bin, dataDir(), version)];
+  }
   // dsh runs its bundled CLI through the Electron exe as Node; only the version probe is free.
   const specs: ProbeSpec[] = agent === 'dsh' ? [{ args: [...dshCliArgs(bin), '-V'], kind: 'version' }] : PROBE_SPECS[agent];
   const env = agent === 'dsh' ? { ELECTRON_RUN_AS_NODE: '1' } : agent === 'opencode' ? opencodeNoMcpEnv() : undefined;
@@ -305,6 +333,7 @@ function parseCachedCheck(value: unknown): DashboardCheck | null {
 interface TerminalRecord {
   id: string;
   agent: DashboardAgent;
+  account?: string | null;
   title: string;
   cwd: string;
   source: TerminalSessionInfo['source'];
@@ -360,13 +389,28 @@ export class DashboardTerminals {
     return record ? this.info(record) : undefined;
   }
 
-  async create(input: { agent: DashboardAgent; planId?: string; taskId?: string }): Promise<TerminalSessionInfo> {
+  async create(input: { agent: DashboardAgent; account?: string | null; planId?: string; taskId?: string }): Promise<TerminalSessionInfo> {
     if (this.records.size >= this.options.maxSessions) {
       throw new FleetError('conflict', `Đã đủ ${this.options.maxSessions} phiên terminal đang mở.`);
     }
+    if (input.account != null && input.agent !== 'agy') {
+      throw new FleetError('bad_request', 'Account selection is supported for AGY only');
+    }
     const target = this.resolve(input);
     const cfg = this.options.config();
-    const bin = cfg.agents[input.agent]?.bin ?? null;
+    let bin = cfg.agents[input.agent]?.bin ?? null;
+    let effectiveAccount: string | undefined;
+    let title = target.title;
+    if (input.agent === 'agy') {
+      const requestedAccount = input.account !== undefined ? input.account : target.taskAccount;
+      const resolved = resolveAgyAccount(requestedAccount, cfg);
+      bin = resolved.bin;
+      if (!resolved.isPrimary) {
+        effectiveAccount = resolved.id;
+        title = `${title} · ${resolved.id}`;
+      }
+      await ensureAgyDirectoriesAcl(resolved.windowsUser, [target.cwd]);
+    }
     if (!bin || !existsSync(bin)) {
       throw new FleetError('agent_unavailable', `Agent ${input.agent} chưa có executable.`);
     }
@@ -374,7 +418,8 @@ export class DashboardTerminals {
     const ptyTarget: PtyTarget = { cmd: spec.cmd, args: spec.args, cwd: target.cwd };
     const id = terminalId();
     const record: TerminalRecord = {
-      id, agent: input.agent, title: clampTitle(target.title), cwd: target.cwd, source: target.source,
+      id, agent: input.agent, ...(effectiveAccount ? { account: effectiveAccount } : {}),
+      title: clampTitle(title), cwd: target.cwd, source: target.source,
       planId: target.planId, taskId: target.taskId, createdAt: this.options.now(), connected: false,
       claimed: false, connections: 0, reconnectGraceMs: this.options.reconnectGraceMs,
       session: null, offExit: null, ttlTimer: null, graceTimer: null,
@@ -438,7 +483,7 @@ export class DashboardTerminals {
     await Promise.all([...this.records.keys()].map((id) => this.close(id)));
   }
 
-  private resolve(input: { agent: DashboardAgent; planId?: string; taskId?: string }): { cwd: string; source: TerminalSessionInfo['source']; planId: string | null; taskId: string | null; title: string } {
+  private resolve(input: { agent: DashboardAgent; planId?: string; taskId?: string }): { cwd: string; source: TerminalSessionInfo['source']; planId: string | null; taskId: string | null; title: string; taskAccount?: string | null } {
     if (input.taskId !== undefined) {
       const task = this.options.store.getTask(input.taskId);
       if (!task) throw new FleetError('not_found', `Task not found: ${input.taskId}`);
@@ -449,7 +494,14 @@ export class DashboardTerminals {
         throw new FleetError('conflict', `Task ${task.id} đang chạy; không mở terminal trùng agent.`);
       }
       if (!existsSync(task.worktreePath)) throw new FleetError('conflict', `Worktree của task ${task.id} không còn tồn tại.`);
-      return { cwd: task.worktreePath, source: 'task', planId: task.planId, taskId: task.id, title: `${AGENT_TITLES[input.agent]} · ${task.title}` };
+      return {
+        cwd: task.worktreePath,
+        source: 'task',
+        planId: task.planId,
+        taskId: task.id,
+        title: `${AGENT_TITLES[input.agent]} · ${task.title}`,
+        taskAccount: task.agent === 'agy' ? (task.account ?? null) : null,
+      };
     }
     if (input.planId !== undefined) {
       const plan = this.options.store.getPlan(input.planId);
@@ -485,7 +537,9 @@ export class DashboardTerminals {
 
   private info(record: TerminalRecord): TerminalSessionInfo {
     return {
-      id: record.id, agent: record.agent, title: record.title, cwd: record.cwd, source: record.source,
+      id: record.id, agent: record.agent,
+      ...(record.account && record.account !== 'agy' ? { account: record.account } : {}),
+      title: record.title, cwd: record.cwd, source: record.source,
       planId: record.planId, taskId: record.taskId, createdAt: record.createdAt,
       connected: record.connected, reconnectGraceMs: record.reconnectGraceMs,
     };
@@ -519,7 +573,7 @@ function rejectUnknownKeys(allowed: readonly string[]) {
  * Fastify scope. The routes never spawn a CLI on read; only `POST /api/dashboard/check`
  * runs the fixed, bounded, read-only probes.
  */
-export function registerDashboardRoutes(routes: FastifyInstance, options: DashboardRouteOptions): DashboardTerminals {
+export function registerDashboardRoutes(routes: FastifyInstance, options: DashboardRouteOptions): DashboardController {
   const deps = options.dashboard ?? {};
   const now = deps.now ?? (() => Date.now());
   const directory = deps.directory ?? dataDir();
@@ -575,6 +629,23 @@ export function registerDashboardRoutes(routes: FastifyInstance, options: Dashbo
     };
   };
 
+  let startupCheck: StartupCheckState = {
+    state: 'idle',
+    startedAt: null,
+    finishedAt: null,
+    checkedAgents: [],
+    refreshedModels: [],
+  };
+  let startupPromise: Promise<StartupCheckState> | null = null;
+  const emitUpdate = (agent?: DashboardAgent): void => {
+    deps.bus?.emit(agent ? { type: 'dashboardUpdated', agent } : { type: 'dashboardUpdated' });
+  };
+  const getStartupCheck = (): StartupCheckState => ({
+    ...startupCheck,
+    checkedAgents: [...startupCheck.checkedAgents],
+    refreshedModels: [...startupCheck.refreshedModels],
+  });
+
   const inflight = new Map<DashboardAgent, Promise<DashboardCheck>>();
   const performCheck = (agent: DashboardAgent): Promise<DashboardCheck> => {
     const existing = inflight.get(agent);
@@ -588,10 +659,15 @@ export function registerDashboardRoutes(routes: FastifyInstance, options: Dashbo
         const enrich = deps.enrich ?? (probe === defaultDashboardProbe ? enrichDashboardStatus : undefined);
         if (installed && enrich) Object.assign(check, await enrich(agent, {
           agent, bin: bin!, directory, config: config(), check, results, redact: redactSensitive,
-          runCommand: (args, kind = 'status') => runCommand(bin!, { args, kind }),
+          runCommand: (args, kind = 'status') =>
+            agent === 'agy' && kind === 'status' && args.length === 1 && args[0] === 'models' && isAgyWarmEligible(bin)
+              ? agyModelsCached(bin, directory, { forceRefresh: false, maxAgeMs: 24 * 60 * 60_000, now: now() })
+              : runCommand(bin!, { args, kind }),
         }));
         checks.set(agent, check);
         persist();
+        deps.onCheck?.(agent, check);
+        emitUpdate(agent);
         return check;
       } finally {
         inflight.delete(agent);
@@ -601,11 +677,104 @@ export function registerDashboardRoutes(routes: FastifyInstance, options: Dashbo
     return pending;
   };
 
-  routes.get('/api/dashboard', async (): Promise<DashboardSnapshot> => ({
+  const updateQuotaWindows = (agent: 'codex' | 'agy', windows: QuotaWindow[], checkedAt: number): void => {
+    if (windows.length === 0) return;
+    const existing = checks.get(agent);
+    if (!existing) {
+      emitUpdate(agent);
+      return;
+    }
+    const merged: QuotaWindow[] = [...(existing.quotaWindows ?? [])];
+    for (const nextWindow of windows) {
+      const idx = merged.findIndex((row) => row.group === nextWindow.group && row.window === nextWindow.window);
+      if (idx >= 0) merged[idx] = nextWindow;
+      else merged.push(nextWindow);
+    }
+    const percentRows = merged.filter((row) => row.unit === 'percent' && typeof row.remainingPct === 'number' && Number.isFinite(row.remainingPct));
+    const primary = agent === 'codex'
+      ? (percentRows.find((row) => row.group === 'Codex' && row.window === '5h') ?? percentRows[0])
+      : percentRows.reduce<QuotaWindow | undefined>((lowest, row) => (!lowest || row.remainingPct! < lowest.remainingPct! ? row : lowest), undefined);
+    const updated: DashboardCheck = {
+      ...existing,
+      checkedAt: Math.max(existing.checkedAt, checkedAt),
+      quotaWindows: merged,
+      ...(primary ? {
+        quota: {
+          remaining: primary.remainingPct,
+          unit: 'percent',
+          resetAt: primary.resetAt ?? null,
+          source: existing.quota.source || 'run-quota',
+          reason: null,
+        },
+      } : {}),
+    };
+    checks.set(agent, updated);
+    persist();
+    emitUpdate(agent);
+  };
+
+  const runStartupCheck = (): Promise<StartupCheckState> => {
+    if (startupPromise) return startupPromise;
+    startupPromise = (async () => {
+      const installedAgents = DASHBOARD_AGENTS.filter((agent) => {
+        const bin = config().agents[agent]?.bin ?? null;
+        return bin !== null && existsSync(bin);
+      });
+      const secondaryAgyAccounts = readAgyAccountsRegistry().filter(
+        (account) => account.enabled && account.agyInstalled && account.binPath && existsSync(account.binPath),
+      );
+      const startedAt = now();
+      if (installedAgents.length === 0 && secondaryAgyAccounts.length === 0) {
+        startupCheck = { state: 'done', startedAt, finishedAt: startedAt, checkedAgents: [], refreshedModels: [] };
+        return getStartupCheck();
+      }
+      startupCheck = { state: 'running', startedAt, finishedAt: null, checkedAgents: [], refreshedModels: [] };
+      emitUpdate();
+      await Promise.allSettled([
+        ...installedAgents.map(async (agent) => {
+          const bin = config().agents[agent]?.bin ?? '';
+          const tasks: Promise<void>[] = [
+            performCheck(agent).then(() => {
+              if (!startupCheck.checkedAgents.includes(agent)) startupCheck.checkedAgents.push(agent);
+            }).catch(() => { /* startup check failures stay visible inside the tool check itself */ }),
+          ];
+          if (deps.refreshModels && bin) {
+            tasks.push(
+              deps.refreshModels(agent, bin).then(() => {
+                if (!startupCheck.refreshedModels.includes(agent)) startupCheck.refreshedModels.push(agent);
+              }).catch(() => { /* model refresh errors stay non-fatal */ }),
+            );
+          }
+          await Promise.allSettled(tasks);
+        }),
+        ...secondaryAgyAccounts.map(async (account) => {
+          try {
+            await checkSecondaryAgyAccount(account.id, config(), directory, probe);
+            emitUpdate('agy');
+          } catch {
+            // Startup check failures for secondary accounts stay non-fatal.
+          }
+        }),
+      ]);
+      startupCheck = {
+        ...startupCheck,
+        state: 'done',
+        finishedAt: now(),
+      };
+      emitUpdate();
+      return getStartupCheck();
+    })();
+    return startupPromise;
+  };
+
+  const snapshot = (): DashboardSnapshot => ({
     generatedAt: now(),
     tools: DASHBOARD_AGENTS.map(toolFor),
     terminalSessions: terminals.list(),
-  }));
+    startupCheck: getStartupCheck(),
+  });
+
+  routes.get('/api/dashboard', async (): Promise<DashboardSnapshot> => snapshot());
 
   routes.post<{ Body: { agent: DashboardAgent } }>('/api/dashboard/check', {
     schema: {
@@ -622,22 +791,23 @@ export function registerDashboardRoutes(routes: FastifyInstance, options: Dashbo
     return toolFor(agent);
   });
 
-  routes.post<{ Body: { agent: DashboardAgent; planId?: string; taskId?: string } }>('/api/terminal-sessions', {
+  routes.post<{ Body: { agent: DashboardAgent; account?: string | null; planId?: string; taskId?: string } }>('/api/terminal-sessions', {
     schema: {
       body: {
         type: 'object', additionalProperties: false, required: ['agent'],
         properties: {
           agent: { type: 'string', enum: [...DASHBOARD_AGENTS] },
+          account: { anyOf: [{ type: 'string', pattern: '^agy(?:[2-9]\\d*)?$' }, { type: 'null' }] },
           planId: { type: 'string', minLength: 1 },
           taskId: { type: 'string', minLength: 1 },
         },
       },
     },
-    preValidation: rejectUnknownKeys(['agent', 'planId', 'taskId']),
+    preValidation: rejectUnknownKeys(['agent', 'account', 'planId', 'taskId']),
   }, async (request): Promise<TerminalSessionInfo> => {
-    const { agent, planId, taskId } = request.body;
+    const { agent, account, planId, taskId } = request.body;
     if (!DASHBOARD_AGENTS.includes(agent)) throw new FleetError('bad_request', `Unknown dashboard agent: ${String(agent)}`);
-    return terminals.create({ agent, planId, taskId });
+    return terminals.create({ agent, account, planId, taskId });
   });
 
   routes.delete<{ Params: { id: string } }>('/api/terminal-sessions/:id', async (request, reply) => {
@@ -688,5 +858,11 @@ export function registerDashboardRoutes(routes: FastifyInstance, options: Dashbo
   );
 
   routes.addHook('onClose', async () => { await terminals.closeAll(); });
-  return terminals;
+  return Object.assign(terminals, {
+    performCheck,
+    runStartupCheck,
+    updateQuotaWindows,
+    snapshot,
+    getStartupCheck,
+  });
 }

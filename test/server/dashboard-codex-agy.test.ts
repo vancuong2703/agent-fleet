@@ -67,6 +67,40 @@ describe('Codex dashboard data', () => {
     const data = await enrichCodex(context('codex'), local('{}', '"model" = "gpt-\\u0074est"\n\'model_reasoning_effort\' = \'xhigh\'\n[profile]\nmodel_reasoning_effort = "low"'));
     expect(data.currentModel).toEqual({ id: 'gpt-test', label: 'gpt-test', effort: 'xhigh' });
   });
+  test('keeps verified RPC plan over unverified auth.json claim and surfaces RPC limit details', async () => {
+    const rpcProbe: CommandProbeResult = {
+      command: 'codex app-server account/rateLimits/read',
+      kind: 'status',
+      ok: true,
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        windows: [{ group: 'Codex', window: '5h', remainingPct: 0, unit: 'percent', resetAt: null }],
+        credits: 0,
+        planType: 'pro',
+        ordinaryUsageAllowed: false,
+        rateLimitReachedType: 'rate_limit_reached',
+        creditsUnlimited: true,
+        resetCreditsAvailable: 3,
+      }),
+    };
+    const ctx = context('codex', [rpcProbe]);
+    expect(ctx.check.plan).toEqual({ name: 'ChatGPT Pro', tier: 'pro', source: 'codex app-server' });
+    expect(ctx.check.details).toEqual(expect.arrayContaining([
+      { label: 'Trạng thái hạn mức', value: 'Đã chạm giới hạn — chờ reset' },
+      { label: 'Lượt reset miễn phí', value: '3' },
+      { label: 'Credit', value: 'Không giới hạn' },
+    ]));
+    const enriched = await enrichCodex(ctx, local(JSON.stringify({ tokens: { id_token: jwt({ chatgpt_plan_type: 'free' }) } })));
+    expect(enriched.plan).toEqual({ name: 'ChatGPT Pro', tier: 'pro', source: 'codex app-server' });
+
+    const goCtx = context('codex', [{
+      ...rpcProbe,
+      stdout: JSON.stringify({ windows: [], credits: null, planType: 'go' }),
+    }]);
+    const goEnriched = await enrichCodex(goCtx, local(JSON.stringify({ tokens: { id_token: jwt({ chatgpt_plan_type: 'plus' }) } })));
+    expect(goEnriched.plan).toEqual({ name: 'ChatGPT Go', tier: 'unknown', source: 'codex app-server' });
+  });
 });
 
 describe('AGY dashboard data', () => {
@@ -99,6 +133,27 @@ describe('AGY dashboard data', () => {
     expect(parsed.plan?.tier).toBe('unknown');
     expect(parsed.quotaWindows).toEqual([]);
   });
+  test('handles AGY 1.5.14 print mode: authenticated state, lowest quota fallback, TSV plan header and upgrade link', () => {
+    const usageOut = [
+      'GEMINI MODELS\tFive Hour Limit Remaining\t85%\t2026-11-13T15:14:44Z',
+      'GEMINI MODELS\tWeekly Limit Remaining\t62%\t2026-11-18T15:13:20Z',
+      'GEMINI 4 ARGON\tWeekly Limit Remaining\t7%\t2026-11-18T14:59:38Z',
+    ].join('\n');
+    const creditsOut = [
+      'Tier\tGoogle AI Pro',
+      'Remaining AI Credits\t0',
+      'Upgrade\thttps://example.invalid/upgrade',
+    ].join('\n');
+    const parsed = parseAgyStatus([probe('agy', usageOut), probe('agy', creditsOut)], redactSensitive);
+    expect(parsed.account).toMatchObject({ state: 'authenticated', label: 'Đã đăng nhập (AGY CLI)' });
+    expect(parsed.quota).toMatchObject({ remaining: 7, unit: 'percent', resetAt: '2026-11-18T14:59:38Z' });
+    expect(parsed.plan).toMatchObject({ name: 'Google AI Pro', tier: 'pro' });
+    expect(parsed.details).toContainEqual({ label: 'Nâng cấp gói', value: 'https://example.invalid/upgrade' });
+
+    const upgradeOnly = parseAgyStatus([probe('agy', 'Remaining AI Credits\t0\nUpgrade\thttps://example.invalid/upgrade')], redactSensitive);
+    expect(upgradeOnly.plan?.tier).toBe('unknown');
+    expect(upgradeOnly.details).toContainEqual({ label: 'Nâng cấp gói', value: 'https://example.invalid/upgrade' });
+  });
   test('uses a fixed models argv; retains all model ids with unknown prices', async () => {
     const ctx = context('agy');
     const data = await enrichAgy(ctx);
@@ -120,5 +175,56 @@ describe('AGY dashboard data', () => {
     const ctx = context('agy', [{ command: 'agy -p /usage', kind: 'status', ok: false, exitCode: null, stdout: '', stderr: 'AGY authentication required. Open AGY and sign in, then check again.' }]);
     const result = await enrichAgy(ctx);
     expect(ctx.runCommand).not.toHaveBeenCalled(); expect(result.models).toEqual([]);
+  });
+  test('parses JSON /usage + /credits envelopes with high precision and warm synthetic banner Plan: Google AI Ultra + currentModel', () => {
+    const usageEnvelope = JSON.stringify({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        response: 'GEMINI MODELS\tWeekly Limit Remaining\t81%\t2026-11-25T00:00:00Z',
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                { window: 'weekly', remaining_fraction: 0.80944502, reset_at: '2026-11-25T00:00:00Z' },
+                { window: '5h', remaining_fraction: 0.95, reset_at: '2026-11-22T06:00:00Z' },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const creditsEnvelope = JSON.stringify({
+      status: 'SUCCESS',
+      command: {
+        name: 'credits',
+        data: { remaining_credits: 250, upgrade_uri: null },
+      },
+    });
+    const parsedJson = parseAgyStatus([probe('agy', usageEnvelope), probe('agy', creditsEnvelope)], redactSensitive);
+    expect(parsedJson.quotaWindows).toEqual([
+      { group: 'GEMINI MODELS', window: 'week', remainingPct: 80.944502, unit: 'percent', resetAt: '2026-11-25T00:00:00Z' },
+      { group: 'GEMINI MODELS', window: '5h', remainingPct: 95, unit: 'percent', resetAt: '2026-11-22T06:00:00Z' },
+    ]);
+    expect(parsedJson.credits.remaining).toBe(250);
+
+    const warmStdout = [
+      'Account: Đã đăng nhập (AGY CLI)',
+      'Plan: Google AI Ultra',
+      'Gemini 4 Neon · high',
+      '',
+      'GEMINI MODELS',
+      'Weekly Limit Remaining',
+      '80.9%',
+      'Refreshes in 2d',
+      '',
+      'Remaining AI Credits: 250',
+    ].join('\n');
+    const parsedWarm = parseAgyStatus([probe('agy', warmStdout)], redactSensitive);
+    expect(parsedWarm.account).toMatchObject({ state: 'authenticated', label: 'Đã đăng nhập (AGY CLI)' });
+    expect(parsedWarm.plan).toMatchObject({ name: 'Google AI Ultra', tier: 'pro' });
+    expect(parsedWarm.currentModel).toEqual({ id: 'Gemini 4 Neon', label: 'Gemini 4 Neon', effort: 'high' });
+    expect(parsedWarm.credits.remaining).toBe(250);
   });
 });

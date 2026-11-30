@@ -340,7 +340,10 @@ test.each(['codex', 'qodercli', 'opencode', 'agy'] as const)('execute passes --m
     expect(args.slice(0, 3)).toEqual(['--keep', '--model', 'provider/new']);
     if (agent === 'agy') {
       expect(args[3]).toBe('--settings');
-      expect(JSON.parse(args[4]!)).toEqual({ permissions: { allow: [`read_file(${root.replaceAll('\\', '/')})`] } });
+      // check-only (the AGY default) adds the read-only/worktree-safe default commands after the repo read rule.
+      const allow = (JSON.parse(args[4]!) as { permissions: { allow: string[] } }).permissions.allow;
+      expect(allow[0]).toBe(`read_file(${root.replaceAll('\\', '/')})`);
+      expect(allow.slice(1).every((rule) => rule.startsWith('command(regex:'))).toBe(true);
     } else expect(args).toHaveLength(3);
     const events = h.store.readEvents(h.store.latestRun(task.id)!.id);
     expect(events.some(row => row.event.kind === 'model' && row.event.source === 'selected' && row.event.model === 'provider/new')).toBe(true);

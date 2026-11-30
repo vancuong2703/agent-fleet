@@ -91,6 +91,7 @@ Git Bash không thấy được một số binary mà PowerShell thấy, vì v�
 - **Exit code 0 không có nghĩa là thành công.** Với `--mode accept-edits`, lệnh bị từ chối vẫn có thể trả 0.
   Phải đọc `errorCategory`. Lệnh check cần được allow qua `--settings {"permissions":{"allow":["command(<lệnh check>)"]}}`.
 - Từ Fleet 2.7.36, run/retry/continue và terminal của task thêm `read_file(<repo chính>)` qua `--settings` riêng phiên. Quyền này bao phủ các file con, kể cả dependency đọc qua junction, và giữ nguyên `deny`/`ask` của người dùng. Không cấp quyền ghi repo chính hoặc tự cho phép terminal command. Cú pháp theo [tài liệu AGY](https://antigravity.google/docs/permissions?tab=cli); không cần hậu tố `/**`.
+- Từ Fleet 2.7.77: `run_command` của AGY CLI không có tham số `Cwd`; shell chạy ở thư mục mặc định của phiên, và khi Fleet desktop chạy tài khoản agy2..agy5 thì thư mục này có thể là `C:\`. Fleet nhắc agent mở đầu mỗi lệnh bằng `Set-Location -LiteralPath '<worktree>'; ` và sinh rule `command(regex:...)` chấp nhận cả hai dạng. Cú pháp rule: `command(<tiền tố>)` khớp theo từng từ; `command(regex:<RE2>)` khớp nguyên dòng; chuỗi `a; b` **không** được tách để khớp từng đoạn.
 - Từ Fleet 2.7.41, tuỳ chọn `--allow-read <dir>` (hỗ trợ truyền lặp lại nhiều lần trên run/retry/continue) tự động bổ sung các rule `read_file(<dir>)` vào `--settings` cấp cho phiên AGY. Danh sách đường dẫn được chuẩn hoá POSIX, khử trùng lặp và xác thực an toàn. AGY có thể đọc an toàn tài liệu tham khảo, thư mục chia sẻ, thư viện ngoài worktree/repo mà không được phép ghi.
 
 ## 6. Codex

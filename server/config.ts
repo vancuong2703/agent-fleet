@@ -1,11 +1,13 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 
+import { type AppSettings, DEFAULT_APP_SETTINGS } from '../shared/settings.js';
 import type { AgentId } from '../shared/types.js';
-import { files } from './paths.js';
+import { files, isPathInsideOrEqual } from './paths.js';
 
 export interface AgentConfig {
   bin: string | null;
@@ -13,13 +15,34 @@ export interface AgentConfig {
   extraArgs: string[];
 }
 
+export interface CapacityConfig {
+  enabled: boolean;
+  retryDelaysMs: number[];
+  maxRetries: number;
+  jitterRatio: number;
+  minLaunchGapMs: number;
+  modelCooldownMs: number;
+}
+
+export const DEFAULT_CAPACITY_CONFIG: CapacityConfig = {
+  enabled: true,
+  retryDelaysMs: [120_000, 300_000, 600_000],
+  maxRetries: 3,
+  jitterRatio: 0.2,
+  minLaunchGapMs: 15_000,
+  modelCooldownMs: 120_000,
+};
+
 export interface FleetConfig {
   port: number;
   agents: Record<Exclude<AgentId, 'fake'>, AgentConfig>;
   maxParallelTotal: number;
   /** networkMin: minutes a started network command may stay silent; 0 disables the watchdog. */
   timeouts: { totalMin: number; idleMin: number; networkMin?: number };
+  capacity?: Partial<CapacityConfig>;
   dashboard?: { opencode: { keyPoolConfig: string } };
+  settings?: AppSettings;
+  worktreeRoot?: string;
 }
 
 type ConfigurableAgent = Exclude<AgentId, 'fake'>;
@@ -38,7 +61,23 @@ interface RawConfig {
   agents?: Record<string, { bin?: unknown; maxParallel?: unknown; extraArgs?: unknown } | undefined>;
   maxParallelTotal?: unknown;
   timeouts?: { totalMin?: unknown; idleMin?: unknown; networkMin?: unknown };
+  capacity?: {
+    enabled?: unknown;
+    retryDelaysMs?: unknown;
+    maxRetries?: unknown;
+    jitterRatio?: unknown;
+    minLaunchGapMs?: unknown;
+    modelCooldownMs?: unknown;
+  };
   dashboard?: { opencode?: { keyPoolConfig?: unknown } };
+  settings?: { checkOnStartup?: unknown };
+  worktreeRoot?: unknown;
+}
+
+let lastConfigWarnings: string[] = [];
+
+export function getConfigWarnings(): string[] {
+  return [...lastConfigWarnings];
 }
 
 /**
@@ -56,7 +95,52 @@ export function loadConfig(): FleetConfig {
   return withDefaults(raw);
 }
 
+/** Read normalized app settings from `fleet.config.json` with defaults. */
+export function readAppSettings(): AppSettings {
+  return loadConfig().settings ?? { ...DEFAULT_APP_SETTINGS };
+}
+
+/** Merge and atomically persist app settings while preserving other config keys. */
+export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
+  const configPath = files.config();
+  const raw = existsSync(configPath)
+    ? (JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown> & RawConfig)
+    : (withDefaults({}) as unknown as Record<string, unknown> & RawConfig);
+  const currentSettings = withDefaults(raw).settings ?? { ...DEFAULT_APP_SETTINGS };
+  const nextSettings: AppSettings = {
+    ...currentSettings,
+    ...(typeof patch.checkOnStartup === 'boolean' ? { checkOnStartup: patch.checkOnStartup } : {}),
+  };
+  const nextRaw = { ...raw, settings: nextSettings };
+  const tempPath = `${configPath}.${process.pid}.tmp`;
+  writeFileSync(tempPath, JSON.stringify(nextRaw, null, 2) + '\n', 'utf8');
+  renameSync(tempPath, configPath);
+  return nextSettings;
+}
+
+export function resolveCapacityConfig(config: Pick<FleetConfig, 'capacity'> | undefined): CapacityConfig {
+  const raw = config?.capacity;
+  const delays = Array.isArray(raw?.retryDelaysMs)
+    ? raw.retryDelaysMs.filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+    : [];
+  const maxRetries = typeof raw?.maxRetries === 'number' && Number.isFinite(raw.maxRetries) && raw.maxRetries >= 0
+    ? Math.floor(raw.maxRetries)
+    : DEFAULT_CAPACITY_CONFIG.maxRetries;
+  const jitterRatio = typeof raw?.jitterRatio === 'number' && Number.isFinite(raw.jitterRatio) && raw.jitterRatio >= 0 && raw.jitterRatio <= 1
+    ? raw.jitterRatio
+    : DEFAULT_CAPACITY_CONFIG.jitterRatio;
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_CAPACITY_CONFIG.enabled,
+    retryDelaysMs: delays.length > 0 ? delays : [...DEFAULT_CAPACITY_CONFIG.retryDelaysMs],
+    maxRetries,
+    jitterRatio,
+    minLaunchGapMs: asNonNegative(raw?.minLaunchGapMs, DEFAULT_CAPACITY_CONFIG.minLaunchGapMs),
+    modelCooldownMs: asNonNegative(raw?.modelCooldownMs, DEFAULT_CAPACITY_CONFIG.modelCooldownMs),
+  };
+}
+
 function withDefaults(raw: RawConfig): FleetConfig {
+  lastConfigWarnings = [];
   const agents = {} as Record<ConfigurableAgent, AgentConfig>;
   for (const id of AGENT_IDS) {
     const entry = raw.agents?.[id];
@@ -67,6 +151,8 @@ function withDefaults(raw: RawConfig): FleetConfig {
       extraArgs: asStringArray(entry?.extraArgs),
     };
   }
+  const resolvedCapacity = raw.capacity ? resolveCapacityConfig({ capacity: raw.capacity as Partial<CapacityConfig> }) : undefined;
+  const worktreeRoot = resolveWorktreeRoot(raw.worktreeRoot);
   return {
     port: asNumber(raw.port, DEFAULT_PORT),
     agents,
@@ -76,13 +162,66 @@ function withDefaults(raw: RawConfig): FleetConfig {
       idleMin: asNumber(raw.timeouts?.idleMin, DEFAULT_IDLE_MIN),
       networkMin: asNonNegative(raw.timeouts?.networkMin, DEFAULT_NETWORK_MIN),
     },
+    ...(resolvedCapacity ? { capacity: resolvedCapacity } : {}),
     dashboard: {
       opencode: {
         keyPoolConfig: asStringOrNull(raw.dashboard?.opencode?.keyPoolConfig)
           ?? path.win32.join(process.env.USERPROFILE ?? homedir(), '.config', 'opencode', 'key-pool.json'),
       },
     },
+    settings: {
+      checkOnStartup: typeof raw.settings?.checkOnStartup === 'boolean'
+        ? raw.settings.checkOnStartup
+        : DEFAULT_APP_SETTINGS.checkOnStartup,
+    },
+    ...(worktreeRoot ? { worktreeRoot } : {}),
   };
+}
+
+function warnConfig(message: string): void {
+  console.warn(message);
+  lastConfigWarnings.push(message);
+}
+
+function resolveWorktreeRoot(rawValue: unknown): string | undefined {
+  if (rawValue === undefined || rawValue === null) return undefined;
+  if (typeof rawValue !== 'string') {
+    warnConfig('Invalid worktreeRoot: must be an absolute Win32 path string; ignoring.');
+    return undefined;
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    warnConfig('Invalid worktreeRoot: value is empty; ignoring.');
+    return undefined;
+  }
+  if (!/^[A-Za-z]:[\\/]/.test(trimmed) && !/^\\\\[^\\]+\\[^\\]+/.test(trimmed)) {
+    warnConfig(`Invalid worktreeRoot "${trimmed}": must be an absolute Win32 path; ignoring.`);
+    return undefined;
+  }
+  const resolved = path.win32.resolve(trimmed);
+  if (path.win32.parse(resolved).root.toLowerCase() === resolved.toLowerCase()) {
+    warnConfig(`Invalid worktreeRoot "${resolved}": drive root is not allowed; ignoring.`);
+    return undefined;
+  }
+  const dbPath = files.db();
+  if (existsSync(dbPath)) {
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const rows = db.prepare('SELECT repoPath FROM plans').all() as Array<{ repoPath?: unknown }>;
+      for (const row of rows) {
+        if (typeof row.repoPath === 'string' && row.repoPath.trim() && isPathInsideOrEqual(resolved, row.repoPath)) {
+          warnConfig(`Invalid worktreeRoot "${resolved}": must not be equal to or inside plan repoPath "${row.repoPath}"; ignoring.`);
+          return undefined;
+        }
+      }
+    } catch {
+      // Ignore DB read errors if fleet.db does not have plans yet
+    } finally {
+      db?.close();
+    }
+  }
+  return resolved;
 }
 
 function asNumber(value: unknown, fallback: number): number {

@@ -4,11 +4,34 @@ import type { ModelIdentity, ModelUsageRow, RunObservation, ToolUsageRow, UsageM
 type UsageEvent = Extract<FleetEvent, { kind: 'usage' }>;
 type Metric = 'inputTokens' | 'outputTokens' | 'costUsd' | 'credits' | 'reportedCredits';
 type Counters = Record<Metric, number | null>;
+
+export interface SerializedModelUsageLedger {
+  identities: ModelIdentity[];
+  allocations: Array<{ model: string | null; provider: string | null; counters: Counters }>;
+  aggregate: Counters;
+}
+
 const metrics: Metric[] = ['inputTokens', 'outputTokens', 'costUsd', 'credits', 'reportedCredits'];
 /** Floating point tolerance so exact totals are not reported as a phantom residual. */
 const EPSILON = 1e-9;
 const emptyCounters = (): Counters => ({ inputTokens: null, outputTokens: null, costUsd: null, credits: null, reportedCredits: null });
 const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+function parseCounters(raw: unknown): Counters | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const counters = emptyCounters();
+  for (const field of metrics) {
+    const value = source[field];
+    if (value === null) {
+      counters[field] = null;
+      continue;
+    }
+    if (!valid(value)) return null;
+    counters[field] = value;
+  }
+  return counters;
+}
 const sum = (values: (number | null)[]): number | null => {
   const known = values.filter((value): value is number => value !== null);
   return known.length ? known.reduce((total, value) => total + value, 0) : null;
@@ -149,6 +172,69 @@ export class ModelUsageLedger {
     } else if (residualNeeded) rows.set(modelKey(null, null), unknown);
     for (const row of rows.values()) row.coverage = coverage([row]);
     return [...rows.values()];
+  }
+
+  toJSON(): SerializedModelUsageLedger {
+    return {
+      identities: [...this.identities.values()].map((identity) => ({ ...identity })),
+      allocations: [...this.allocations.values()].map((allocation) => ({
+        model: allocation.model,
+        provider: allocation.provider,
+        counters: { ...allocation.counters },
+      })),
+      aggregate: { ...this.aggregate },
+    };
+  }
+
+  static fromJSON(raw: unknown): ModelUsageLedger | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const source = raw as Record<string, unknown>;
+    if (!Array.isArray(source.identities) || !Array.isArray(source.allocations)) return null;
+    const aggregate = parseCounters(source.aggregate);
+    if (!aggregate) return null;
+
+    const ledger = new ModelUsageLedger();
+    for (const item of source.identities) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+      const id = item as Record<string, unknown>;
+      if (
+        typeof id.name !== 'string' ||
+        id.name.length === 0 ||
+        id.name.length > 200 ||
+        (id.source !== 'reported' && id.source !== 'configured') ||
+        (id.provider !== null && typeof id.provider !== 'string') ||
+        typeof id.generic !== 'boolean'
+      ) {
+        return null;
+      }
+      ledger.identities.set(modelKey(id.name, id.provider), {
+        name: id.name,
+        source: id.source,
+        provider: id.provider,
+        generic: id.generic,
+      });
+    }
+
+    for (const item of source.allocations) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+      const alloc = item as Record<string, unknown>;
+      if (
+        (alloc.model !== null && (typeof alloc.model !== 'string' || alloc.model.length === 0)) ||
+        (alloc.provider !== null && typeof alloc.provider !== 'string')
+      ) {
+        return null;
+      }
+      const counters = parseCounters(alloc.counters);
+      if (!counters) return null;
+      ledger.allocations.set(modelKey(alloc.model, alloc.provider), {
+        model: alloc.model,
+        provider: alloc.provider,
+        counters,
+      });
+    }
+
+    Object.assign(ledger.aggregate, aggregate);
+    return ledger;
   }
 }
 

@@ -129,8 +129,12 @@ export function readCodexRollout(
 
 let agyCache: { bin: string; at: number; windows: QuotaWindow[] } | null = null;
 
-export async function agyQuotaSnapshot(bin: string, now: number): Promise<QuotaWindow[]> {
-  if (agyCache !== null && agyCache.bin === bin && now >= agyCache.at && now - agyCache.at < AGY_SNAPSHOT_TTL_MS) {
+export function clearAgyQuotaCache(): void {
+  agyCache = null;
+}
+
+export async function agyQuotaSnapshot(bin: string, now: number, options: { fresh?: boolean } = {}): Promise<QuotaWindow[]> {
+  if (!options.fresh && agyCache !== null && agyCache.bin === bin && now >= agyCache.at && now - agyCache.at < AGY_SNAPSHOT_TTL_MS) {
     return agyCache.windows;
   }
   const { agyVersion, agyStatusReports } = await import('./agy-status.js');
@@ -138,6 +142,31 @@ export async function agyQuotaSnapshot(bin: string, now: number): Promise<QuotaW
   const windows = buildDashboardCheck('agy', true, reports, now).quotaWindows ?? [];
   agyCache = { bin, at: now, windows };
   return windows;
+}
+
+/**
+ * Fills in a missing pre-run baseline when a 1-turn Codex rollout only emitted
+ * a single `token_count` event (causing `beforeUsedPct === afterUsedPct`).
+ */
+export function mergeCodexBeforeWithRollout(
+  before: { at: number; windows: QuotaWindow[] } | null,
+  rollout: CodexRolloutWindow[],
+): CodexRolloutWindow[] {
+  return rollout.map((window) => {
+    if (before === null || window.beforeUsedPct !== window.afterUsedPct || before.at > window.afterAt) {
+      return window;
+    }
+    const match = before.windows.find(
+      (w) => w.group === 'Codex' && w.window === window.window
+        && typeof w.remainingPct === 'number' && Number.isFinite(w.remainingPct),
+    );
+    if (!match) return window;
+    const preUsed = 100 - match.remainingPct!;
+    if (preUsed >= 0 && preUsed <= window.afterUsedPct) {
+      return { ...window, beforeUsedPct: preUsed, beforeAt: before.at };
+    }
+    return window;
+  });
 }
 
 function median(values: number[]): number | null {

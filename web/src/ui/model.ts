@@ -46,9 +46,14 @@ export function elapsed(startedAt: number | null | undefined, now = Date.now()):
   if (!known(startedAt)) return '—';
   return formatSeconds((now - startedAt) / 1000);
 }
-/** Second line of the Time column: live clock, finished duration, or `null` while queued. */
-export function runClock(status: TaskStatus, startedAt: number | null | undefined, durationMs: number | null | undefined, now = Date.now()): string | null {
+/** Second line of the Time column: live clock, retry time, finished duration, or `null` while queued. */
+export function runClock(status: TaskStatus, startedAt: number | null | undefined, durationMs: number | null | undefined, now = Date.now(), retryAt?: number | null): string | null {
   if (status === 'queued') return null;
+  if (status === 'waiting_capacity') {
+    if (!known(retryAt)) return null;
+    const date = new Date(retryAt);
+    return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  }
   return status === 'running' ? elapsed(startedAt, now) : duration(durationMs);
 }
 /** Files cell text for one task: `12`, `12 · 3 bin`, or `—` while unknown. */
@@ -71,7 +76,26 @@ export function toolHealth(tool: DashboardTool): 'plain' | 'warn' | 'bad' | 'ok'
   const values = (check.quotaWindows ?? []).map(row => row.remainingPct).filter(known);
   return values.some(value => value < 25) || check.keyPools?.some(pool => pool.exhausted > 0) ? 'warn' : 'ok';
 }
-export function planLabel(check?: DashboardCheck | null) { return check?.plan?.tier === 'trial' && /pro/i.test(check.plan.name) ? 'PRO TRIAL' : check?.plan?.tier && check.plan.tier !== 'unknown' ? check.plan.tier.toUpperCase() : null; }
+export type TierVariant = 'ultra-x20' | 'ultra-x5' | 'ultra' | 'pro' | 'plus' | 'team' | 'trial' | 'free' | 'byok';
+const KNOWN_TIERS = new Set<TierVariant>(['pro', 'plus', 'team', 'trial', 'free', 'byok']);
+export function tierVariant(check?: DashboardCheck | null): TierVariant | null {
+  const plan = check?.plan;
+  if (!plan) return null;
+  const name = plan.name ?? '';
+  if (/ultra[\s-]*x?\s*20/i.test(name)) return 'ultra-x20';
+  if (/ultra[\s-]*x?\s*5/i.test(name)) return 'ultra-x5';
+  if (/\bultra\b/i.test(name)) return 'ultra';
+  return KNOWN_TIERS.has(plan.tier as TierVariant) ? (plan.tier as TierVariant) : null;
+}
+export function planLabel(check?: DashboardCheck | null): string | null {
+  const variant = tierVariant(check);
+  if (!variant) return null;
+  if (variant === 'ultra-x20') return 'ULTRA X20';
+  if (variant === 'ultra-x5') return 'ULTRA X5';
+  if (variant === 'ultra') return 'ULTRA';
+  if (variant === 'trial' && /pro/i.test(check?.plan?.name ?? '')) return 'PRO TRIAL';
+  return variant.toUpperCase();
+}
 export function quotaRows(check?: DashboardCheck | null): QuotaWindow[] {
   return [...(check?.quotaWindows ?? [])].sort((a, b) => (a.window === '5h' ? 0 : a.window === 'week' ? 1 : 2) - (b.window === '5h' ? 0 : b.window === 'week' ? 1 : 2));
 }

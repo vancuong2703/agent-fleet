@@ -5,7 +5,13 @@ import path from 'node:path';
 
 import { Store } from '../../server/store.js';
 import { files } from '../../server/paths.js';
-import { calibratedRates, effectiveRate } from '../../server/calibration.js';
+import {
+  calibratedRates,
+  effectiveRate,
+  estimateRemainingTokens,
+  groupCalibratedRates,
+  quotaConversionRate,
+} from '../../server/calibration.js';
 import type { CalibratedRate, ModelRates, ModelUsageDelta, QuotaSample } from '../../shared/model-data.js';
 
 const NOW = Date.parse('2026-11-09T12:00:00');
@@ -104,10 +110,23 @@ describe('calibratedRates', () => {
     const rates = calibratedRates(store, 'codex', 'gpt-x', NOW);
     const byUnit = new Map(rates.map((rate) => [rate.unit, rate]));
 
-    expect(byUnit.get('pct5h')).toMatchObject({ samples: 5, enough: true });
+    expect(byUnit.get('pct5h')).toMatchObject({ samples: 5, enough: true, tokensPerPct: 40_000 });
+    expect(byUnit.get('pct5h')!.provisional).toBeUndefined();
     expect(byUnit.get('pct5h')!.per1M).toBeCloseTo(25, 9);
-    expect(byUnit.get('pctWeek')).toMatchObject({ samples: 1, enough: false });
+    expect(byUnit.get('pctWeek')).toMatchObject({ samples: 1, enough: false, tokensPerPct: 100_000, provisional: true });
     expect(byUnit.get('pctWeek')!.per1M).toBeCloseTo(10, 9);
+  });
+
+  test('samples === 0 omits optional tokensPerPct and provisional keys', () => {
+    const store = makeStore();
+    const rates = calibratedRates(store, 'codex', 'gpt-empty', NOW);
+    expect(rates).toEqual([
+      { unit: 'pct5h', per1M: null, samples: 0, enough: false },
+      { unit: 'pctWeek', per1M: null, samples: 0, enough: false },
+    ]);
+    for (const rate of rates) {
+      expect(Object.keys(rate).sort()).toEqual(['enough', 'per1M', 'samples', 'unit']);
+    }
   });
 
   test('opencode has no rates', () => {
@@ -127,5 +146,74 @@ describe('effectiveRate', () => {
   test('effectiveRate null when not enough', () => {
     expect(effectiveRate({}, [{ unit: 'pct5h', per1M: 2, samples: 4, enough: false }], 'pct5h')).toBeNull();
     expect(effectiveRate({}, [], 'pctWeek')).toBeNull();
+  });
+});
+
+describe('quotaConversionRate & groupCalibratedRates & estimateRemainingTokens', () => {
+  test('quotaConversionRate handles manual, calibrated, provisional (1 sample), and null', () => {
+    const provisionalCal: CalibratedRate[] = [
+      { unit: 'pct5h', per1M: 20, samples: 1, enough: false, tokensPerPct: 50_000, provisional: true },
+    ];
+    const fullCal: CalibratedRate[] = [
+      { unit: 'pct5h', per1M: 25, samples: 5, enough: true, tokensPerPct: 40_000 },
+    ];
+
+    expect(quotaConversionRate({ pct5h: 10 }, provisionalCal, 'pct5h')).toEqual({
+      unit: 'pct5h',
+      per1M: 10,
+      tokensPerPct: 100_000,
+      samples: 1,
+      source: 'manual',
+      enough: true,
+    });
+    expect(quotaConversionRate({}, fullCal, 'pct5h')).toEqual({
+      unit: 'pct5h',
+      per1M: 25,
+      tokensPerPct: 40_000,
+      samples: 5,
+      source: 'calibrated',
+      enough: true,
+    });
+    expect(quotaConversionRate({}, provisionalCal, 'pct5h')).toEqual({
+      unit: 'pct5h',
+      per1M: 20,
+      tokensPerPct: 50_000,
+      samples: 1,
+      source: 'provisional',
+      enough: false,
+    });
+    expect(quotaConversionRate({}, [], 'pctWeek')).toBeNull();
+    expect(quotaConversionRate({}, [{ unit: 'pctWeek', per1M: null, samples: 0, enough: false }], 'pctWeek')).toBeNull();
+  });
+
+  test('groupCalibratedRates aggregates case-insensitively and ignores excluded samples', () => {
+    const store = makeStore();
+    store.addQuotaSample(quota({ runId: 'g1', agent: 'agy', model: 'gemini-a', group: 'GEMINI MODELS', window: '5h', deltaPct: 2, tokens: 100_000 }));
+    store.addQuotaSample(quota({ runId: 'g2', agent: 'agy', model: 'gemini-b', group: 'GEMINI MODELS', window: '5h', deltaPct: 3, tokens: 150_000 }));
+    store.addQuotaSample(quota({ runId: 'g3', agent: 'agy', model: 'gemini-c', group: 'GEMINI MODELS', window: '5h', deltaPct: 50, tokens: 100_000, excluded: true, reason: 'outlier' }));
+
+    const rates = groupCalibratedRates(store, 'agy', 'gemini models', NOW);
+    expect(rates[0]).toEqual({
+      unit: 'pct5h',
+      per1M: 20,
+      samples: 2,
+      enough: false,
+      tokensPerPct: 50_000,
+      provisional: true,
+    });
+    expect(rates[1]).toEqual({
+      unit: 'pctWeek',
+      per1M: null,
+      samples: 0,
+      enough: false,
+    });
+  });
+
+  test('estimateRemainingTokens computes non-negative rounded tokens or null', () => {
+    const rate = quotaConversionRate({}, [{ unit: 'pct5h', per1M: 20, samples: 1, enough: false, tokensPerPct: 50_000, provisional: true }], 'pct5h');
+    expect(estimateRemainingTokens(80, rate)).toBe(4_000_000);
+    expect(estimateRemainingTokens(0, rate)).toBe(0);
+    expect(estimateRemainingTokens(null, rate)).toBeNull();
+    expect(estimateRemainingTokens(80, null)).toBeNull();
   });
 });

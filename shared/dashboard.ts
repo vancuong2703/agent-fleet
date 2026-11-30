@@ -67,6 +67,7 @@ export interface DashboardTool {
 export interface TerminalSessionInfo {
   id: string;
   agent: DashboardAgent;
+  account?: string | null;
   title: string;
   cwd: string;
   source: 'workspace' | 'plan' | 'task';
@@ -76,8 +77,16 @@ export interface TerminalSessionInfo {
   connected: boolean;
   reconnectGraceMs: number;
 }
+export interface StartupCheckState {
+  state: 'idle' | 'running' | 'done';
+  startedAt: number | null;
+  finishedAt: number | null;
+  checkedAgents: DashboardAgent[];
+  refreshedModels: DashboardAgent[];
+}
 export interface DashboardSnapshot {
   generatedAt: number;
   tools: DashboardTool[];
   terminalSessions: TerminalSessionInfo[];
+  startupCheck?: StartupCheckState;
 }

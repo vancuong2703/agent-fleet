@@ -179,3 +179,32 @@ test('fallback near local midnight uses local attribution rather than UTC', () =
   run({ model: 'equal', inputTokens: 0, outputTokens: 0, endedAt: new Date(2026, 10, 12, 23, 59).getTime() });
   expect(computeUsageReport(store, prices, 1, end).totals.runs).toBe(1);
 });
+
+test('daily entries include sorted per-day byAgent and byModel breakdowns for active days', () => {
+  const r1 = run({}, 'opencode');
+  usage(r1, 'api', { provider: 'p1', day: '2026-11-13' });
+  const r2 = run({}, 'codex');
+  usage(r2, 'free', { provider: 'p1', day: '2026-11-13' });
+  usage(r2, 'api', { provider: 'p2', day: '2026-11-13' });
+  usage(r2, 'provider/api', { provider: 'p1', day: '2026-11-12' });
+
+  const result = report();
+  const [d11, d12, d13] = result.daily;
+
+  expect(d11.byAgent).toBeUndefined();
+  expect(d11.byModel).toBeUndefined();
+
+  expect(d12.byAgent).toHaveLength(1);
+  expect(d12.byAgent?.[0]).toMatchObject({ agent: 'codex', runs: 1, tokens: { input: 1000, cached: 500, output: 100, uncachedInput: 500 } });
+  expect(d12.byModel).toHaveLength(1);
+  expect(d12.byModel?.[0]).toMatchObject({ agent: 'codex', model: 'api', provider: 'p1', runs: 1 });
+
+  expect(d13.byAgent?.map(a => a.agent)).toEqual(['codex', 'opencode']);
+  expect(d13.byAgent?.find(a => a.agent === 'codex')).toMatchObject({ runs: 1, tokens: { input: 2000, cached: 1000, output: 200, uncachedInput: 1000 } });
+  expect(d13.byModel).toHaveLength(3);
+  expect(d13.byModel?.map(m => `${m.agent}:${m.provider}:${m.model}`)).toEqual([
+    'codex:p1:free',
+    'codex:p2:api',
+    'opencode:p1:api',
+  ]);
+});

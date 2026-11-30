@@ -8,10 +8,10 @@ import {
   copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import type { DepsMode, DiffFile, MergeResult } from '../shared/types.js';
+import type { DepsMode, DiffFile, MergeResult, RemoveResult, SyncVerdict } from '../shared/types.js';
 import { git, withRepoLock } from './git.js';
 
-export type { MergeResult } from '../shared/types.js';
+export type { MergeResult, RemoveResult, SyncVerdict } from '../shared/types.js';
 
 const CACHE_DIRS = new Set(['.vite', '.vite-temp', '.vitest', '.cache']);
 
@@ -150,15 +150,20 @@ async function workspaceTargets(worktreePath: string, dirs: string[]): Promise<M
   return targets;
 }
 
+function toFsPath(p: string): string {
+  return process.platform === 'win32' ? path.win32.toNamespacedPath(p) : p;
+}
+
 /** Remove a junction/symlink itself, never the directory it points at. */
 function removeLinkSync(linkPath: string): void {
+  const target = toFsPath(linkPath);
   if (process.platform === 'win32') {
-    try { rmdirSync(linkPath); return; } catch { /* not a directory link */ }
-    try { unlinkSync(linkPath); return; } catch { /* already gone */ }
+    try { rmdirSync(target); return; } catch { /* not a directory link */ }
+    try { unlinkSync(target); return; } catch { /* already gone */ }
     return;
   }
-  try { unlinkSync(linkPath); return; } catch { /* maybe a directory link */ }
-  try { rmdirSync(linkPath); } catch { /* already gone */ }
+  try { unlinkSync(target); return; } catch { /* maybe a directory link */ }
+  try { rmdirSync(target); } catch { /* already gone */ }
 }
 
 function isDirectoryPath(filePath: string): boolean {
@@ -315,13 +320,15 @@ async function installDeps(worktreePath: string, fleetTmp: string): Promise<void
  * primary checkout: private temp/cache dirs, and node_modules resolved through
  * real directories containing per-package junctions.
  */
-export async function setupWorktreeDeps(o: { repoPath: string; worktreePath: string; depsMode?: DepsMode }): Promise<{ linkedPaths: string[] }> {
+export async function setupWorktreeDeps(o: {
+  repoPath: string; worktreePath: string; depsMode?: DepsMode; commonDir?: string;
+}): Promise<{ linkedPaths: string[] }> {
   const depsMode = o.depsMode ?? 'link';
   const fleetTmp = path.join(o.worktreePath, '.fleet-tmp');
   for (const dir of ['tmp', 'npm-cache', 'vite-cache']) {
     await mkdir(path.join(fleetTmp, dir), { recursive: true });
   }
-  const commonDir = await commonGitDir(o.repoPath);
+  const commonDir = o.commonDir ?? await commonGitDir(o.repoPath);
   await ensureExcludeEntry(commonDir, '/.fleet-tmp/');
 
   const linkedPaths: string[] = [];
@@ -361,13 +368,25 @@ export async function currentBranch(repo: string): Promise<string> {
 export async function createWorktree(o: {
   repoPath: string; baseBranch: string; branch: string; path: string; depsMode?: DepsMode;
 }): Promise<void> {
-  await withWorktreeLock(o.repoPath, async () => {
+  const commonDir = await commonGitDir(o.repoPath);
+  await withRepoLock(path.win32.dirname(commonDir), async () => {
     await checkedGit(o.repoPath, ['worktree', 'add', '-b', o.branch, path.win32.resolve(o.path), o.baseBranch]);
   });
-  await setupWorktreeDeps({ repoPath: o.repoPath, worktreePath: path.win32.resolve(o.path), ...(o.depsMode ? { depsMode: o.depsMode } : {}) });
+  await setupWorktreeDeps({
+    repoPath: o.repoPath,
+    worktreePath: path.win32.resolve(o.path),
+    commonDir,
+    ...(o.depsMode ? { depsMode: o.depsMode } : {}),
+  });
 }
 
-export async function diffWorktree(wt: string, baseBranch: string): Promise<{ files: DiffFile[]; patch: string }> {
+export async function diffWorktree(
+  wt: string,
+  baseBranch: string,
+  options?: { includePatch?: boolean },
+): Promise<{ files: DiffFile[]; patch: string }> {
+  if (!existsSync(wt)) throw new Error(`Worktree not found: ${wt}`);
+  const includePatch = options?.includePatch !== false;
   return withWorktreeLock(wt, () => withTemporaryIndex(wt, async (env) => {
     await checkedGit(wt, ['add', '-A'], env);
     // Compare against the fork point, so commits merged into the base later do not show up reversed.
@@ -391,7 +410,9 @@ export async function diffWorktree(wt: string, baseBranch: string): Promise<{ fi
       const binary = added === '-' || removed === '-';
       files.push({ path: filePath, added: binary ? 0 : Number(added), removed: binary ? 0 : Number(removed), ...(binary ? { binary: true } : {}) });
     }
-    const patch = await checkedGit(wt, ['diff', '--cached', '--no-ext-diff', base, '--'], env);
+    const patch = includePatch
+      ? await checkedGit(wt, ['diff', '--cached', '--no-ext-diff', base, '--'], env)
+      : '';
     return { files, patch };
   }));
 }
@@ -487,7 +508,7 @@ export async function reconcileWorktreeOnFinish(o: {
   return { actualBranch, reconciled, commitsAhead, commitCreated, commitMessage, warning };
 }
 
-function parseStatusZ(output: string): string[] {
+export function parseStatusZ(output: string): string[] {
   const records = output.split('\0');
   const paths: string[] = [];
   for (let i = 0; i < records.length; i++) {
@@ -545,29 +566,80 @@ export async function mergeBranch(o: {
 /** Remove junction/symlink entries first so their targets stay untouched. */
 function removeLinksIn(dir: string): void {
   let entries: Dirent[];
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  try { entries = readdirSync(toFsPath(dir), { withFileTypes: true }); } catch { return; }
   for (const entry of entries) {
     const filePath = path.join(dir, entry.name);
     let info;
-    try { info = lstatSync(filePath); } catch { continue; }
+    try { info = lstatSync(toFsPath(filePath)); } catch { continue; }
     if (info.isSymbolicLink()) removeLinkSync(filePath);
     else if (info.isDirectory()) removeLinksIn(filePath);
   }
 }
 
-export async function removeWorktree(o: { repoPath: string; path: string; branch: string; deleteBranch: boolean }): Promise<void> {
-  await withWorktreeLock(o.repoPath, async () => {
+export interface WorktreeStateSnapshot {
+  head: string;
+  status: string;
+}
+
+/** Capture read-only git HEAD and porcelain status for capacity retry safety checks. */
+export async function snapshotWorktreeState(wt: string): Promise<WorktreeStateSnapshot | null> {
+  if (!existsSync(wt)) return null;
+  const [head, status] = await Promise.all([
+    git(wt, ['rev-parse', '--verify', 'HEAD']),
+    git(wt, ['status', '--porcelain=v1', '-z', '-uall']),
+  ]);
+  if (head.code !== 0 || status.code !== 0) return null;
+  return {
+    head: head.stdout.trim(),
+    status: status.stdout,
+  };
+}
+
+export function isSameWorktreeState(
+  a: WorktreeStateSnapshot | null,
+  b: WorktreeStateSnapshot | null,
+): boolean {
+  if (!a || !b) return false;
+  return a.head === b.head && a.status === b.status;
+}
+
+export async function removeWorktree(o: {
+  repoPath: string; path: string; branch: string; deleteBranch: boolean;
+}): Promise<RemoveResult> {
+  return withWorktreeLock(o.repoPath, async () => {
     const wt = path.win32.resolve(o.path);
+    const nsWt = toFsPath(wt);
     // Never let git (or rm) follow a junction into the primary checkout's
     // node_modules. Removing the link itself is enough.
     removeLinksIn(wt);
     try {
-      await checkedGit(o.repoPath, ['worktree', 'remove', '--force', wt]);
+      await checkedGit(o.repoPath, ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', wt]);
     } catch {
-      await git(o.repoPath, ['worktree', 'prune']).catch(() => {});
-      await rm(wt, { recursive: true, force: true }).catch(() => {});
-      await git(o.repoPath, ['worktree', 'prune']).catch(() => {});
+      await git(o.repoPath, ['-c', 'core.longpaths=true', 'worktree', 'prune']).catch(() => {});
+      await rm(nsWt, { recursive: true, force: true }).catch(() => {});
+      await git(o.repoPath, ['-c', 'core.longpaths=true', 'worktree', 'prune']).catch(() => {});
     }
-    if (o.deleteBranch) await checkedGit(o.repoPath, ['branch', '-D', o.branch]);
+    const stillExists = existsSync(nsWt);
+    if (o.deleteBranch) {
+      if (!stillExists) await checkedGit(o.repoPath, ['-c', 'core.longpaths=true', 'branch', '-D', o.branch]);
+      else await git(o.repoPath, ['-c', 'core.longpaths=true', 'branch', '-D', o.branch]).catch(() => {});
+    }
+    return { removed: !stillExists, leftover: stillExists ? wt : null };
   });
+}
+
+export async function branchMergedInto(o: {
+  repoPath: string; branch: string; base: string;
+}): Promise<SyncVerdict> {
+  const exists = await git(o.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.branch}`]);
+  if (exists.code !== 0) return 'missing';
+
+  const ancestor = await git(o.repoPath, ['merge-base', '--is-ancestor', `refs/heads/${o.branch}`, o.base]);
+  if (ancestor.code === 0) return 'ancestor';
+
+  const cherry = await git(o.repoPath, ['cherry', o.base, `refs/heads/${o.branch}`]);
+  if (cherry.code !== 0) return 'no';
+
+  const lines = cherry.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length > 0 && lines.every((line) => line.startsWith('-')) ? 'equivalent' : 'no';
 }

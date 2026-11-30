@@ -26,6 +26,7 @@ export function leaderGuide(port: number, instanceId?: string) {
     'fleet connection',
     'fleet plan list --json',
     'fleet list --json',
+    'fleet status --json',
   ].join('\n');
   const guide = readFileSync(path.join(appRoot, 'docs/leader-guide.md'), 'utf8');
   const agentGuide = readFileSync(path.join(appRoot, 'docs/agent-cli-guide.md'), 'utf8');

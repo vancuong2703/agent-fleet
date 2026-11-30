@@ -279,6 +279,63 @@ describe('runAttempt', () => {
     expect(events).toContainEqual({ kind: 'check', cmd: 'exit 0', passed: true, output: '' });
   });
 
+  test('AGY denied command is a warning when the turn still produces an answer', async () => {
+    const lines = [
+      JSON.stringify({ event: 'init', conversation_id: 'conv-1' }),
+      JSON.stringify({ event: 'step_update', step_update: {
+        step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'run_command',
+        tool_info: { parameters: { CommandLine: 'Get-Location' }, error: { message: 'permission check failed for unsandboxed "Get-Location": user denied permission to run command' } },
+      } }),
+      JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'done anyway' } }),
+    ];
+    const adapter: AgentAdapter = {
+      ...getAdapter('agy'),
+      headless: () => ({ cmd: process.execPath, args: ['-e', lines.map((l) => `console.log(${JSON.stringify(l)})`).join(';')] }),
+    };
+    expect(await attempt('', { adapter })).toMatchObject({ status: 'done', errorCategory: null });
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'warning', code: 'command_denied', command: 'Get-Location' }));
+  });
+
+  test('AGY turn that ends on a denied command is resumed in the same conversation', async () => {
+    const marker = path.join(cwd, 'resumed.txt');
+    const denied = [
+      JSON.stringify({ event: 'init', conversation_id: 'conv-9' }),
+      JSON.stringify({ event: 'step_update', step_update: {
+        step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'run_command',
+        tool_info: { parameters: { CommandLine: 'Get-ChildItem .fleet' }, error: { message: 'permission check failed: user denied permission to run command' } },
+      } }),
+    ];
+    const stderr = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.';
+    const resumed = JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'finished after resume' } });
+    const seen: Array<{ brief: string; sessionId: string | null }> = [];
+    const adapter: AgentAdapter = {
+      ...getAdapter('agy'),
+      headless: (i) => {
+        seen.push({ brief: i.brief, sessionId: i.sessionId ?? null });
+        const script = i.sessionId
+          ? `require('fs').writeFileSync(${JSON.stringify(marker)}, process.argv.at(-1));console.log(${JSON.stringify(resumed)})`
+          : `${denied.map((l) => `console.log(${JSON.stringify(l)})`).join(';')};console.error(${JSON.stringify(stderr)})`;
+        return { cmd: process.execPath, args: ['-e', script, i.brief] };
+      },
+    };
+    const out = await attempt('do the task', { adapter });
+    expect(out).toMatchObject({ status: 'done', errorCategory: null, sessionId: 'conv-9' });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]!.sessionId).toBe('conv-9');
+    expect(readFileSync(marker, 'utf8')).toContain('`Get-ChildItem .fleet`');
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'warning', code: 'denied_continue' }));
+    expect(events).toContainEqual({ kind: 'message', text: 'finished after resume' });
+  });
+
+  test('AGY turn with only denied commands and no session ends as a permission failure', async () => {
+    const stderr = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.';
+    const adapter: AgentAdapter = {
+      ...getAdapter('agy'),
+      headless: () => ({ cmd: process.execPath, args: ['-e', `console.error(${JSON.stringify(stderr)})`] }),
+    };
+    expect(await attempt('', { adapter })).toMatchObject({ status: 'failed', errorCategory: 'permission' });
+  });
+
   test('explicit agent errors with exit 0 cannot produce a successful run', async () => {
     const adapter = scriptAdapter(`console.log('{"type":"error","category":"auth","text":"Login required"}')`);
     expect(await attempt('', { adapter })).toMatchObject({ status: 'failed', exitCode: 0, errorCategory: 'auth' });

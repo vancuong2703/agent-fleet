@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -8,13 +8,14 @@ import type { AgentId, BusMsg, Plan, Task } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
 import type { AgentAdapter } from '../../server/adapters/types.js';
 import { Bus } from '../../server/bus.js';
+import { agyCommandArgs } from '../../server/command-permissions.js';
 import type { FleetConfig } from '../../server/config.js';
 import { git } from '../../server/git.js';
 import { files } from '../../server/paths.js';
 import * as ids from '../../server/ids.js';
 import * as worktree from '../../server/worktree.js';
 import { isAlive } from '../../server/process.js';
-import { FleetError, TaskService } from '../../server/service.js';
+import { DEFAULT_AGY_POLICY, FleetError, TaskService, worktreeInUserProfile } from '../../server/service.js';
 import { Store } from '../../server/store.js';
 import { makeTempRepo } from '../helpers/repo.js';
 
@@ -62,6 +63,7 @@ beforeEach(async () => {
     },
     maxParallelTotal: 4,
     timeouts: { totalMin: 0.15, idleMin: 0.1 },
+    capacity: { minLaunchGapMs: 0 },
   };
   service = new TaskService({ store, bus, config });
   plan = await service.createPlan({ name: 'Editor Việt', repoPath: repo });
@@ -89,7 +91,7 @@ async function finished(task: Task) {
   return (await service.wait([task.id], 8_000))[0]!;
 }
 
-describe('TaskService', () => {
+describe('TaskService', { timeout: 15_000 }, () => {
   test('waits for additional terminal owners before retrying a worktree and unregisters closed owners', async () => {
     const task = await run();
     await finished(task);
@@ -799,6 +801,347 @@ describe('TaskService', () => {
     expect(store.latestRun(queued.id)).toMatchObject({ status: 'queued', pid: null });
     await service.close();
   });
+
+  async function commitFile(dir: string, relFile: string, content: string, message: string): Promise<void> {
+    const full = path.join(dir, relFile);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, content, 'utf8');
+    const add = await git(dir, ['add', '-A']);
+    if (add.code !== 0) throw new Error(add.stderr);
+    const commit = await git(dir, ['commit', '-m', message]);
+    if (commit.code !== 0) throw new Error(commit.stderr);
+  }
+
+  async function countFilesRecursive(dir: string): Promise<number> {
+    let total = 0;
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += await countFilesRecursive(full);
+      else total += 1;
+    }
+    return total;
+  }
+
+  test('syncMerged detects ancestor and cherry-pick equivalent branches without marking squash-modified or unmerged branches', async () => {
+    config.timeouts = { totalMin: 1, idleMin: 1 };
+    const ancestorTask = await run('[[slow]]');
+    const cherryTask = await run('[[slow]]');
+    const unmergedTask = await run('[[slow]]');
+    const squashTask = await run('[[slow]]');
+    await Promise.all([finished(ancestorTask), finished(cherryTask), finished(unmergedTask), finished(squashTask)]);
+
+    await commitFile(ancestorTask.worktreePath, 'ancestor.txt', 'ancestor\n', 'feat: ancestor');
+    expect((await git(repo, ['merge', '--no-ff', '--no-edit', ancestorTask.branch])).code).toBe(0);
+
+    await commitFile(cherryTask.worktreePath, 'cherry.txt', 'cherry\n', 'feat: cherry');
+    const cherrySha = (await git(cherryTask.worktreePath, ['rev-parse', 'HEAD'])).stdout.trim();
+    expect((await git(repo, ['cherry-pick', cherrySha])).code).toBe(0);
+
+    await commitFile(unmergedTask.worktreePath, 'unmerged.txt', 'unmerged\n', 'feat: unmerged');
+
+    await commitFile(squashTask.worktreePath, 'squash.txt', 'from branch\n', 'feat: squash branch');
+    await commitFile(repo, 'squash.txt', 'from branch\nmodified on main\n', 'feat: squash modified on main');
+
+    const runningTask = await run('[[hang]]');
+    await running(runningTask);
+
+    try {
+      const dryRun = await service.syncMerged({ planId: plan.id, apply: false });
+      expect(dryRun).toHaveLength(4);
+      expect(dryRun.every((r) => !r.marked)).toBe(true);
+      expect(dryRun).toEqual(expect.arrayContaining([
+        { taskId: ancestorTask.id, branch: ancestorTask.branch, verdict: 'ancestor', marked: false },
+        { taskId: cherryTask.id, branch: cherryTask.branch, verdict: 'equivalent', marked: false },
+        { taskId: unmergedTask.id, branch: unmergedTask.branch, verdict: 'no', marked: false },
+        { taskId: squashTask.id, branch: squashTask.branch, verdict: 'no', marked: false },
+      ]));
+      expect(store.getTask(ancestorTask.id)?.status).toBe('review');
+      expect(store.getTask(cherryTask.id)?.status).toBe('review');
+
+      const applied = await service.syncMerged({ planId: plan.id, apply: true });
+      expect(applied).toHaveLength(4);
+      expect(applied).toEqual(expect.arrayContaining([
+        { taskId: ancestorTask.id, branch: ancestorTask.branch, verdict: 'ancestor', marked: true },
+        { taskId: cherryTask.id, branch: cherryTask.branch, verdict: 'equivalent', marked: true },
+        { taskId: unmergedTask.id, branch: unmergedTask.branch, verdict: 'no', marked: false },
+        { taskId: squashTask.id, branch: squashTask.branch, verdict: 'no', marked: false },
+      ]));
+
+      expect(store.getTask(ancestorTask.id)).toMatchObject({ status: 'merged', finishedAt: expect.any(Number) });
+      expect(store.getTask(cherryTask.id)).toMatchObject({ status: 'merged', finishedAt: expect.any(Number) });
+      expect(store.getTask(unmergedTask.id)?.status).toBe('review');
+      expect(store.getTask(squashTask.id)?.status).toBe('review');
+      expect(store.getTask(runningTask.id)?.status).toBe('running');
+      expect(existsSync(ancestorTask.worktreePath)).toBe(true);
+      expect(existsSync(cherryTask.worktreePath)).toBe(true);
+    } finally {
+      await service.stop(runningTask.id);
+    }
+  });
+
+  test('syncMerged without a plan reports a plan whose repo is gone and still checks the others', async () => {
+    const good = await run('[[slow]]');
+    await finished(good);
+    const brokenRepo = await makeTempRepo();
+    const brokenPlan = await service.createPlan({ name: 'broken', repoPath: brokenRepo });
+    const broken = await service.run({ planId: brokenPlan.id, agent: 'fake', title: 'broken', brief: '[[slow]]' });
+    await finished(broken);
+    await service.discard(broken.id).catch(() => {});
+    store.updateTask(broken.id, { status: 'review' });
+    await rm(brokenRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+    const rows = await service.syncMerged({ apply: true });
+    expect(rows).toContainEqual(expect.objectContaining({ taskId: broken.id, verdict: 'error', marked: false, error: expect.stringContaining('repo not found') }));
+    expect(rows).toContainEqual(expect.objectContaining({ taskId: good.id, verdict: 'ancestor', marked: true }));
+  });
+
+  test('gcWorktrees handles clean merged, dirty, active, manually deleted, linked node_modules, and review tasks', async () => {
+    await commitFile(repo, 'node_modules/pkg-a/index.js', 'module.exports = 1;\n', 'add node_modules fixture');
+    await commitFile(repo, 'node_modules/pkg-a/sub/helper.js', 'module.exports = 2;\n', 'add nested file');
+    const beforeRepoNmCount = await countFilesRecursive(path.join(repo, 'node_modules'));
+
+    // 1) Clean merged task older than threshold (with depsMode: 'link')
+    const mergedClean = await service.run({ planId: plan.id, agent: 'fake', title: 'clean merged', brief: '[[slow]]', depsMode: 'link' });
+    await finished(mergedClean);
+    await commitFile(mergedClean.worktreePath, 'clean.txt', 'ok\n', 'feat: clean');
+    expect((await git(repo, ['merge', '--no-ff', '--no-edit', mergedClean.branch])).code).toBe(0);
+    await service.syncMerged({ planId: plan.id, apply: true });
+    store.updateTask(mergedClean.id, { finishedAt: Date.now() - 10 * 60_000 });
+
+    // 2) Dirty worktree (uncommitted file)
+    const dirtyTask = await run('[[fail]]');
+    await finished(dirtyTask);
+    await writeFile(path.join(dirtyTask.worktreePath, 'uncommitted-dirty.txt'), 'dirty\n', 'utf8');
+    store.updateTask(dirtyTask.id, { finishedAt: Date.now() - 10 * 60_000 });
+
+    // 4) Manually deleted worktree dir -> prunable
+    const prunedTask = await run('[[fail]]');
+    await finished(prunedTask);
+    await rm(prunedTask.worktreePath, { recursive: true, force: true });
+    store.updateTask(prunedTask.id, { status: 'failed', finishedAt: Date.now() - 10 * 60_000 });
+
+    // 6) Review task not synced -> excluded
+    const reviewTask = await run('[[slow]]');
+    await finished(reviewTask);
+    store.updateTask(reviewTask.id, { finishedAt: Date.now() - 10 * 60_000 });
+
+    // 3) Active tasks: running, queued, waiting_capacity
+    config.timeouts = { totalMin: 1, idleMin: 1 };
+    config.maxParallelTotal = 1;
+    const runningTask = await run('[[hang]]');
+    await running(runningTask);
+    const queuedTask = await run('[[slow]]');
+    const waitingCapTask = await run('[[slow]]');
+    store.updateRun(store.latestRun(waitingCapTask.id)!.id, { status: 'failed', errorCategory: 'capacity' });
+    store.updateTask(waitingCapTask.id, { status: 'waiting_capacity', capacityRetryAt: Date.now() + 60_000 });
+
+    try {
+      const dryRun = await service.gcWorktrees({ planId: plan.id, olderThanMin: 1, apply: false });
+      expect(dryRun.find((e) => e.taskId === mergedClean.id)).toEqual({ taskId: mergedClean.id, path: mergedClean.worktreePath, action: 'would_remove' });
+      expect(existsSync(mergedClean.worktreePath)).toBe(true);
+      expect(dryRun.find((e) => e.taskId === dirtyTask.id)).toMatchObject({ taskId: dirtyTask.id, action: 'skip_dirty', detail: expect.stringContaining('uncommitted-dirty.txt') });
+      expect(dryRun.find((e) => e.taskId === runningTask.id)?.action).toBe('skip_active');
+      expect(dryRun.find((e) => e.taskId === queuedTask.id)?.action).toBe('skip_active');
+      expect(dryRun.find((e) => e.taskId === waitingCapTask.id)?.action).toBe('skip_active');
+      expect(dryRun.find((e) => e.taskId === prunedTask.id)?.action).toBe('pruned');
+      expect(dryRun.find((e) => e.taskId === reviewTask.id)).toBeUndefined();
+
+      // Also verify olderThanMin: 0 still returns skip_active for active tasks
+      const zeroMin = await service.gcWorktrees({ planId: plan.id, olderThanMin: 0, apply: false });
+      expect(zeroMin.find((e) => e.taskId === runningTask.id)?.action).toBe('skip_active');
+      expect(zeroMin.find((e) => e.taskId === queuedTask.id)?.action).toBe('skip_active');
+      expect(zeroMin.find((e) => e.taskId === waitingCapTask.id)?.action).toBe('skip_active');
+
+      const applied = await service.gcWorktrees({ planId: plan.id, olderThanMin: 1, apply: true });
+      expect(applied.find((e) => e.taskId === mergedClean.id)?.action).toBe('removed');
+      expect(existsSync(mergedClean.worktreePath)).toBe(false);
+      // Branch must still exist after GC (deleteBranch: false)
+      expect((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${mergedClean.branch}`])).code).toBe(0);
+
+      // Repo node_modules must remain untouched when removing linked worktree
+      const afterRepoNmCount = await countFilesRecursive(path.join(repo, 'node_modules'));
+      expect(afterRepoNmCount).toBe(beforeRepoNmCount);
+
+      // Pruned entry must no longer appear as prunable in git worktree list --porcelain
+      expect(applied.find((e) => e.taskId === prunedTask.id)?.action).toBe('pruned');
+      const wtList = (await git(repo, ['-c', 'core.longpaths=true', 'worktree', 'list', '--porcelain'])).stdout;
+      expect(wtList).not.toContain('prunable');
+      expect(wtList.toLowerCase()).not.toContain(prunedTask.worktreePath.toLowerCase());
+    } finally {
+      await service.stop(queuedTask.id).catch(() => {});
+      await service.stop(waitingCapTask.id).catch(() => {});
+      await service.stop(runningTask.id).catch(() => {});
+    }
+  });
+
+  test('AGY defaults to check-only, rejects ask, warns when no commands allowed, and migrates old ask runs on retry', async () => {
+    service = new TaskService({ store, bus, config, adapters: fakeBacked });
+
+    // 1) Default policy with checkCmd
+    const withCheck = await service.run({
+      planId: plan.id,
+      agent: 'agy',
+      title: 'agy default check-only',
+      brief: '[[slow]]',
+      checkCmd: 'node -e "process.exit(0)"',
+    });
+    await finished(withCheck);
+    const run1 = store.latestRun(withCheck.id)!;
+    expect(run1.commandPolicy).toBe(DEFAULT_AGY_POLICY);
+    expect(agyCommandArgs([], run1, 'npm test', withCheck.worktreePath).rules).toContain('command(npm test)');
+
+    // 2) Explicit ask rejected
+    await expect(service.run({
+      planId: plan.id,
+      agent: 'agy',
+      title: 'agy ask',
+      brief: 'hi',
+      commandPolicy: 'ask',
+    })).rejects.toMatchObject({
+      code: 'bad_request',
+      message: expect.stringMatching(/check-only.*--allow-command/i),
+    });
+
+    // 3) No checkCmd and no allowedCommands -> still succeeds and emits no_commands_allowed warning
+    const noCmds = await service.run({
+      planId: plan.id,
+      agent: 'agy',
+      title: 'agy no commands',
+      brief: '[[slow]]',
+    });
+    await finished(noCmds);
+    const events = store.readEvents(store.latestRun(noCmds.id)!.id);
+    expect(events).toContainEqual(expect.objectContaining({
+      event: expect.objectContaining({
+        kind: 'warning',
+        code: 'no_commands_allowed',
+        text: expect.stringContaining('no commands allowed'),
+      }),
+    }));
+
+    // 4) Retry from old DB run with commandPolicy: 'ask' -> new agy run uses check-only
+    store.updateRun(store.latestRun(noCmds.id)!.id, { commandPolicy: 'ask' });
+    const retried = await service.retry(noCmds.id, { note: 'migrate from ask' });
+    expect(retried.commandPolicy).toBe('check-only');
+    await finished(noCmds);
+  });
+
+  test('worktreeRoot places new worktrees under configured root while old default-path tasks still merge and discard', async () => {
+    const legacyMerge = await run('[[slow]]');
+    await finished(legacyMerge);
+    await commitFile(legacyMerge.worktreePath, 'legacy-merge.txt', 'legacy\n', 'feat: legacy merge');
+
+    const legacyDiscard = await run('[[slow]]');
+    await finished(legacyDiscard);
+
+    const customWtRoot = await mkdtemp(path.join(os.tmpdir(), 'fleet-wt-root-'));
+    try {
+      config.worktreeRoot = customWtRoot;
+      const underRoot = await run('[[slow]]');
+      await finished(underRoot);
+      expect(underRoot.worktreePath.toLowerCase().startsWith(path.win32.resolve(customWtRoot).toLowerCase())).toBe(true);
+      expect(existsSync(underRoot.worktreePath)).toBe(true);
+
+      expect(await service.merge(legacyMerge.id)).toEqual({ ok: true });
+      expect(store.getTask(legacyMerge.id)?.status).toBe('merged');
+
+      await service.discard(legacyDiscard.id);
+      expect(store.getTask(legacyDiscard.id)?.status).toBe('discarded');
+    } finally {
+      config.worktreeRoot = undefined;
+      await rm(customWtRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('probe verifies command execution, cwd matching, missing file failure, and cleans up task/worktree', async () => {
+    // Case 1: Fake adapter writes valid .fleet/probe.json
+    service = new TaskService({ store, bus, config, adapters: fakeBacked });
+    const okRes = await service.probe({ repoPath: repo, agent: 'agy' });
+    expect(okRes).toMatchObject({
+      ok: true,
+      cwdMatches: true,
+      commandRan: true,
+      checkPassed: true,
+    });
+    const okTask = store.getTask(okRes.taskId)!;
+    expect(okTask.status).toBe('discarded');
+    expect(existsSync(okTask.worktreePath)).toBe(false);
+
+    // Case 2: Fake adapter writes wrong cwd: 'C:\\'
+    await service.close();
+    const wrongCwdScript = `
+      const fs = require('fs');
+      fs.mkdirSync('.fleet', { recursive: true });
+      fs.writeFileSync('.fleet/probe.json', JSON.stringify({ cwd: 'C:\\\\', node: process.version }));
+      console.log(JSON.stringify({ type: 'message', text: 'probe done' }));
+    `;
+    service = new TaskService({
+      store,
+      bus,
+      config,
+      adapters: (id) => ({
+        ...fakeBacked(id),
+        headless: () => ({ cmd: process.execPath, args: ['-e', wrongCwdScript] }),
+      }),
+    });
+    const mismatchRes = await service.probe({ repoPath: repo, agent: 'agy' });
+    expect(mismatchRes).toMatchObject({
+      ok: false,
+      cwdMatches: false,
+      commandRan: true,
+    });
+    expect(mismatchRes.detail).toContain('C:\\');
+    const mismatchTask = store.getTask(mismatchRes.taskId)!;
+    expect(mismatchTask.status).toBe('discarded');
+    expect(existsSync(mismatchTask.worktreePath)).toBe(false);
+
+    // Case 3: Fake adapter does not write .fleet/probe.json
+    await service.close();
+    service = new TaskService({
+      store,
+      bus,
+      config,
+      adapters: (id) => ({
+        ...fakeBacked(id),
+        headless: () => ({ cmd: process.execPath, args: ['-e', 'console.log(JSON.stringify({ type: "message", text: "skipped" }))'] }),
+      }),
+    });
+    const missingRes = await service.probe({ repoPath: repo, agent: 'agy' });
+    expect(missingRes).toMatchObject({
+      ok: false,
+      commandRan: false,
+    });
+    const missingTask = store.getTask(missingRes.taskId)!;
+    expect(missingTask.status).toBe('discarded');
+    expect(existsSync(missingTask.worktreePath)).toBe(false);
+
+    // Case 4: the agent shell runs the real probe command in another directory (as AGY did in C:\).
+    await service.close();
+    const strayDir = await mkdtemp(path.join(os.tmpdir(), 'fleet-stray-cwd-'));
+    const runElsewhere = `
+      const brief = process.argv.at(-1);
+      const cmd = /Run \`(node -e "[^\`]+")\`/.exec(brief)[1];
+      require('child_process').execSync(cmd, { cwd: ${JSON.stringify(strayDir)}, stdio: 'ignore' });
+      console.log(JSON.stringify({ type: 'message', text: 'probe done' }));
+    `;
+    service = new TaskService({
+      store, bus, config,
+      adapters: (id) => ({ ...fakeBacked(id), headless: (input) => ({ cmd: process.execPath, args: ['-e', runElsewhere, input.brief] }) }),
+    });
+    try {
+      const strayRes = await service.probe({ repoPath: repo, agent: 'agy', check: 'npm test' });
+      expect(strayRes).toMatchObject({ ok: false, commandRan: true, cwdMatches: false });
+      expect(path.win32.resolve(strayRes.actualCwd!).toLowerCase()).toBe(path.win32.resolve(strayDir).toLowerCase());
+      expect(strayRes.detail).toContain('cwd mismatch');
+      expect(strayRes.strayFileRemoved).toBe(path.win32.join(strayDir, '.fleet', 'probe.json'));
+      expect(existsSync(path.join(strayDir, '.fleet'))).toBe(false);
+      expect(strayRes.extraCheck).toEqual({ cmd: 'npm test', ran: false, exitCode: null, output: '' });
+      expect(store.getRun(store.latestRun(strayRes.taskId)!.id)?.brief).toContain('Then run `npm test` once');
+    } finally {
+      await rm(strayDir, { recursive: true, force: true });
+    }
+  });
 });
 
 test('Bus unsubscribe removes only its listener and supports many waiters', () => {
@@ -810,4 +1153,12 @@ test('Bus unsubscribe removes only its listener and supports many waiters', () =
   off();
   bus.emit(message);
   expect(listener).toHaveBeenCalledExactlyOnceWith(message);
+});
+
+test('worktreeInUserProfile flags worktrees under the main user profile only', () => {
+  const profile = 'C:/Users/someone';
+  expect(worktreeInUserProfile('C:/Users/someone/AppData/Local/AgentFleetDesktop/worktrees/app/t-1', profile)).toBe(true);
+  expect(worktreeInUserProfile('C:/fleet-wt/app/t-1', profile)).toBe(false);
+  expect(worktreeInUserProfile('C:/Users/someone-else/wt', profile)).toBe(false);
+  expect(worktreeInUserProfile('C:/fleet-wt/app/t-1', '')).toBe(false);
 });

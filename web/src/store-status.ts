@@ -11,6 +11,7 @@ import type { IconName } from './components/Icon.js';
 const STATUS_META: Record<TaskStatus, { label: string; icon: IconName }> = {
   queued: { label: 'đang chờ', icon: 'status-queued' },
   running: { label: 'đang chạy', icon: 'status-running' },
+  waiting_capacity: { label: 'chờ chỗ', icon: 'status-waiting-capacity' },
   review: { label: 'chờ duyệt', icon: 'status-review' },
   done: { label: 'xong', icon: 'status-done' },
   failed: { label: 'lỗi', icon: 'status-failed' },
@@ -40,6 +41,7 @@ export function statusTone(status: TaskStatus): StatusTone {
       return 'ok';
     case 'done':
     case 'taken_over':
+    case 'waiting_capacity':
       return 'warn';
     case 'failed':
     case 'timeout':
@@ -78,13 +80,16 @@ export type TaskAction = 'stop' | 'markDone' | 'merge' | 'discard';
 
 /**
  * Which actions apply to a status:
- * running → Dừng; taken_over → Đánh dấu xong; review (and legacy done)
- * → Merge/Huỷ; failed/timeout/interrupted → Huỷ. Queued/merged/discarded → none.
+ * running → Dừng; waiting_capacity → Dừng/Huỷ; taken_over → Đánh dấu xong;
+ * review (and legacy done) → Merge/Huỷ; failed/timeout/interrupted → Huỷ.
+ * Queued/merged/discarded → none.
  */
 export function taskActions(status: TaskStatus): TaskAction[] {
   switch (status) {
     case 'running':
       return ['stop'];
+    case 'waiting_capacity':
+      return ['stop', 'discard'];
     case 'taken_over':
       return ['markDone'];
     case 'review':

@@ -1,34 +1,46 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ObservabilitySnapshot } from '../../shared/observability.js';
 
-export function useObservability(planId?: string) {
+export function useObservability(planId?: string, options?: { lite?: boolean; paused?: boolean }) {
   const [snapshot, setSnapshot] = useState<ObservabilitySnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const lite = Boolean(options?.lite);
+  const paused = Boolean(options?.paused);
+  const previousKeyRef = useRef<{ planId: string | undefined; revision: number }>({ planId, revision });
   useEffect(() => {
     let disposed = false;
     let timer: number | undefined;
     let controller: AbortController | null = null;
     let running = false;
-    setSnapshot(null);
+    let hasSnapshot = false;
+    if (previousKeyRef.current.planId !== planId || previousKeyRef.current.revision !== revision) {
+      previousKeyRef.current = { planId, revision };
+      setSnapshot(null);
+    }
+    const params = new URLSearchParams();
+    if (planId) params.set('planId', planId);
+    if (lite) params.set('lite', '1');
+    const query = params.toString();
+    const url = `/api/observability${query ? `?${query}` : ''}`;
     const refresh = async () => {
       if (disposed || running) return;
       running = true;
       controller = new AbortController();
-      const requestTimeout = window.setTimeout(() => controller?.abort(), 10_000);
+      const requestTimeout = window.setTimeout(() => controller?.abort(), hasSnapshot ? 10_000 : 30_000);
       try {
-        const response = await fetch(`/api/observability${planId ? `?planId=${encodeURIComponent(planId)}` : ''}`, { credentials: 'same-origin', signal: controller.signal });
+        const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
         if (!response.ok) throw new Error(`Không tải được số liệu (${response.status})`);
         const data = await response.json() as ObservabilitySnapshot;
-        if (!disposed) { setSnapshot(data); setError(null); }
+        if (!disposed) { hasSnapshot = true; setSnapshot(data); setError(null); }
       } catch (cause) { if (!disposed) setError(cause instanceof Error ? cause.message : String(cause)); }
-      finally { window.clearTimeout(requestTimeout); running = false; if (!disposed) timer = window.setTimeout(refresh, document.hidden ? 15_000 : 3_000); }
+      finally { window.clearTimeout(requestTimeout); running = false; if (!disposed) timer = window.setTimeout(refresh, (document.hidden || paused) ? 20_000 : 5_000); }
     };
     void refresh();
-    const resume = () => { if (!document.hidden) { window.clearTimeout(timer); void refresh(); } };
+    const resume = () => { if (!document.hidden && !paused) { window.clearTimeout(timer); void refresh(); } };
     document.addEventListener('visibilitychange', resume);
     return () => { disposed = true; controller?.abort(); window.clearTimeout(timer); document.removeEventListener('visibilitychange', resume); };
-  }, [planId, revision]);
+  }, [planId, revision, lite, paused]);
   return { snapshot, error, reload: () => setRevision(value => value + 1) };
 }
 

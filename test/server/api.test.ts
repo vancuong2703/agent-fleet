@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,11 +6,12 @@ import { createRequire } from 'node:module';
 import type { EventEmitter } from 'node:events';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { BusMsg, Plan, Task, TaskResult } from '../../shared/types.js';
+import type { BusMsg, GcEntry, Plan, ProbeResult, SyncResult, Task, TaskResult } from '../../shared/types.js';
 import { getAdapter } from '../../server/adapters/index.js';
 import { buildServer, createPtyResolver } from '../../server/api.js';
 import { Bus } from '../../server/bus.js';
 import type { FleetConfig } from '../../server/config.js';
+import { git } from '../../server/git.js';
 import { files } from '../../server/paths.js';
 import type { PtyManager } from '../../server/pty.js';
 import { FleetError, TaskService } from '../../server/service.js';
@@ -95,7 +97,7 @@ test.each(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK', 'EADDRINUSE'] as const)('s
     buildServer: build,
     createPtyResolver: () => () => ({ cmd: 'cmd.exe', args: [], cwd: '.' }),
   }));
-  vi.doMock('../../server/config.js', () => ({ loadConfig: () => ({ port: 4567 }), readOrCreateToken: () => token }));
+  vi.doMock('../../server/config.js', () => ({ loadConfig: () => ({ port: 4567 }), readOrCreateToken: () => token, getConfigWarnings: () => [] }));
   vi.doMock('../../server/store.js', () => ({ Store: class { constructor() { return entryStore; } } }));
   vi.doMock('../../server/service.js', () => ({ TaskService: class { constructor() { return entryService; } } }));
   vi.resetModules();
@@ -110,7 +112,7 @@ test.each(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK', 'EADDRINUSE'] as const)('s
     }
     expect(entryService.recover).toHaveBeenCalledOnce();
     expect(entryApp.listen).toHaveBeenCalledWith({ port: 4567, host: '127.0.0.1' });
-    expect(build).toHaveBeenCalledWith({ service: entryService, store: entryStore, bus: expect.any(Object), token, ptyManager: expect.any(Object), port: 4567, shutdown: expect.any(Function) });
+    expect(build).toHaveBeenCalledWith({ service: entryService, store: entryStore, bus: expect.any(Object), token, ptyManager: expect.any(Object), port: 4567, shutdown: expect.any(Function), autoCheckOnStartup: expect.any(Boolean) });
     expect(log).toHaveBeenCalledExactlyOnceWith('Agent fleet server on http://127.0.0.1:4567');
     expect(await readFile(path.join(root, 'server.pid'), 'utf8')).toBe(String(process.pid));
     expect(order).toEqual(['listen', 'recover']);
@@ -192,6 +194,15 @@ test('GET /api/connections returns connected tool info recorded from client head
   expect(response2.statusCode).toBe(200);
   const connections2 = response2.json<Array<{ requestCount: number }>>();
   expect(connections2[0]?.requestCount).toBe(2);
+
+  const historyRes = await app.inject({ method: 'GET', url: '/api/connections/history', headers });
+  expect(historyRes.statusCode).toBe(200);
+  expect(historyRes.json()).toHaveLength(1);
+  expect(historyRes.json()[0]).toMatchObject({ toolId: 'agy', projectName: 'fleet', requestCount: 2 });
+
+  const dailyRes = await app.inject({ method: 'GET', url: '/api/connections/daily?days=7', headers });
+  expect(dailyRes.statusCode).toBe(200);
+  expect(dailyRes.json()).toHaveLength(7);
 });
 
 async function createTask(brief = 'Sửa "lỗi"\n✓'): Promise<Task> {
@@ -218,7 +229,7 @@ async function connect(suffix = `?token=${token}`, authHeaders?: Record<string, 
   return socket;
 }
 
-describe('HTTP and WebSocket API', () => {
+describe('HTTP and WebSocket API', { timeout: 15_000 }, () => {
   test('dashboard metadata and terminal mutations use the existing authentication boundary', async () => {
     for (const url of ['/api/dashboard', '/api/terminal-sessions']) {
       const response = await app.inject({ method: url.endsWith('terminal-sessions') ? 'POST' : 'GET', url, ...(url.endsWith('terminal-sessions') ? { payload: { agent: 'codex' } } : {}) });
@@ -234,6 +245,9 @@ describe('HTTP and WebSocket API', () => {
     const plan = created.json<Plan>();
     expect((await post('/api/tasks', { planId: plan.id, agent: 'agy', title: 'bad command', brief: '', commandPolicy: 'invalid' })).statusCode).toBe(400);
     expect((await post('/api/tasks', { planId: plan.id, agent: 'agy', title: 'bad command', brief: '', commandPolicy: 'check-only', allowedCommands: ['one\ntwo'] })).statusCode).toBe(400);
+    const askRes = await post('/api/tasks', { planId: plan.id, agent: 'agy', title: 'ask policy', brief: '', commandPolicy: 'ask' });
+    expect(askRes.statusCode).toBe(400);
+    expect(askRes.json().message).toContain('check-only');
     expect(store.listTasks()).toHaveLength(0);
   });
 
@@ -319,7 +333,7 @@ describe('HTTP and WebSocket API', () => {
     expect(status).toBe(403);
   });
 
-  test.each(['queued', 'running', 'merged', 'discarded', 'taken_over', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
+  test.each(['queued', 'waiting_capacity', 'running', 'merged', 'discarded', 'taken_over', 'review', 'done', 'failed', 'timeout', 'quota', 'interrupted'] as const)('PTY checks task status %s before opening', async (status) => {
     const plan = store.createPlan({ name: 'pty', repoPath: repo, baseBranch: 'main' });
     const task = store.createTask({ planId: plan.id, title: 'pty', agent: 'fake', branch: 'unused', worktreePath: repo, checkCmd: null });
     store.updateTask(task.id, { status });
@@ -635,6 +649,33 @@ describe('HTTP and WebSocket API', () => {
     expect((await app.inject({ url: '/api/observability?planId=', headers })).statusCode).toBe(400);
   });
 
+  test('observability supports lite=1 while preserving resource, activeJobs, and session', async () => {
+    const plan = store.createPlan({ name: 'lite-plan', repoPath: repo, baseBranch: 'main' });
+    const finishedTask = store.createTask({ planId: plan.id, agent: 'qodercli', title: 'done', branch: 'unused', worktreePath: root, checkCmd: null });
+    const finishedRun = store.createRun({ taskId: finishedTask.id, agent: 'qodercli', brief: '', note: null });
+    store.updateRun(finishedRun.id, { status: 'done', inputTokens: 100, outputTokens: 10, costUsd: 0.1 });
+    store.appendEvent(finishedRun.id, { kind: 'usage', inputTokens: 100, outputTokens: 10, costUsd: 0.1 });
+
+    const activeTask = store.createTask({ planId: plan.id, agent: 'codex', title: 'active', branch: 'unused', worktreePath: root, checkCmd: null });
+    const activeRun = store.createRun({ taskId: activeTask.id, agent: 'codex', brief: '', note: null });
+    store.updateRun(activeRun.id, { status: 'running' });
+
+    const response = await app.inject({ url: '/api/observability?lite=1', headers });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.resource.scope).toBe('server-only');
+    expect(body.history).toEqual([]);
+    expect(body.plans).toEqual([]);
+    expect(body.usageByTool).toEqual([]);
+    expect(body.usageByModel).toEqual([]);
+    expect(body.usage).toMatchObject({ planId: null, taskCount: 0, runCount: 0 });
+    expect(body.activeJobs).toHaveLength(1);
+    expect(body.activeJobs[0]).toMatchObject({ runId: activeRun.id, status: 'running' });
+    expect(body.runs).toEqual(body.activeJobs);
+    expect(body.session).toMatchObject({ activeRunCount: 1 });
+    expect((await app.inject({ url: '/api/observability?lite=invalid', headers })).statusCode).toBe(400);
+  });
+
   test('API accepts depsMode, timeoutMin, retryOnQuota, and allowedReadDirs', async () => {
     const planRes = await post('/api/plans', { name: 'API Deps', repoPath: repo, depsMode: 'copy' });
     expect(planRes.statusCode).toBe(200);
@@ -692,6 +733,73 @@ describe('HTTP and WebSocket API', () => {
 
     const resSpaces = await app.inject({ url: '/api/agents/dsh/reasoning?model=%20%20', headers });
     expect(resSpaces.statusCode).toBe(200);
+  });
+
+  test('POST /api/tasks/sync and /api/tasks/gc validate input, dry-run, and apply', async () => {
+    for (const url of ['/api/tasks/sync', '/api/tasks/gc', '/api/probe']) {
+      expect((await app.inject({ method: 'POST', url })).statusCode).toBe(401);
+    }
+    expect((await post('/api/tasks/sync', { apply: 'true' })).statusCode).toBe(400);
+    expect((await post('/api/tasks/gc', { apply: 'true' })).statusCode).toBe(400);
+    expect((await post('/api/tasks/gc', { olderThan: 'invalid' })).statusCode).toBe(400);
+
+    const plan = (await post('/api/plans', { name: 'Sync GC', repoPath: repo })).json<Plan>();
+    const t1 = (await post('/api/tasks', { planId: plan.id, agent: 'fake', title: 'Merged externally', brief: 'one' })).json<Task>();
+    const t2 = (await post('/api/tasks', { planId: plan.id, agent: 'fake', title: 'Unmerged', brief: 'two' })).json<Task>();
+    await wait(t1);
+    await wait(t2);
+
+    await writeFile(path.join(t2.worktreePath, 'unmerged.txt'), 'unmerged\n');
+    expect((await git(t2.worktreePath, ['add', '-A'])).code).toBe(0);
+    expect((await git(t2.worktreePath, ['commit', '-m', 'unmerged work'])).code).toBe(0);
+    expect((await git(repo, ['merge', '--ff-only', t1.branch])).code).toBe(0);
+
+    const syncDry = await post('/api/tasks/sync');
+    expect(syncDry.statusCode).toBe(200);
+    expect(syncDry.json<SyncResult[]>()).toEqual([
+      { taskId: t1.id, branch: t1.branch, verdict: 'ancestor', marked: false },
+      { taskId: t2.id, branch: t2.branch, verdict: 'no', marked: false },
+    ]);
+    expect(store.getTask(t1.id)?.status).toBe('review');
+
+    const syncApply = await post('/api/tasks/sync', { planId: plan.id, apply: true });
+    expect(syncApply.statusCode).toBe(200);
+    expect(syncApply.json<SyncResult[]>()).toEqual([
+      { taskId: t1.id, branch: t1.branch, verdict: 'ancestor', marked: true },
+      { taskId: t2.id, branch: t2.branch, verdict: 'no', marked: false },
+    ]);
+    expect(store.getTask(t1.id)?.status).toBe('merged');
+    expect(store.getTask(t2.id)?.status).toBe('review');
+
+    const gcDry = await post('/api/tasks/gc', { planId: plan.id, olderThan: '0m' });
+    expect(gcDry.statusCode).toBe(200);
+    expect(gcDry.json<GcEntry[]>()).toEqual([
+      { taskId: t1.id, path: t1.worktreePath, action: 'would_remove' },
+    ]);
+    expect(existsSync(t1.worktreePath)).toBe(true);
+
+    const gcApply = await post('/api/tasks/gc', { planId: plan.id, olderThan: '0m', apply: true });
+    expect(gcApply.statusCode).toBe(200);
+    expect(gcApply.json<GcEntry[]>()).toEqual([
+      { taskId: t1.id, path: t1.worktreePath, action: 'removed' },
+    ]);
+    expect(existsSync(t1.worktreePath)).toBe(false);
+  });
+
+  test('POST /api/probe runs fake agent, verifies cwd and check, and discards probe task', async () => {
+    expect((await post('/api/probe', { repoPath: repo })).statusCode).toBe(400);
+    expect((await post('/api/probe', { repoPath: repo, agent: 'fake', model: 123 })).statusCode).toBe(400);
+
+    const response = await post('/api/probe', { repoPath: repo, agent: 'fake' });
+    expect(response.statusCode).toBe(200);
+    const result = response.json<ProbeResult>();
+    expect(result).toMatchObject({
+      ok: true,
+      cwdMatches: true,
+      commandRan: true,
+      checkPassed: true,
+    });
+    expect(store.getTask(result.taskId)?.status).toBe('discarded');
   });
 
   test('serves static assets and SPA fallback publicly, with no fallback for API or WS paths', async () => {

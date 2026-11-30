@@ -60,7 +60,7 @@ internal sealed class ResourceSampler(string dataDir, Func<IReadOnlySet<int>> ow
                 previous[key] = cpu;
                 deltaCpu += delta;
                 var bytes = process.WorkingSet64;
-                var privateBytes = process.PrivateMemorySize64;
+                var privateBytes = NativeMethods.TryGetPrivateWorkingSet(process.SafeHandle, out var workingSetPrivate) ? workingSetPrivate : process.PrivateMemorySize64;
                 memory += bytes;
                 privateMemory += privateBytes;
                 identities[pid] = (process.ProcessName.ToLowerInvariant(), privateBytes);

@@ -112,7 +112,7 @@ function accumulate(agg: Agg, entry: Entry, review: TaskReview | undefined, pric
   if (FINISHED.includes(run.status)) {
     agg.finished += 1;
     if (run.durationMs !== null) agg.durations.push(run.durationMs);
-    if (run.errorCategory !== 'quota' && run.errorCategory !== 'auth') {
+    if (run.errorCategory !== 'quota' && run.errorCategory !== 'auth' && run.errorCategory !== 'capacity') {
       agg.successDenom += 1;
       if (run.status === 'done' && run.checkPassed !== false && run.errorCategory === null) agg.successNum += 1;
     }

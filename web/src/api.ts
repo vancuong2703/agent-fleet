@@ -25,8 +25,23 @@ import type {
   TaskReview,
 } from '../../shared/eval.js';
 export type { RepositoryValidation } from '../../shared/repository.js';
-import type { ConnectedClient } from '../../shared/connections.js';
-export type { ConnectedClient, ConnectedToolId } from '../../shared/connections.js';
+import type {
+  ConnectedClient,
+  ConnectionDailyStat,
+  ConnectionHistoryEntry,
+} from '../../shared/connections.js';
+export type {
+  ConnectedClient,
+  ConnectedToolId,
+  ConnectionDailyStat,
+  ConnectionDailyToolStat,
+  ConnectionHistoryEntry,
+} from '../../shared/connections.js';
+import type { DashboardAgent } from '../../shared/dashboard.js';
+import type { AgyAccountInfo } from '../../shared/agy-accounts.js';
+export type { AgyAccountInfo } from '../../shared/agy-accounts.js';
+import type { AppSettings } from '../../shared/settings.js';
+import type { FleetAgentModelsStatus, FleetStatusResponse } from '../../shared/status.js';
 
 /** `GET /api/agents` row. */
 export interface AgentInfo {
@@ -115,6 +130,12 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 export const api = {
   leaderGuide: (): Promise<LeaderGuide> => request('/api/leader-guide'),
   connections: (): Promise<ConnectedClient[]> => request('/api/connections'),
+  connectionsHistory: (limit?: number): Promise<ConnectionHistoryEntry[]> =>
+    request(`/api/connections/history${query(limit === undefined ? undefined : { limit })}`),
+  connectionsDaily: (days?: number): Promise<ConnectionDailyStat[]> =>
+    request(`/api/connections/daily${query(days === undefined ? undefined : { days })}`),
+  clearConnectionsHistory: (): Promise<{ ok: boolean }> =>
+    request('/api/connections/history', jsonInit('DELETE')),
   health: (): Promise<{ ok: boolean }> => request('/api/health'),
 
   plans: (): Promise<Plan[]> => request('/api/plans'),
@@ -132,6 +153,7 @@ export const api = {
   createTask: (body: {
     planId: string;
     agent: AgentId;
+    account?: string | null;
     title: string;
     brief: string;
     checkCmd?: string;
@@ -143,6 +165,7 @@ export const api = {
     timeoutMin?: number;
     allowedReadDirs?: string[];
     retryOnQuota?: boolean;
+    retryOnCapacity?: boolean;
   }): Promise<Task> => request('/api/tasks', jsonInit('POST', body)),
   task: (id: string): Promise<TaskResult> => request(`/api/tasks/${id}`),
   runs: (id: string): Promise<Run[]> => request(`/api/tasks/${id}/runs`),
@@ -175,6 +198,7 @@ export const api = {
   },
   retry: (id: string, body: {
     agent?: AgentId;
+    account?: string | null;
     note: string;
     commandPolicy?: 'ask' | 'check-only' | 'auto';
     allowedCommands?: string[];
@@ -184,6 +208,7 @@ export const api = {
     timeoutMin?: number;
     allowedReadDirs?: string[];
     retryOnQuota?: boolean;
+    retryOnCapacity?: boolean;
   }): Promise<Run> =>
     request(`/api/tasks/${id}/retry`, jsonInit('POST', body)),
   stop: (id: string): Promise<void> => request(`/api/tasks/${id}/stop`, jsonInit('POST')),
@@ -224,6 +249,24 @@ export const api = {
   /** Full pricing/alias/rank-weight file kept by the leader. */
   modelPrices: (): Promise<ModelPrices> => request('/api/model-prices'),
   saveModelPrices: (prices: ModelPrices): Promise<ModelPrices> => request('/api/model-prices', jsonInit('PUT', prices)),
+
+  /** App settings (e.g. startup check toggle). */
+  settings: (): Promise<AppSettings> => request('/api/settings'),
+  updateSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
+    request('/api/settings', jsonInit('PATCH', patch)),
+
+  /** Unified fleet CLI status and model catalogue status. */
+  fleetStatus: (opts?: { agent?: DashboardAgent; refresh?: boolean }): Promise<FleetStatusResponse> =>
+    request(`/api/status${query(opts ? { agent: opts.agent, refresh: opts.refresh ? 1 : undefined } : undefined)}`),
+  fleetModels: (opts?: { agent?: DashboardAgent; refresh?: boolean; all?: boolean }): Promise<FleetAgentModelsStatus[]> =>
+    request(`/api/models${query(opts ? { agent: opts.agent, refresh: opts.refresh ? 1 : undefined, all: opts.all ? 1 : undefined } : undefined)}`),
+
+  /** Discovered AGY accounts, live check, and desktop account manager launcher. */
+  agyAccounts: (): Promise<AgyAccountInfo[]> => request('/api/agy-accounts'),
+  checkAgyAccounts: (account?: string): Promise<AgyAccountInfo[]> =>
+    request('/api/agy-accounts/check', jsonInit('POST', account ? { account } : {})),
+  openAgyAccountManager: (): Promise<{ ok: boolean }> =>
+    request('/api/agy-accounts/open-manager', jsonInit('POST', {})),
 };
 
 export type Api = typeof api;

@@ -2,13 +2,30 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ModelIdentity, ObservabilitySnapshot, ProcessResourceSample, ResourceSample, RunObservation, RunResourceSummary, UsageSummary } from '../shared/observability.js';
-import type { FleetEvent, Run, StoredEvent, Task } from '../shared/types.js';
+import type {
+  ModelIdentity,
+  ObservabilitySnapshot,
+  ProcessResourceSample,
+  ResourceSample,
+  RunObservation,
+  RunResourceSummary,
+  SessionAgentUsage,
+  SessionModelUsage,
+  SessionUsageSummary,
+  UsageSummary,
+} from '../shared/observability.js';
+import type { AgentId, FleetEvent, Run, StoredEvent, Task } from '../shared/types.js';
 import { getAdapter } from './adapters/index.js';
 import { configuredModel, withMetadata } from './adapters/metadata.js';
 import type { Bus } from './bus.js';
-import { ModelUsageLedger, isGenericModel, usageByModel as collectUsageByModel, usageByTool as collectUsageByTool } from './model-usage.js';
-import { dataDir } from './paths.js';
+import {
+  ModelUsageLedger,
+  type SerializedModelUsageLedger,
+  isGenericModel,
+  usageByModel as collectUsageByModel,
+  usageByTool as collectUsageByTool,
+} from './model-usage.js';
+import { dataDir, files } from './paths.js';
 import type { Store } from './store.js';
 
 const SAMPLE_INTERVAL_MS = 5_000;
@@ -139,7 +156,7 @@ export function summarizeUsage(planId: string | null, tasks: Task[], observation
   const measured = observations.flatMap((run) => run.resources ? [run.resources] : []);
   return {
     planId, taskCount: tasks.length, runCount: observations.length,
-    completedRuns: observations.filter((run) => !['queued', 'running', 'taken_over'].includes(run.status)).length,
+    completedRuns: observations.filter((run) => !isActiveStatus(run.status)).length,
     inputTokens: sumKnown(observations.map((run) => run.inputTokens)),
     outputTokens: sumKnown(observations.map((run) => run.outputTokens)),
     costUsd: sumKnown(observations.map((run) => run.costUsd)), credits: sumKnown(observations.map((run) => run.credits)),
@@ -157,14 +174,80 @@ export function summarizeUsage(planId: string | null, tasks: Task[], observation
   };
 }
 
+const ACTIVE_STATUSES = ['running', 'queued', 'taken_over'] as const;
+const isActiveStatus = (status: Run['status']): boolean => (ACTIVE_STATUSES as readonly string[]).includes(status);
+
+interface LogFingerprint {
+  exists: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+function logFingerprint(runId: string): LogFingerprint {
+  try {
+    const st = statSync(files.logReadOnly(runId));
+    return { exists: true, size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    return { exists: false, size: 0, mtimeMs: 0 };
+  }
+}
+
+interface CachedRunEntry {
+  size: number;
+  mtimeMs: number;
+  lastSeq: number;
+  activity: string;
+  lastEventAt: number | null;
+  hasModel: boolean;
+  hasUsage: boolean;
+  ledger: SerializedModelUsageLedger;
+}
+
+interface RunCachePersistence {
+  version: 1;
+  runs: Record<string, CachedRunEntry>;
+}
+
+interface SessionTokenBucket {
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+}
+
+const emptyTokenBucket = (): SessionTokenBucket => ({
+  inputTokens: null,
+  cachedInputTokens: null,
+  outputTokens: null,
+  reasoningTokens: null,
+});
+
+const addNullable = (current: number | null, delta: number | null): number | null =>
+  delta === null ? current : (current ?? 0) + delta;
+
+function addTokens(bucket: SessionTokenBucket, delta: Partial<SessionTokenBucket>): void {
+  if (delta.inputTokens !== undefined) bucket.inputTokens = addNullable(bucket.inputTokens, delta.inputTokens);
+  if (delta.cachedInputTokens !== undefined) bucket.cachedInputTokens = addNullable(bucket.cachedInputTokens, delta.cachedInputTokens);
+  if (delta.outputTokens !== undefined) bucket.outputTokens = addNullable(bucket.outputTokens, delta.outputTokens);
+  if (delta.reasoningTokens !== undefined) bucket.reasoningTokens = addNullable(bucket.reasoningTokens, delta.reasoningTokens);
+}
+
+const computeTotalTokens = (inputTokens: number | null, outputTokens: number | null): number | null =>
+  inputTokens !== null || outputTokens !== null ? (inputTokens ?? 0) + (outputTokens ?? 0) : null;
+
 interface PersistedRun extends RunResourceSummary { processCpu: Record<string, number> }
 interface Persistence { version: 1; history: ResourceSample[]; runs: PersistedRun[] }
 
 /** One sampler per server, with bounded history and incremental event aggregation. */
 export class Observability {
   private readonly directory: string;
+  private readonly startedAt: number;
   private readonly summaries = new Map<string, PersistedRun>();
   private readonly info = new Map<string, RunInfo>();
+  private readonly runCache = new Map<string, CachedRunEntry>();
+  private runCacheDirty = false;
+  private closed = false;
+  private warming: Promise<void> | null = null;
   private history: ResourceSample[] = [];
   private latest: ResourceSample | null = null;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -176,10 +259,11 @@ export class Observability {
   private configuredModels = new Map<string, string>();
   private readonly version: string;
 
-  constructor(private readonly store: Store, private readonly bus: Bus, directory?: string) {
+  constructor(private readonly store: Store, private readonly bus: Bus, directory?: string, startedAt?: number) {
     this.directory = directory ?? dataDir();
+    this.startedAt = startedAt ?? Date.now();
     try { this.version = String(JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version); }
-    catch { this.version = '2.7.46'; }
+    catch { this.version = '2.7.77'; }
     this.restore();
   }
 
@@ -196,6 +280,7 @@ export class Observability {
   }
 
   close(): void {
+    this.closed = true;
     clearInterval(this.timer);
     this.timer = undefined;
     this.off?.();
@@ -203,11 +288,77 @@ export class Observability {
     this.persist();
   }
 
-  snapshot(planId?: string): ObservabilitySnapshot {
+  private buildNotes(resource: ResourceSample): string[] {
+    return [
+      resource.scope === 'desktop-process-tree' ? 'CPU/RAM bao gồm cửa sổ desktop, server và các tiến trình con đang đo.' : 'CPU/RAM hiện chỉ đo server Node; mở app desktop để đo cả cây tiến trình.',
+      'Token, USD và credit chỉ cộng số liệu agent báo; thiếu dữ liệu được giữ là chưa rõ. Không quy đổi credit thuê bao từ USD/token.',
+      'Tài nguyên theo run được lấy mẫu mỗi 5 giây; tiến trình tồn tại ngắn giữa hai mẫu có thể không được ghi nhận. RAM là working set, không phải tổng RAM tiêu thụ theo thời gian.',
+      ...(resource.gpu === null ? ['GPU chưa có nguồn đo khả dụng; không suy diễn mức sử dụng GPU từ CPU hoặc agent.'] : []),
+      ...(resource.gpu?.scope === 'system' ? ['GPU là mức sử dụng toàn thiết bị trên máy, bao gồm các ứng dụng khác; không quy cho Fleet hoặc một run cụ thể.'] : []),
+      ...(resource.gpu?.scope === 'desktop-process-tree' ? ['GPU desktop lấy từ bộ đếm Windows của các tiến trình Fleet: phần trăm là engine bận nhất, không cộng các engine; bộ nhớ là dedicated GPU memory của các tiến trình được đo.'] : []),
+    ];
+  }
+
+  snapshot(planId?: string, options?: { lite?: boolean }): ObservabilitySnapshot {
     const now = Date.now();
     if (!this.latest || now - this.latest.sampledAt >= SAMPLE_INTERVAL_MS) this.sample();
-    const allTasks = this.store.listTasks();
+    const resource = this.latest!;
+    const app = {
+      version: this.version,
+      platform: process.platform,
+      nodeVersion: process.versions.node,
+      uptimeMs: Math.floor(process.uptime() * 1_000),
+      desktop: resource.scope === 'desktop-process-tree',
+    };
+    const system = {
+      totalMemoryBytes: totalmem(),
+      usedMemoryBytes: totalmem() - freemem(),
+      logicalCpuCount: availableParallelism(),
+    };
+    const notes = this.buildNotes(resource);
     const allRuns = this.store.listRuns();
+
+    if (options?.lite) {
+      const taskIds = planId !== undefined
+        ? new Set(this.store.listTasks().filter((task) => task.planId === planId).map((task) => task.id))
+        : null;
+      const activeRunCandidates = allRuns.filter((run) => isActiveStatus(run.status));
+      let refreshedConfig = false;
+      if (activeRunCandidates.length > 0) {
+        this.refreshConfiguredModels();
+        refreshedConfig = true;
+      }
+      const allActiveObservations = activeRunCandidates.map((run) => this.observeRun(run, now));
+      const activeById = new Map(allActiveObservations.map((obs) => [obs.runId, obs]));
+      const activeRuns = taskIds ? allActiveObservations.filter((run) => taskIds.has(run.taskId)) : allActiveObservations;
+      const session = this.summarizeSessionRuns(allRuns, now, (run) => {
+        const cached = activeById.get(run.id);
+        if (cached) return cached;
+        if (!refreshedConfig) {
+          this.refreshConfiguredModels();
+          refreshedConfig = true;
+        }
+        return this.observeRun(run, now);
+      });
+      if (this.runCacheDirty) this.persistRunCache();
+      return {
+        sampledAt: now,
+        app,
+        resource,
+        history: [],
+        system,
+        usage: summarizeUsage(planId ?? null, [], []),
+        plans: [],
+        runs: activeRuns,
+        activeJobs: activeRuns,
+        usageByTool: [],
+        usageByModel: [],
+        session,
+        notes,
+      };
+    }
+
+    const allTasks = this.store.listTasks();
     this.refreshConfiguredModels();
     const allObservations = allRuns.map((run) => this.observeRun(run, now));
     const tasks = allTasks.filter((task) => planId === undefined || task.planId === planId);
@@ -218,25 +369,169 @@ export class Observability {
       const ids = new Set(planTasks.map((task) => task.id));
       return summarizeUsage(plan.id, planTasks, allObservations.filter((run) => ids.has(run.taskId)));
     });
-    const resource = this.latest!;
-    return {
+    const result: ObservabilitySnapshot = {
       sampledAt: now,
-      app: { version: this.version, platform: process.platform, nodeVersion: process.versions.node,
-        uptimeMs: Math.floor(process.uptime() * 1_000), desktop: resource.scope === 'desktop-process-tree' },
-      resource, history: this.history.slice(),
-      system: { totalMemoryBytes: totalmem(), usedMemoryBytes: totalmem() - freemem(), logicalCpuCount: availableParallelism() },
-      usage: summarizeUsage(planId ?? null, tasks, runs), plans, runs,
-      activeJobs: runs.filter((run) => ['running', 'queued', 'taken_over'].includes(run.status)),
+      app,
+      resource,
+      history: this.history.slice(),
+      system,
+      usage: summarizeUsage(planId ?? null, tasks, runs),
+      plans,
+      runs,
+      activeJobs: runs.filter((run) => isActiveStatus(run.status)),
       usageByTool: collectUsageByTool(runs),
       usageByModel: collectUsageByModel(runs),
-      notes: [
-        resource.scope === 'desktop-process-tree' ? 'CPU/RAM bao gồm cửa sổ desktop, server và các tiến trình con đang đo.' : 'CPU/RAM hiện chỉ đo server Node; mở app desktop để đo cả cây tiến trình.',
-        'Token, USD và credit chỉ cộng số liệu agent báo; thiếu dữ liệu được giữ là chưa rõ. Không quy đổi credit thuê bao từ USD/token.',
-        'Tài nguyên theo run được lấy mẫu mỗi 5 giây; tiến trình tồn tại ngắn giữa hai mẫu có thể không được ghi nhận. RAM là working set, không phải tổng RAM tiêu thụ theo thời gian.',
-        ...(resource.gpu === null ? ['GPU chưa có nguồn đo khả dụng; không suy diễn mức sử dụng GPU từ CPU hoặc agent.'] : []),
-        ...(resource.gpu?.scope === 'system' ? ['GPU là mức sử dụng toàn thiết bị trên máy, bao gồm các ứng dụng khác; không quy cho Fleet hoặc một run cụ thể.'] : []),
-        ...(resource.gpu?.scope === 'desktop-process-tree' ? ['GPU desktop lấy từ bộ đếm Windows của các tiến trình Fleet: phần trăm là engine bận nhất, không cộng các engine; bộ nhớ là dedicated GPU memory của các tiến trình được đo.'] : []),
-      ],
+      session: this.computeSessionUsage(allRuns, allObservations, now),
+      notes,
+    };
+    if (this.runCacheDirty) this.persistRunCache();
+    return result;
+  }
+
+  async snapshotAsync(planId?: string, options?: { lite?: boolean }): Promise<ObservabilitySnapshot> {
+    if (!options?.lite) {
+      await this.warmRuns(this.store.listRuns());
+      if (this.runCacheDirty) this.persistRunCache();
+    }
+    return this.snapshot(planId, options);
+  }
+
+  warmInBackground(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.warming) return this.warming;
+    let current: Promise<void> | null = null;
+    current = this.warmRuns(this.store.listRuns()).finally(() => {
+      if (this.warming === current) this.warming = null;
+    });
+    this.warming = current;
+    return current;
+  }
+
+  sessionSummary(now = Date.now()): SessionUsageSummary {
+    let refreshedConfig = false;
+    return this.summarizeSessionRuns(this.store.listRuns(), now, (run) => {
+      if (!refreshedConfig) {
+        this.refreshConfiguredModels();
+        refreshedConfig = true;
+      }
+      return this.observeRun(run, now);
+    });
+  }
+
+  private async warmRuns(runs: Run[]): Promise<void> {
+    let diskScans = 0;
+    for (const run of runs) {
+      if (this.closed) return;
+      if (this.info.has(run.id)) continue;
+      const { scannedFromDisk } = this.ensureRunInfoWithOrigin(run);
+      if (scannedFromDisk) {
+        diskScans++;
+        if (diskScans % 8 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (this.closed) return;
+        }
+      }
+    }
+    if (!this.closed && this.runCacheDirty) this.persistRunCache();
+  }
+
+  private computeSessionUsage(allRuns: Run[], allObservations: RunObservation[], now: number): SessionUsageSummary {
+    const observationByRun = new Map(allObservations.map((obs) => [obs.runId, obs]));
+    return this.summarizeSessionRuns(allRuns, now, (run) => observationByRun.get(run.id));
+  }
+
+  private summarizeSessionRuns(
+    allRuns: Run[],
+    now: number,
+    getObservation: (run: Run) => RunObservation | undefined,
+  ): SessionUsageSummary {
+    const sessionRuns = allRuns.filter((run) => {
+      const ts = run.startedAt ?? run.endedAt;
+      return (ts !== null && ts >= this.startedAt) || isActiveStatus(run.status);
+    });
+    const total = emptyTokenBucket();
+    const byAgentMap = new Map<AgentId, SessionTokenBucket & { agent: AgentId; runCount: number; activeRunCount: number }>();
+    const byModelMap = new Map<string, SessionTokenBucket & { agent: AgentId; model: string; runCount: number }>();
+    let activeRunCount = 0;
+    let tokenRuns = 0;
+
+    const ensureAgent = (agent: AgentId) => {
+      let entry = byAgentMap.get(agent);
+      if (!entry) {
+        entry = { ...emptyTokenBucket(), agent, runCount: 0, activeRunCount: 0 };
+        byAgentMap.set(agent, entry);
+      }
+      return entry;
+    };
+
+    const ensureModel = (agent: AgentId, model: string) => {
+      const key = `${agent}\0${model}`;
+      let entry = byModelMap.get(key);
+      if (!entry) {
+        entry = { ...emptyTokenBucket(), agent, model, runCount: 0 };
+        byModelMap.set(key, entry);
+      }
+      return { key, entry };
+    };
+
+    for (const run of sessionRuns) {
+      const active = isActiveStatus(run.status);
+      if (active) activeRunCount++;
+      const agentEntry = ensureAgent(run.agent);
+      agentEntry.runCount++;
+      if (active) agentEntry.activeRunCount++;
+
+      const usageRows = typeof this.store.listModelUsage === 'function'
+        ? this.store.listModelUsage({ runId: run.id })
+        : [];
+      if (usageRows.length > 0) {
+        const seenModels = new Set<string>();
+        let runHasTokens = false;
+        for (const row of usageRows) {
+          addTokens(total, row);
+          addTokens(agentEntry, row);
+          const { key, entry: modelEntry } = ensureModel(row.agent, row.model);
+          if (!seenModels.has(key)) {
+            seenModels.add(key);
+            modelEntry.runCount++;
+          }
+          addTokens(modelEntry, row);
+          if (row.inputTokens !== null || row.outputTokens !== null) runHasTokens = true;
+        }
+        if (runHasTokens) tokenRuns++;
+        continue;
+      }
+
+      const obs = getObservation(run);
+      if (!obs) continue;
+      addTokens(total, { inputTokens: obs.inputTokens, outputTokens: obs.outputTokens });
+      addTokens(agentEntry, { inputTokens: obs.inputTokens, outputTokens: obs.outputTokens });
+      const { entry: modelEntry } = ensureModel(run.agent, obs.model ?? 'unknown');
+      modelEntry.runCount++;
+      addTokens(modelEntry, { inputTokens: obs.inputTokens, outputTokens: obs.outputTokens });
+      if (obs.inputTokens !== null || obs.outputTokens !== null) tokenRuns++;
+    }
+
+    const totalTokens = computeTotalTokens(total.inputTokens, total.outputTokens);
+    const tokensPerRun = tokenRuns > 0 && totalTokens !== null ? Math.round(totalTokens / tokenRuns) : null;
+    const byAgent: SessionAgentUsage[] = [...byAgentMap.values()]
+      .map((entry) => ({ ...entry, totalTokens: computeTotalTokens(entry.inputTokens, entry.outputTokens) }))
+      .sort((a, b) => (b.totalTokens ?? -1) - (a.totalTokens ?? -1) || a.agent.localeCompare(b.agent));
+    const byModel: SessionModelUsage[] = [...byModelMap.values()]
+      .map((entry) => ({ ...entry, totalTokens: computeTotalTokens(entry.inputTokens, entry.outputTokens) }))
+      .sort((a, b) => (b.totalTokens ?? -1) - (a.totalTokens ?? -1) || a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent));
+
+    return {
+      startedAt: this.startedAt,
+      uptimeMs: Math.max(0, now - this.startedAt),
+      runCount: sessionRuns.length,
+      activeRunCount,
+      completedRunCount: sessionRuns.length - activeRunCount,
+      ...total,
+      totalTokens,
+      tokensPerRun,
+      byAgent,
+      byModel,
     };
   }
 
@@ -253,25 +548,123 @@ export class Observability {
     return this.store.iterateEvents?.(runId) ?? this.store.readEvents(runId);
   }
 
-  /**
-   * Older runs may only contain `raw` JSON lines when the normalizer did not yet
-   * recognize a shape. Parse those at most once per run to seed a missing model
-   * or usage, never both a normalized and a seeded copy of the same event.
-   */
-  private seedRaw(info: RunInfo, run: Run): void {
-    if (info.rawSeeded) return;
-    info.rawSeeded = true;
-    const hasModel = info.hasModel;
-    const hasUsage = info.hasUsage;
-    if (hasModel && hasUsage) return;
-    const parse = withMetadata(getAdapter(run.agent).createParser(), run.agent);
-    for (const entry of this.historyEvents(run.id)) {
-      if (entry.event.kind !== 'raw') continue;
-      for (const event of parse(entry.event.text, entry.event.stream)) {
-        if (event.kind === 'model' && !hasModel) trackModel(info, event);
-        else if (event.kind === 'usage' && !hasUsage) info.ledger.addUsage(event);
+  private applyRawMetadata(
+    info: RunInfo,
+    agent: AgentId,
+    rawEntries: ReadonlyArray<{ text: string; stream: 'stdout' | 'stderr' }>,
+  ): void {
+    const hadModel = info.hasModel;
+    const hadUsage = info.hasUsage;
+    if (hadModel && hadUsage) return;
+    const parse = withMetadata(getAdapter(agent).createParser(), agent);
+    for (const raw of rawEntries) {
+      for (const event of parse(raw.text, raw.stream)) {
+        if (event.kind === 'model' && !hadModel) {
+          trackModel(info, event);
+          info.hasModel = true;
+        } else if (event.kind === 'usage' && !hadUsage) {
+          info.ledger.addUsage(event);
+          info.hasUsage = true;
+        }
       }
     }
+  }
+
+  private seedRawOnce(info: RunInfo, run: Run): void {
+    const rawEntries: Array<{ text: string; stream: 'stdout' | 'stderr' }> = [];
+    for (const entry of this.historyEvents(run.id)) {
+      if (entry.event.kind === 'raw') {
+        rawEntries.push({ text: entry.event.text, stream: entry.event.stream });
+      }
+    }
+    if (rawEntries.length > 0) {
+      this.applyRawMetadata(info, run.agent, rawEntries);
+    }
+  }
+
+  /**
+   * Build or return cached RunInfo in a single pass over historyEvents,
+   * falling back to persisted runCache for settled runs when the JSONL
+   * fingerprint is unchanged.
+   */
+  private ensureRunInfo(run: Run): RunInfo {
+    return this.ensureRunInfoWithOrigin(run).info;
+  }
+
+  private ensureRunInfoWithOrigin(run: Run): { info: RunInfo; scannedFromDisk: boolean } {
+    const existing = this.info.get(run.id);
+    if (existing) {
+      if (existing.rawSeeded) return { info: existing, scannedFromDisk: false };
+      existing.rawSeeded = true;
+      let scanned = false;
+      if (!existing.hasModel || !existing.hasUsage) {
+        this.seedRawOnce(existing, run);
+        scanned = true;
+      }
+      return { info: existing, scannedFromDisk: scanned };
+    }
+
+    const settled = !isActiveStatus(run.status);
+    const fp = settled ? logFingerprint(run.id) : { exists: false, size: 0, mtimeMs: 0 };
+    if (settled && fp.exists) {
+      const cached = this.runCache.get(run.id);
+      if (cached && cached.size === fp.size && cached.mtimeMs === fp.mtimeMs) {
+        const ledger = ModelUsageLedger.fromJSON(cached.ledger);
+        if (ledger) {
+          const info: RunInfo = {
+            lastSeq: cached.lastSeq,
+            activity: cached.activity,
+            lastEventAt: cached.lastEventAt,
+            ledger,
+            rawSeeded: true,
+            hasModel: cached.hasModel,
+            hasUsage: cached.hasUsage,
+          };
+          this.info.set(run.id, info);
+          return { info, scannedFromDisk: false };
+        }
+      }
+    }
+
+    const info = emptyInfo();
+    this.info.set(run.id, info);
+    let rawEntries: Array<{ text: string; stream: 'stdout' | 'stderr' }> = [];
+    for (const entry of this.historyEvents(run.id)) {
+      applyEvent(info, entry);
+      if ((!info.hasModel || !info.hasUsage) && entry.event.kind === 'raw') {
+        rawEntries.push({ text: entry.event.text, stream: entry.event.stream });
+      } else if (info.hasModel && info.hasUsage && rawEntries.length > 0) {
+        rawEntries = [];
+      }
+    }
+    if ((!info.hasModel || !info.hasUsage) && rawEntries.length > 0) {
+      this.applyRawMetadata(info, run.agent, rawEntries);
+    }
+    info.rawSeeded = true;
+
+    if (settled && fp.exists) {
+      this.cacheRun(run.id, fp, info);
+    }
+    return { info, scannedFromDisk: true };
+  }
+
+  private cacheRun(runId: string, fp: LogFingerprint, info: RunInfo): void {
+    const entry: CachedRunEntry = {
+      size: fp.size,
+      mtimeMs: fp.mtimeMs,
+      lastSeq: info.lastSeq,
+      activity: info.activity,
+      lastEventAt: info.lastEventAt,
+      hasModel: info.hasModel,
+      hasUsage: info.hasUsage,
+      ledger: info.ledger.toJSON(),
+    };
+    this.runCache.delete(runId);
+    this.runCache.set(runId, entry);
+    while (this.runCache.size > SUMMARY_LIMIT) {
+      this.runCache.delete(this.runCache.keys().next().value!);
+    }
+    this.runCacheDirty = true;
   }
 
   private refreshConfiguredModels(): void {
@@ -290,8 +683,7 @@ export class Observability {
   }
 
   private observeRun(run: Run, now: number): RunObservation {
-    const info = this.ensureInfo(run.id);
-    this.seedRaw(info, run);
+    const info = this.ensureRunInfo(run);
     // Current config is not evidence of which model an old finished run used.
     const reportedModels = info.ledger.models();
     const configured = reportedModels.length === 0 && ['queued', 'running'].includes(run.status) ? this.configuredModels.get(run.agent) ?? null : null;
@@ -380,6 +772,11 @@ export class Observability {
   }
 
   private restore(): void {
+    this.restoreSummaries();
+    this.restoreRunCache();
+  }
+
+  private restoreSummaries(): void {
     try {
       const file = path.join(this.directory, 'observability.json');
       if (!existsSync(file) || statSync(file).size > 10_000_000) return;
@@ -397,6 +794,42 @@ export class Observability {
     } catch { /* A corrupt optional metrics file must never prevent startup. */ }
   }
 
+  private restoreRunCache(): void {
+    try {
+      const file = path.join(this.directory, 'observability-node-run-cache.json');
+      if (!existsSync(file) || statSync(file).size > 25_000_000) return;
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as RunCachePersistence;
+      const runs = saved && saved.version === 1 ? record(saved.runs) : null;
+      if (!runs) return;
+      for (const [runId, rawEntry] of Object.entries(runs).slice(-SUMMARY_LIMIT)) {
+        const entry = record(rawEntry);
+        if (
+          !entry
+          || !nonnegative(entry.size)
+          || !nonnegative(entry.mtimeMs)
+          || !integer(entry.lastSeq)
+          || typeof entry.activity !== 'string'
+          || (entry.lastEventAt !== null && !nonnegative(entry.lastEventAt))
+          || typeof entry.hasModel !== 'boolean'
+          || typeof entry.hasUsage !== 'boolean'
+          || !ModelUsageLedger.fromJSON(entry.ledger)
+        ) {
+          continue;
+        }
+        this.runCache.set(runId, {
+          size: entry.size,
+          mtimeMs: entry.mtimeMs,
+          lastSeq: entry.lastSeq,
+          activity: entry.activity.slice(0, 300),
+          lastEventAt: entry.lastEventAt,
+          hasModel: entry.hasModel,
+          hasUsage: entry.hasUsage,
+          ledger: entry.ledger as SerializedModelUsageLedger,
+        });
+      }
+    } catch { /* A corrupt optional run cache must never prevent startup. */ }
+  }
+
   private persist(): void {
     try {
       const file = path.join(this.directory, 'observability.json');
@@ -405,6 +838,19 @@ export class Observability {
       writeFileSync(temporary, JSON.stringify(saved), 'utf8');
       renameSync(temporary, file);
       this.lastPersistAt = Date.now();
+    } catch { /* Disk-full/read-only metrics storage does not interrupt an agent run. */ }
+    if (this.runCacheDirty) this.persistRunCache();
+  }
+
+  private persistRunCache(): void {
+    if (!this.runCacheDirty) return;
+    try {
+      const file = path.join(this.directory, 'observability-node-run-cache.json');
+      const saved: RunCachePersistence = { version: 1, runs: Object.fromEntries(this.runCache) };
+      const temporary = `${file}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify(saved), 'utf8');
+      renameSync(temporary, file);
+      this.runCacheDirty = false;
     } catch { /* Disk-full/read-only metrics storage does not interrupt an agent run. */ }
   }
 }

@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ANTI CLI TOOL</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="cockpit-app" id="appRoot">
+    <header class="topbar" role="banner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 12 12 17 22 12"></polyline>
+            <polyline points="2 17 12 22 22 17"></polyline>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">ANTI CLI TOOL</span>
+          <span class="brand-count mono num" id="accountTotalCount">0</span>
+        </div>
+      </div>
+
+      <div class="workspace-picker" id="workspacePicker">
+        <div class="combo-wrap" id="folderComboWrap">
+          <span class="combo-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </span>
+          <input
+            type="text"
+            id="folderInput"
+            class="combo-input mono"
+            placeholder="Thư mục dự án mở AGY…"
+            aria-label="Thư mục dự án để mở AGY hoặc CMD"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button
+            type="button"
+            id="folderDropdownBtn"
+            class="combo-chevron"
+            aria-label="Mở danh sách thư mục gần đây"
+            aria-expanded="false"
+            title="Thư mục gần đây"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div class="combo-popover" id="folderPopover" role="listbox" aria-label="Thư mục gần đây" hidden></div>
+        </div>
+        <button type="button" id="browseFolderBtn" class="btn btn-secondary btn-sm" title="Chọn thư mục dự án từ máy tính">
+          Chọn…
+        </button>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="segmented" role="group" aria-label="Chế độ hiển thị">
+          <button type="button" id="viewGridBtn" class="seg-btn active" aria-pressed="true" aria-label="Xem dạng lưới" title="Xem dạng lưới">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+            <span>Lưới</span>
+          </button>
+          <button type="button" id="viewTableBtn" class="seg-btn" aria-pressed="false" aria-label="Xem dạng bảng" title="Xem dạng bảng">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="8" y1="6" x2="21" y2="6"></line>
+              <line x1="8" y1="12" x2="21" y2="12"></line>
+              <line x1="8" y1="18" x2="21" y2="18"></line>
+              <line x1="3" y1="6" x2="3.01" y2="6"></line>
+              <line x1="3" y1="12" x2="3.01" y2="12"></line>
+              <line x1="3" y1="18" x2="3.01" y2="18"></line>
+            </svg>
+            <span>Bảng</span>
+          </button>
+        </div>
+
+        <button type="button" id="sortToggleBtn" class="btn btn-secondary btn-sm" aria-label="Đổi thứ tự sắp xếp tài khoản" title="Đổi thứ tự sắp xếp tài khoản">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"></path>
+            <path d="M7 12h10"></path>
+            <path d="M10 18h4"></path>
+          </svg>
+          <span id="sortToggleLabel">Mặc định</span>
+        </button>
+
+        <button type="button" id="incognitoBtn" class="icon-btn" aria-label="Mở trình duyệt ẩn danh" title="Mở trình duyệt ẩn danh">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12h20"></path>
+            <path d="M5 12l2-7h10l2 7"></path>
+            <circle cx="8.5" cy="16.5" r="2.5"></circle>
+            <circle cx="15.5" cy="16.5" r="2.5"></circle>
+            <path d="M11 16.5h2"></path>
+          </svg>
+        </button>
+
+        <button type="button" id="guideBtn" class="icon-btn" aria-label="Hướng dẫn cho agent" title="Hướng dẫn cho agent">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+        </button>
+
+        <button type="button" id="themeToggleBtn" class="icon-btn" aria-label="Chuyển giao diện Sáng hoặc Tối" title="Đổi giao diện Sáng / Tối">
+          <svg id="themeIconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <button type="button" id="checkAllBtn" class="btn btn-secondary btn-sm" aria-label="Kiểm tra quota tất cả tài khoản">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
+            <path d="M21 3v5h-5"></path>
+          </svg>
+          <span id="checkAllLabel">Kiểm tra tất cả</span>
+        </button>
+
+        <button type="button" id="addAccountBtn" class="btn btn-primary btn-sm" aria-label="Thêm tài khoản phụ mới">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Thêm</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="summary-strip" aria-label="Tóm tắt trạng thái và bộ lọc">
+      <div class="summary-metrics" id="summaryMetrics">
+        <div class="metric-item">
+          <span class="dot dot-ok" aria-hidden="true"></span>
+          <span class="metric-label">Sẵn sàng</span>
+          <span class="metric-val mono num" id="metricReady">0/0</span>
+        </div>
+        <span class="sep" aria-hidden="true"></span>
+        <div class="metric-item">
+          <span class="metric-label">Nên dùng</span>
+          <button type="button" id="recommendedBtn" class="metric-link mono num" disabled title="Mở AGY bằng tài khoản còn nhiều quota nhất">—</button>
+        </div>
+        <span class="sep" aria-hidden="true"></span>
+        <div class="metric-item">
+          <span class="metric-label">Hồi sớm nhất</span>
+          <span class="metric-val mono num" id="metricEarliest">—</span>
+        </div>
+      </div>
+
+      <div class="filter-tabs" role="tablist" aria-label="Lọc tài khoản">
+        <button type="button" class="filter-tab active" data-filter="all" role="tab" aria-selected="true">
+          Tất cả <span class="tab-count mono num" id="countAll">0</span>
+        </button>
+        <button type="button" class="filter-tab" data-filter="ready" role="tab" aria-selected="false">
+          Sẵn sàng <span class="tab-count mono num" id="countReady">0</span>
+        </button>
+        <button type="button" class="filter-tab" data-filter="incomplete" role="tab" aria-selected="false">
+          Chưa xong <span class="tab-count mono num" id="countIncomplete">0</span>
+        </button>
+      </div>
+    </section>
+
+    <main class="content-area" id="contentArea">
+      <div class="accounts-grid" id="accountsGrid" role="region" aria-label="Danh sách tài khoản dạng lưới"></div>
+      <div class="accounts-table-wrap" id="accountsTableWrap" hidden>
+        <table class="accounts-table" aria-label="Danh sách tài khoản dạng bảng">
+          <thead>
+            <tr>
+              <th>Tài khoản</th>
+              <th>Trạng thái</th>
+              <th>Gemini (5h / Tuần)</th>
+              <th>4 Argon (Tuần)</th>
+              <th>Claude &amp; GPT (5h / Tuần)</th>
+              <th class="col-actions">Hành động</th>
+            </tr>
+          </thead>
+          <tbody id="accountsTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="emptyState" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </div>
+        <h2 class="empty-title" id="emptyTitle">Không có tài khoản phù hợp</h2>
+        <p class="empty-desc" id="emptyDesc">Đổi bộ lọc để xem các tài khoản hiện có hoặc thêm tài khoản phụ mới.</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="resetFilterBtn">Hiển thị tất cả</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Card context popover -->
+  <div class="card-menu" id="cardMenu" role="menu" hidden></div>
+  <div class="card-menu tier-menu" id="tierMenu" role="menu" aria-label="Chọn bậc gói" hidden></div>
+
+  <!-- Modal: OAuth Login -->
+  <div class="modal-backdrop" id="oauthModal" role="dialog" aria-modal="true" aria-labelledby="oauthTitle" hidden>
+    <div class="modal-panel modal-lg">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="oauthTitle">Đăng nhập Google OAuth</h2>
+          <p class="modal-sub mono" id="oauthSubtitle">—</p>
+        </div>
+        <button type="button" class="icon-btn" id="oauthCloseBtn" aria-label="Đóng hộp thoại đăng nhập">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="oauth-steps" aria-label="Tiến trình đăng nhập">
+        <div class="oauth-step" data-step="1"><span class="step-num mono num">1</span><span>Lấy link</span></div>
+        <div class="oauth-step-line" aria-hidden="true"></div>
+        <div class="oauth-step" data-step="2"><span class="step-num mono num">2</span><span>Mở ẩn danh</span></div>
+        <div class="oauth-step-line" aria-hidden="true"></div>
+        <div class="oauth-step" data-step="3"><span class="step-num mono num">3</span><span>Dán mã xác thực</span></div>
+      </div>
+
+      <div class="alert-banner" id="oauthAlert" data-tone="info" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="oauthMessage">Đang khởi tạo phiên đăng nhập…</span>
+      </div>
+
+      <div class="modal-section">
+        <div class="section-label">Bước 1 · Link đăng nhập OAuth</div>
+        <div class="url-display mono" id="oauthUrlBox">Đang chờ link từ AGY…</div>
+        <div class="button-row">
+          <button type="button" class="btn btn-primary btn-sm" id="oauthOpenIncognitoBtn" disabled>Mở trình duyệt ẩn danh</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="oauthCopyUrlBtn" disabled>Sao chép link</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="oauthRefreshLinkBtn">Lấy link mới</button>
+          <button type="button" class="btn btn-ghost btn-sm push-right" id="oauthTerminalBtn">Dùng Terminal</button>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <label class="section-label" for="oauthCodeInput">Bước 2 · Mã xác thực trả về từ trình duyệt</label>
+        <div class="code-submit-row">
+          <input
+            type="text"
+            id="oauthCodeInput"
+            class="field-input mono"
+            placeholder="Dán mã xác thực (ví dụ: 4/0A…)"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" class="btn btn-primary" id="oauthSubmitCodeBtn" disabled>Xác nhận</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Usage Guide -->
+  <div class="modal-backdrop" id="guideModal" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
+    <div class="modal-panel modal-lg">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="guideTitle">Hướng dẫn gọi AGY cho Agent</h2>
+          <p class="modal-sub">Sao chép đoạn hướng dẫn dưới đây gửi cho agent khác (Codex, Claude, Gemini…) để dùng các tài khoản AGY mà không cần qua Fleet.</p>
+        </div>
+        <button type="button" class="icon-btn" id="guideCloseBtn" aria-label="Đóng hướng dẫn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <pre class="guide-code mono" id="guideContent">Đang tải hướng dẫn…</pre>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary btn-sm" id="guideCloseFootBtn">Đóng</button>
+        <button type="button" class="btn btn-primary btn-sm" id="guideCopyBtn">Sao chép hướng dẫn</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Rename Account -->
+  <div class="modal-backdrop" id="renameModal" role="dialog" aria-modal="true" aria-labelledby="renameTitle" hidden>
+    <div class="modal-panel modal-sm">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="renameTitle">Đổi tên hiển thị</h2>
+          <p class="modal-sub mono" id="renameAccountId">—</p>
+        </div>
+        <button type="button" class="icon-btn" id="renameCloseBtn" aria-label="Đóng hộp thoại đổi tên">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-section">
+        <label class="section-label" for="renameInput">Tên hiển thị mới</label>
+        <input type="text" id="renameInput" class="field-input" maxlength="80" placeholder="Ví dụ: MAIL 11VV" />
+      </div>
+      <div class="modal-section">
+        <span class="section-label">Bậc gói tài khoản</span>
+        <div class="tier-choices" id="renameTierChoices" role="radiogroup" aria-label="Chọn bậc gói"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary btn-sm" id="renameCancelBtn">Hủy</button>
+        <button type="button" class="btn btn-primary btn-sm" id="renameSaveBtn">Lưu tên</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Remove Confirmation -->
+  <div class="modal-backdrop" id="removeModal" role="dialog" aria-modal="true" aria-labelledby="removeTitle" hidden>
+    <div class="modal-panel modal-sm">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="removeTitle">Xác nhận gỡ tài khoản</h2>
+          <p class="modal-sub mono" id="removeAccountMeta">—</p>
+        </div>
+        <button type="button" class="icon-btn" id="removeCloseBtn" aria-label="Đóng hộp thoại xác nhận gỡ">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p class="confirm-text" id="removeDesc">—</p>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary btn-sm" id="removeCancelBtn">Hủy</button>
+        <button type="button" class="btn btn-danger btn-sm" id="removeConfirmBtn">Gỡ tài khoản</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

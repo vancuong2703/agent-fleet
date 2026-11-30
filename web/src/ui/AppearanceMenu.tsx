@@ -14,6 +14,9 @@ export interface AppearanceMenuProps {
   onThemeChange?: (theme: ThemePreference) => void;
   hardware?: boolean;
   onHardwareToggle?: () => void;
+  checkOnStartup?: boolean;
+  onCheckOnStartupToggle?: () => void;
+  startupSettingError?: string | null;
 }
 
 export function AppearanceMenu({
@@ -25,12 +28,16 @@ export function AppearanceMenu({
   onThemeChange,
   hardware,
   onHardwareToggle,
+  checkOnStartup,
+  onCheckOnStartupToggle,
+  startupSettingError,
 }: AppearanceMenuProps) {
   const { language: ctxLanguage, setLanguage: ctxSetLanguage } = useLanguage();
   const { appearance, updateAppearance, resetAppearance } = useAppearance();
   const [open, setOpen] = useState(defaultOpen);
   const [fallbackTheme, setFallbackTheme] = useState<ThemePreference>(isDark ? 'dark' : 'light');
   const [fallbackHardware, setFallbackHardware] = useState(true);
+  const [fallbackCheckOnStartup, setFallbackCheckOnStartup] = useState(true);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -40,6 +47,9 @@ export function AppearanceMenu({
   const handleThemeChange = onThemeChange ?? setFallbackTheme;
   const activeHardware = hardware ?? fallbackHardware;
   const handleHardwareToggle = onHardwareToggle ?? (() => setFallbackHardware((prev) => !prev));
+  const activeCheckOnStartup = checkOnStartup ?? fallbackCheckOnStartup;
+  const handleCheckOnStartupToggle =
+    onCheckOnStartupToggle ?? (() => setFallbackCheckOnStartup((prev) => !prev));
 
   const t = (en: string, vi: string) => (activeLanguage === 'vi' ? vi : en);
   const nextTheme: ThemePreference =
@@ -322,6 +332,31 @@ export function AppearanceMenu({
               {t('Off', 'Tắt')}
             </button>
           </div>
+        </div>
+
+        <div className="appearance-section">
+          <div className="appearance-section-title">{t('Startup', 'Khởi động')}</div>
+          <div className="settings-startup-row">
+            <span className="settings-startup-desc">
+              {t('Check CLI & models once on app launch', 'Kiểm tra CLI & model 1 lần khi mở app')}
+            </span>
+            <button
+              type="button"
+              id="startupCheckToggle"
+              className="tbtn settings-startup-toggle"
+              aria-pressed={activeCheckOnStartup}
+              aria-label={t('Check on startup', 'Kiểm tra lúc khởi động')}
+              onClick={handleCheckOnStartupToggle}
+            >
+              <span className="settings-startup-dot" aria-hidden="true" />
+              <span>{activeCheckOnStartup ? t('On', 'Bật') : t('Off', 'Tắt')}</span>
+            </button>
+          </div>
+          {startupSettingError && (
+            <p className="appearance-note settings-startup-error" role="alert">
+              {startupSettingError}
+            </p>
+          )}
         </div>
 
         <div className="appearance-section appearance-footer">

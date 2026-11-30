@@ -6,6 +6,24 @@ import type { CurrentModel, PlanInfo, Tier } from '../../../shared/dashboard.js'
 import type { CommandProbeResult } from '../../dashboard.js';
 import { createParseContext, lastMatch, type ParsedCliStatus, type DashboardEnrichment, type DashboardEnrichmentContext } from './common.js';
 
+const CODEX_PLANS: Record<string, { name: string; tier: Tier }> = {
+  free: { name: 'ChatGPT Free', tier: 'free' },
+  trial: { name: 'ChatGPT Trial', tier: 'trial' },
+  plus: { name: 'ChatGPT Plus', tier: 'plus' },
+  pro: { name: 'ChatGPT Pro', tier: 'pro' },
+  team: { name: 'ChatGPT Team', tier: 'team' },
+  business: { name: 'ChatGPT Business', tier: 'team' },
+  enterprise: { name: 'ChatGPT Enterprise', tier: 'team' },
+  edu: { name: 'ChatGPT Edu', tier: 'team' },
+  go: { name: 'ChatGPT Go', tier: 'unknown' },
+};
+
+function mapCodexPlan(claim: string, source: string): PlanInfo | null {
+  const key = claim.trim().toLowerCase();
+  const plan = Object.hasOwn(CODEX_PLANS, key) ? CODEX_PLANS[key] : undefined;
+  return plan ? { ...plan, source } : null;
+}
+
 export function parseCodexStatus(results: CommandProbeResult[], redact: (text: string) => string): ParsedCliStatus {
   const { result, source, add, text: raw } = createParseContext(results, redact);
   const text = stripVTControlCharacters(raw);
@@ -13,12 +31,33 @@ export function parseCodexStatus(results: CommandProbeResult[], redact: (text: s
   const rpc = results.find(row => row.ok && row.command === 'codex app-server account/rateLimits/read');
   if (rpc) {
     try {
-      const data = JSON.parse(rpc.stdout) as { windows: NonNullable<typeof result.quotaWindows>; credits: number | null };
+      const data = JSON.parse(rpc.stdout) as {
+        windows: NonNullable<typeof result.quotaWindows>;
+        credits: number | null;
+        planType?: unknown;
+        ordinaryUsageAllowed?: unknown;
+        rateLimitReachedType?: unknown;
+        creditsUnlimited?: unknown;
+        resetCreditsAvailable?: unknown;
+      };
       if (!Array.isArray(data.windows)) throw new Error('Unsupported quota response');
       result.quotaWindows = data.windows;
       const primary = data.windows.find(row => row.group === 'Codex' && row.window === '5h');
       if (primary) result.quota = { remaining: primary.remainingPct, unit: 'percent', resetAt: primary.resetAt ?? null, source: rpc.command, reason: null };
-      if (data.credits !== null) result.credits = { remaining: data.credits, unit: 'credits', resetAt: null, source: rpc.command, reason: null };
+      if (typeof data.credits === 'number') result.credits = { remaining: data.credits, unit: 'credits', resetAt: null, source: rpc.command, reason: null };
+      if (typeof data.planType === 'string') {
+        const plan = mapCodexPlan(data.planType, 'codex app-server');
+        if (plan) result.plan = plan;
+      }
+      if (data.ordinaryUsageAllowed === false || data.rateLimitReachedType === 'rate_limit_reached') {
+        add('Trạng thái hạn mức', 'Đã chạm giới hạn — chờ reset');
+      }
+      if (typeof data.resetCreditsAvailable === 'number' && data.resetCreditsAvailable > 0) {
+        add('Lượt reset miễn phí', String(data.resetCreditsAvailable));
+      }
+      if (data.creditsUnlimited === true) {
+        add('Credit', 'Không giới hạn');
+      }
     } catch { /* Unsupported response stays unknown. */ }
   }
   const { details } = result;
@@ -61,16 +100,8 @@ function localPlan(auth: string): PlanInfo {
     const payload = record(JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')));
     const claim = payload?.chatgpt_plan_type ?? record(payload?.['https://api.openai.com/auth'])?.chatgpt_plan_type;
     if (typeof claim !== 'string') return unknown;
-    const plans: Record<string, { name: string; tier: Tier }> = {
-      free: { name: 'ChatGPT Free', tier: 'free' }, trial: { name: 'ChatGPT Trial', tier: 'trial' },
-      plus: { name: 'ChatGPT Plus', tier: 'plus' }, pro: { name: 'ChatGPT Pro', tier: 'pro' },
-      team: { name: 'ChatGPT Team', tier: 'team' }, business: { name: 'ChatGPT Business', tier: 'team' },
-      enterprise: { name: 'ChatGPT Enterprise', tier: 'team' }, edu: { name: 'ChatGPT Edu', tier: 'team' },
-      go: { name: 'ChatGPT Go', tier: 'unknown' },
-    };
     // Return only whitelisted display fields; no identity, expiry or other JWT claim survives.
-    const plan = Object.hasOwn(plans, claim.toLowerCase()) ? plans[claim.toLowerCase()] : undefined;
-    return plan ? { ...plan, source } : unknown;
+    return mapCodexPlan(claim, source) ?? unknown;
   } catch {
     // Missing/invalid local authentication is ordinary unavailable dashboard data.
     return unknown;
@@ -100,7 +131,7 @@ function configuredModel(toml: string): CurrentModel | undefined {
 }
 
 /** Reads only auth.json/config.toml, never executes CLI commands or exposes their contents. */
-export async function enrichCodex(_context: DashboardEnrichmentContext, options: CodexLocalOptions = {}): Promise<DashboardEnrichment> {
+export async function enrichCodex(context: DashboardEnrichmentContext, options: CodexLocalOptions = {}): Promise<DashboardEnrichment> {
   const directory = options.codexHome ?? process.env.CODEX_HOME ?? path.join(process.env.USERPROFILE ?? homedir(), '.codex');
   const reader = options.readText ?? ((file: string) => readFile(file, 'utf8'));
   const readOptional = async (name: string): Promise<string> => {
@@ -114,5 +145,9 @@ export async function enrichCodex(_context: DashboardEnrichmentContext, options:
   };
   const [auth, config] = await Promise.all([readOptional('auth.json'), readOptional('config.toml')]);
   const currentModel = configuredModel(config);
-  return { plan: localPlan(auth), ...(currentModel ? { currentModel } : {}) };
+  const rpcPlan = context.check.plan;
+  const keepRpcPlan = Boolean(
+    rpcPlan && (rpcPlan.tier !== 'unknown' || (rpcPlan.source === 'codex app-server' && rpcPlan.name !== 'Chưa rõ gói')),
+  );
+  return { plan: keepRpcPlan ? rpcPlan! : localPlan(auth), ...(currentModel ? { currentModel } : {}) };
 }

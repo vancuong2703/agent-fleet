@@ -99,6 +99,19 @@ nguyên nhân và gợi ý (CLI cũng hiển thị khi quá thời gian chờ). 
 nghĩa là database không qua integrity_check: dùng `fleet db repair --yes`, hoặc
 chọn "Sao lưu rồi sửa database" trong app desktop.
 
+## Kiểm tra hạn mức và model trước khi giao việc
+
+Trước khi chọn agent và giao task mới, kiểm tra nhanh tình trạng CLI, gói, phần trăm quota còn lại, hệ số quy đổi token và lượng token đã dùng trong phiên hiện tại:
+
+- `fleet status [--agent <id>] [--refresh] [--json]` (alias `fleet quota`):
+  - Hiển thị trạng thái từng agent (`ready`, `needs-login`, `unavailable`, `unchecked`), gói (`plan`), khuyến nghị (`rec: available | low | exhausted | ...`) và model hiện tại.
+  - Với mỗi cửa sổ hạn mức (`5h`, `week`), hiển thị `% còn lại`, hệ số quy đổi `1% ≈ X tok`, ước tính `~Y tok còn lại`, độ tin cậy (`ổn định`, `tạm tính X/5 mẫu`, hoặc `nhập tay`) và thời điểm `reset`.
+  - Với Qoder/Key Pool hiển thị `credits` hoặc tỷ lệ pool còn lại; dòng cuối `Session:` tóm tắt tổng token của phiên hiện tại, số run, số run đang chạy và `uptime`.
+  - Dùng `--refresh` khi muốn ép Fleet kiểm tra lại CLI trước khi trả kết quả.
+- `fleet models [--agent <id>] [--refresh] [--all] [--json]`:
+  - Liệt kê danh mục model theo từng agent cùng trạng thái xác minh (`verified`), model mặc định (`default`) và cờ `[pinned]` / `[hidden]` (thêm `--all` để xem cả model đã ẩn).
+  - Hiển thị hệ số quy đổi theo từng model (`5h` / `week`: `%/1M · 1%≈<tok> (~<ước tính còn lại>)`, hoặc `credit` cho Qoder), tổng token 7 ngày (`7d`) và token đã dùng trong phiên hiện tại (`session`).
+
 ## Quy trình giao việc (PowerShell)
 
 Tạo plan trên repo cần sửa; `--base` là nhánh nhận thay đổi; có thể chọn chế độ dependency với `--deps <link|copy|install|none>` (mặc định `link`):
@@ -178,11 +191,39 @@ Dùng `fleet continue <id> --note "..."` khi muốn tiếp tục phiên làm vi�
 
 ## AGY và quyền chạy lệnh
 
-Fleet mặc định gọi AGY bằng `--mode accept-edits`: agent có thể sửa file,
-nhưng một số lệnh cần người dùng duyệt. Chế độ headless không hiện được hộp hỏi
-nên AGY có thể từ chối lệnh rồi vẫn thoát 0. Fleet nhận diện trường hợp này là
-`failed`, `errorCategory: permission`; log giữ nguyên thông báo bị từ chối.
-Check độc lập của fleet có thể PASS trong khi agent vẫn bị lỗi quyền.
+Từ **2.7.76**, mặc định khi chạy headless của `agy` là `check-only` (thay vì `ask`).
+Chế độ `ask` bị từ chối ở chế độ headless (kèm thông báo nhắc chuyển sang
+`check-only` với `--check`/`--allow-command` hoặc `auto`), vì chạy không có người
+duyệt khiến `agy` rơi vào trạng thái chỉ đọc và không thực thi được lệnh.
+
+- Nếu chạy `check-only` mà không truyền `--check` lẫn `--allow-command`, Fleet
+  vẫn cho chạy nhưng phát sự kiện cảnh báo (`kind: 'warning'`,
+  `code: 'no_commands_allowed'`) để nhắc bổ sung quyền lệnh nếu cần chạy shell.
+- Khi `retry` hoặc `continue` trên `agy` mà không truyền `--command-policy`,
+  run cũ từng dùng `ask` cũng tự động được chuyển về `check-only` (không kế
+  thừa `ask`).
+- Từ **2.7.77**, mọi brief `agy` (khác `ask`) kèm hướng dẫn mở đầu mỗi lệnh bằng
+  `Set-Location -LiteralPath '<worktree>'; `, vì shell `run_command` của AGY có thể
+  khởi động ngoài worktree (thấy ở `C:\` với tài khoản agy2..agy5 khi chạy từ app
+  desktop). Mỗi lệnh được cấp (`--check`, `--allow-command`) được cho phép cả ở dạng
+  nguyên văn lẫn có tiền tố đó; tiền tố trỏ tới thư mục khác vẫn bị chặn.
+- `check-only` cấp sẵn một nhóm lệnh an toàn (regex, có hoặc không tiền tố):
+  `Get-Location`, `Test-Path`, `Get-ChildItem`, `Get-Content`, `Get-Item`,
+  `Resolve-Path`, `Select-String`, `Select-Object`/`Measure-Object`/`Format-*` (nối bằng
+  `;` hoặc `|`); `git status|diff|log|show|rev-parse|ls-files|branch --show-current`;
+  `node <script .js/.mjs/.cjs tương đối trong worktree>` hoặc `node <đường dẫn trong
+  worktree / node_modules của repo gốc>`; `npm run <script có trong package.json>`.
+  Không cho chuyển hướng (`>`), chuỗi `&&`, `$(...)`, khối `{}`, `..` hay `node -e`.
+  `--allow-command` vẫn dùng để thêm lệnh; truyền `regex:<mẫu>` để cấp một rule regex.
+  Không bao giờ bật `--dangerously-skip-permissions`.
+- Lệnh bị auto-deny được ghi thành `warning` `command_denied` (kèm `command`), không còn
+  làm hỏng cả lượt. Nếu AGY dừng lượt vì bị từ chối (`denied_turn_end`), Fleet tiếp tục
+  cùng phiên tối đa 2 lần (`denied_continue`) và nhắc agent không thử lại lệnh đó.
+  Chỉ khi cả lượt không tạo được tin nhắn hay sửa file nào thì run mới là `failed`,
+  `errorCategory: permission`.
+- Vitest/Vite trong sandbox AGY lỗi `EPERM lstat '%LOCALAPPDATA%'` khi worktree nằm dưới
+  `%LOCALAPPDATA%`. Đặt `"worktreeRoot": "C:/fleet-wt"` trong `fleet.config.json`
+  (dùng `/` hoặc `\\` trong JSON) để chạy được.
 
 Từ Fleet 2.7.41, có thể dùng cờ `--allow-read <dir>` (có thể truyền lặp lại nhiều lần trên `fleet run`, `fleet retry`, `fleet continue`):
 - Fleet tự động chuẩn hoá đường dẫn sang định dạng POSIX, khử trùng lặp và sinh rule `read_file(<dir>)` trong `--settings` cấp riêng cho phiên làm việc của AGY.
@@ -208,6 +249,19 @@ Ví dụ cho `node check.cjs`, ghép phần này vào mục `agents.agy` trong
 Đây là ví dụ cấu hình, không tự được bật khi nâng cấp. Chỉ thêm lệnh đã được
 phép; cấu hình `extraArgs` áp dụng cho mọi task AGY dùng server đó. Khởi động
 lại fleet server để nạp cấu hình. Không cần bật bỏ qua toàn bộ kiểm tra quyền.
+
+### Nhiều tài khoản AGY (`agy`, `agy2`, ...)
+
+Khi máy đã cấu hình nhiều tài khoản AGY qua `AgyAccountManager`, leader có thể kiểm tra và chọn tài khoản tường minh theo từng task:
+
+- Xem danh sách tài khoản, gói và phần trăm quota còn lại: `fleet agy-accounts [--refresh] [--json]` (lệnh `fleet status` cũng hiển thị mục `AGY accounts` khi có từ 1 tài khoản phụ trở lên).
+- Giao task hoặc retry trên tài khoản phụ bằng `--account <id>` hoặc dạng viết tắt `--agent agy2`:
+  ```powershell
+  fleet run --plan $plan.id --agent agy --account agy2 --title "Sửa module" --brief "C:\du-an\brief.md" --json
+  fleet run --plan $plan.id --agent agy2 --title "Sửa module" --brief "C:\du-an\brief.md" --json
+  fleet retry $task.id --agent agy --account agy --note "Chạy lại trên tài khoản chính" --json
+  ```
+- Fleet **chỉ chạy đúng tài khoản được chỉ định tường minh**, không tự động failover sang tài khoản khác khi một tài khoản hết quota. Các tài khoản (`agy`, `agy2`, ...) có thể chạy song song độc lập theo hạn mức `maxParallel` mỗi tài khoản (vẫn giới hạn tổng bởi `maxParallelTotal`).
 
 ## Chấm điểm sau khi review (từ 2.7.15)
 
@@ -293,6 +347,64 @@ fleet discard $task.id --json
 Chẩn đoán: `fleet list --plan <plan-id> --json`, `fleet log <task-id> --follow`,
 `fleet stop <task-id>`. Task cần tiếp quản: mở UI, chọn task, bấm **Mở terminal**;
 nếu đang chạy, xác nhận dừng agent trước khi thao tác.
+
+## Đối soát merge ngoài Fleet, dọn worktree, thử agent và `worktreeRoot`
+
+- **Đối soát task đã merge ngoài Fleet (`fleet sync`):**
+  ```powershell
+  fleet sync [--plan <id>] [--apply] [--json]
+  ```
+  Kiểm tra các task ở trạng thái `review` hoặc `done` xem nhánh task đã được
+  merge vào `baseBranch` ngoài Fleet chưa (dựa trên quan hệ tổ tiên
+  `merge-base --is-ancestor` hoặc `git cherry` tương đương; không đánh dấu khi
+  squash merge bị sửa nội dung khiến `git cherry` vẫn còn dòng `+`). Mặc định
+  chỉ chạy thử (dry-run); chỉ đánh dấu `merged` khi truyền `--apply`, và giữ
+  nguyên worktree để dọn tách biệt qua `fleet gc`.
+  Từ 2.7.77, task thuộc plan hỏng (plan mất, repo bị xoá/di chuyển, git lỗi) được
+  bỏ qua với `verdict: "error"` và lý do trong `error` (CLI in `error  skipped (...)`);
+  các task khác vẫn được xử lý, lệnh không còn trả `internal_error`.
+
+- **Dọn worktree của task đã xong (`fleet gc`):**
+  ```powershell
+  fleet gc [--plan <id>] [--older <duration>] [--apply] [--json]
+  ```
+  Mặc định `--older 2d`. Liệt kê (dry-run) hoặc gỡ (`--apply`) worktree của
+  các task đã kết thúc (`merged`, `discarded`, `failed`, `timeout`,
+  `interrupted`) và giữ lại nhánh git. Bỏ qua worktree còn thay đổi chưa commit
+  (`skip_dirty`) hoặc task đang chạy/đang chờ (`skip_active`); tự dọn bản ghi
+  git `prunable` nếu thư mục đã bị xoá tay (`pruned`), và hỗ trợ gỡ đường dẫn
+  dài hơn 260 ký tự qua `removeWorktree` (có `core.longpaths=true` và tiền tố
+  `\\?\`).
+
+- **Chạy thử agent trước khi giao việc (`fleet probe`):**
+  ```powershell
+  fleet probe --repo <path> --agent <agent> [--account <id>] [--model <id>] [--check "<lệnh>"] [--json]
+  ```
+  Tạo một lượt chạy thử ngắn trên worktree của repo chỉ định để kiểm tra agent
+  có thực thi được lệnh trong đúng thư mục worktree hay không (ghi tệp
+  `.fleet/probe.json` và đối chiếu `cwd`), sau đó tự `discard` task và gỡ
+  worktree. Thoát mã `1` nếu `ok === false`.
+  - Từ 2.7.77, lệnh probe ghi thêm một bản sao theo đường dẫn tuyệt đối nên
+    `detail`/`actualCwd` cho biết cwd thật khi lệch; tệp probe lạc ra ngoài
+    worktree (ví dụ `C:\.fleet\probe.json`) được xoá sau khi chạy
+    (`strayFileRemoved`). Lệnh bị từ chối nằm trong `deniedCommands`.
+  - `--check "<lệnh>"` nhờ agent chạy thêm một lệnh thật (ví dụ
+    `node <repo>/node_modules/vitest/vitest.mjs run ...`); kết quả ở `extraCheck`
+    (`ran`, `exitCode`, đuôi output). Khi có `--check`, worktree probe dùng
+    `depsMode: link` để có `node_modules`.
+
+- **Đặt thư mục gốc worktree ra ngoài `%LOCALAPPDATA%` (`worktreeRoot`):**
+  Trong `fleet.config.json`, có thể khai báo đường dẫn tuyệt đối Win32, ví dụ:
+  ```json
+  {
+    "worktreeRoot": "C:\\fleet-wt"
+  }
+  ```
+  Các task mới sẽ tạo worktree dưới thư mục này thay vì `%LOCALAPPDATA%` (giúp
+  tránh lỗi quyền sandbox Windows khi công cụ đọc lên thư mục cha). Giá trị
+  tương đối, rỗng, gốc ổ đĩa (như `C:\`), hoặc nằm bằng/bên trong `repoPath`
+  của plan sẽ bị bỏ qua kèm cảnh báo; các task cũ đã lưu đường dẫn trước đó
+  vẫn `merge` và `discard` bình thường.
 
 ## Sao lưu và chẩn đoán khởi động
 

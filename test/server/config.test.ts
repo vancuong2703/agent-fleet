@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { dataDir, files } from '../../server/paths.js';
 import { newId, slugify } from '../../server/ids.js';
-import { loadConfig, readOrCreateToken } from '../../server/config.js';
+import { getConfigWarnings, loadConfig, readOrCreateToken } from '../../server/config.js';
+import { Store } from '../../server/store.js';
 
 let savedDataDir: string | undefined;
 let savedLocalAppData: string | undefined;
@@ -79,6 +80,7 @@ describe('paths', () => {
     expect(files.worktree('my-repo', 't-1a2b')).toBe(
       path.join(dir, 'worktrees', 'my-repo', 't-1a2b'),
     );
+    expect(files.worktree('my-repo', 't-1a2b', 'C:\\fleet-wt')).toBe('C:\\fleet-wt\\my-repo\\t-1a2b');
     expect(files.token()).toBe(path.join(dir, 'token'));
     expect(files.config()).toBe(path.join(dir, 'fleet.config.json'));
   });
@@ -173,6 +175,54 @@ describe('loadConfig', () => {
     expect(cfg.agents.codex).toEqual({ bin: null, maxParallel: 5, extraArgs: ['--fast'] });
     expect(cfg.timeouts).toEqual({ totalMin: 60, idleMin: 3, networkMin: 5 });
     expect(cfg.agents.agy.maxParallel).toBe(2);
+  });
+
+  test('accepts a valid absolute worktreeRoot with no warnings', () => {
+    process.env.FLEET_DATA_DIR = tempDir();
+    writeFileSync(files.config(), JSON.stringify({ worktreeRoot: 'C:\\fleet-wt' }), 'utf8');
+
+    const cfg = loadConfig();
+
+    expect(cfg.worktreeRoot).toBe('C:\\fleet-wt');
+    expect(getConfigWarnings()).toEqual([]);
+  });
+
+  test.each(['', '   ', 'relative\\wt', './wt', 'C:\\'])(
+    'rejects invalid worktreeRoot %j and records a warning',
+    (badRoot) => {
+      process.env.FLEET_DATA_DIR = tempDir();
+      writeFileSync(files.config(), JSON.stringify({ worktreeRoot: badRoot }), 'utf8');
+
+      const cfg = loadConfig();
+
+      expect(cfg.worktreeRoot).toBeUndefined();
+      const warnings = getConfigWarnings();
+      expect(warnings.length).toBeGreaterThan(0);
+      expect(warnings.some((w) => w.includes('worktreeRoot'))).toBe(true);
+    },
+  );
+
+  test('rejects worktreeRoot equal to or inside a plan repoPath in fleet.db', () => {
+    process.env.FLEET_DATA_DIR = tempDir();
+    const store = new Store(files.db());
+    try {
+      store.createPlan({
+        name: 'Repo Plan',
+        repoPath: 'C:\\repos\\my-app',
+        baseBranch: 'main',
+      });
+    } finally {
+      store.close();
+    }
+
+    for (const candidate of ['C:\\repos\\my-app', 'C:\\repos\\my-app\\.worktrees']) {
+      writeFileSync(files.config(), JSON.stringify({ worktreeRoot: candidate }), 'utf8');
+      const cfg = loadConfig();
+      expect(cfg.worktreeRoot).toBeUndefined();
+      const warnings = getConfigWarnings();
+      expect(warnings.length).toBeGreaterThan(0);
+      expect(warnings.some((w) => w.includes('worktreeRoot'))).toBe(true);
+    }
   });
 });
 

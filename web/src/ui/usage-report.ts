@@ -114,6 +114,16 @@ export function shortDay(day: string): string {
   return day.length >= 10 ? `${day.slice(8, 10)}/${day.slice(5, 7)}` : day;
 }
 
+/** `2026-11-13` → `13/11/2026` without timezone drift. */
+export function formatFullDay(day: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : day;
+}
+
+/** True when a day recorded at least one run or any known token count. */
+export function hasDayActivity(day: UsageReportDay): boolean {
+  return day.runs > 0 || finite(day.tokens.input) || finite(day.tokens.output) || finite(day.tokens.cached);
+}
+
 export interface UsageDayBar {
   day: string;
   label: string;
@@ -140,8 +150,8 @@ export function uncachedInput(tokens: UsageReportMetrics['tokens'] | null | unde
  */
 export function buildDailyBars(daily: readonly UsageReportDay[]): UsageDayBar[] {
   return daily.map(day => {
-    const { input, cached, output } = day.tokens;
-    const hasData = finite(input) || finite(cached) || finite(output) || day.runs > 0;
+    const { cached, output } = day.tokens;
+    const hasData = hasDayActivity(day);
     return {
       day: day.day,
       label: shortDay(day.day),

@@ -307,7 +307,7 @@ test.describe('Appearance preferences, settings modal, and defaults', () => {
       mainBg: getComputedStyle(document.querySelector('.main')!).backgroundColor,
       navTransform: getComputedStyle(document.querySelector('.nav button')!).textTransform,
     }));
-    expect(darkMetrics.mainBg).toBe('rgb(14, 20, 32)');
-    expect(darkMetrics.navTransform).toBe('uppercase');
+    expect(darkMetrics.mainBg).toBe('rgb(9, 9, 11)');
+    expect(darkMetrics.navTransform).toBe('none');
   });
 });

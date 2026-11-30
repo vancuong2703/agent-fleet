@@ -1,12 +1,15 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { RunModelUsage } from '../../shared/model-data.js';
 import type { ProcessResourceSample, RunObservation } from '../../shared/observability.js';
 import type { Run, StoredEvent, Task } from '../../shared/types.js';
 import { Bus } from '../../server/bus.js';
+import { ModelUsageLedger } from '../../server/model-usage.js';
 import { Observability, attributeProcesses, parseNativeSample, summarizeUsage } from '../../server/observability.js';
-import type { Store } from '../../server/store.js';
+import { files } from '../../server/paths.js';
+import { Store } from '../../server/store.js';
 
 const directories: string[] = [];
 const observers: Observability[] = [];
@@ -269,5 +272,579 @@ test('normalized events win over historical raw JSON without double counting', (
   const run0 = observer.snapshot().runs[0]!;
   expect(run0.credits).toBe(1);
   expect(run0.models.map((model) => model.name)).toEqual(['normalized']);
+});
+
+describe('session usage summary', () => {
+  test('filters session runs by startedAt or active status and preserves null when no tokens exist', () => {
+    const startedAt = 10_000;
+    const runs: Run[] = [
+      run({ id: 'r-old-done', status: 'done', startedAt: 5_000, endedAt: 8_000, inputTokens: 999, outputTokens: 111 }),
+      run({ id: 'r-old-active', status: 'running', startedAt: 5_000, endedAt: null }),
+      run({ id: 'r-new-done', status: 'done', startedAt: 11_000, endedAt: 12_000 }),
+      run({ id: 'r-ended-in-session', status: 'done', startedAt: null, endedAt: 10_500 }),
+    ];
+    const bus = new Bus();
+    const store = {
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      readEvents: () => [],
+    } as unknown as Store;
+    const observer = new Observability(store, bus, temporary(), startedAt);
+    observers.push(observer);
+
+    const session = observer.snapshot().session!;
+    expect(session).toMatchObject({
+      startedAt,
+      runCount: 3,
+      activeRunCount: 1,
+      completedRunCount: 2,
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+      reasoningTokens: null,
+      totalTokens: null,
+      tokensPerRun: null,
+    });
+    expect(session.byAgent).toEqual([
+      {
+        agent: 'codex',
+        runCount: 3,
+        activeRunCount: 1,
+        inputTokens: null,
+        cachedInputTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        totalTokens: null,
+      },
+    ]);
+    expect(session.byModel).toEqual([
+      {
+        agent: 'codex',
+        model: 'unknown',
+        runCount: 3,
+        inputTokens: null,
+        cachedInputTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        totalTokens: null,
+      },
+    ]);
+  });
+
+  test('aggregates IN/Cache/OUT/Reasoning and tokensPerRun from listModelUsage with RunObservation fallback', () => {
+    const startedAt = 10_000;
+    const runs: Run[] = [
+      run({ id: 'r-codex', agent: 'codex', status: 'done', startedAt: 11_000, endedAt: 12_000 }),
+      run({ id: 'r-qoder', agent: 'qodercli', status: 'running', startedAt: 12_000, endedAt: null }),
+      run({ id: 'r-agy-empty', agent: 'agy', status: 'queued', startedAt: 13_000, endedAt: null }),
+    ];
+    const events: StoredEvent[] = [
+      { runId: 'r-qoder', seq: 1, ts: 12_100, event: { kind: 'model', model: 'Qwen3.8-Flash', source: 'reported' } },
+      { runId: 'r-qoder', seq: 2, ts: 12_200, event: { kind: 'usage', inputTokens: 300, outputTokens: 150, usageId: 'u1' } },
+    ];
+    const modelRows: Record<string, RunModelUsage[]> = {
+      'r-codex': [
+        {
+          runId: 'r-codex', taskId: 't-one', agent: 'codex', model: 'gpt-5', provider: 'openai', day: '2026-11-21',
+          inputTokens: 1_000, cachedInputTokens: 400, outputTokens: 200, reasoningTokens: 50,
+          tokenSource: 'reported', credits: null, billable: null, creditSource: null, updatedAt: 11_500,
+        },
+        {
+          runId: 'r-codex', taskId: 't-one', agent: 'codex', model: 'gpt-5', provider: 'openai', day: '2026-11-21',
+          inputTokens: 500, cachedInputTokens: null, outputTokens: 100, reasoningTokens: 25,
+          tokenSource: 'reported', credits: null, billable: null, creditSource: null, updatedAt: 11_600,
+        },
+      ],
+    };
+    const bus = new Bus();
+    const store = {
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      readEvents: (id: string) => events.filter((event) => event.runId === id),
+      listModelUsage: ({ runId }: { runId?: string }) => (runId ? modelRows[runId] ?? [] : []),
+    } as unknown as Store;
+    const observer = new Observability(store, bus, temporary(), startedAt);
+    observers.push(observer);
+
+    const session = observer.snapshot().session!;
+    expect(session).toMatchObject({
+      startedAt,
+      runCount: 3,
+      activeRunCount: 2,
+      completedRunCount: 1,
+      inputTokens: 1_800,
+      cachedInputTokens: 400,
+      outputTokens: 450,
+      reasoningTokens: 75,
+      totalTokens: 2_250,
+      tokensPerRun: 1_125,
+    });
+    expect(session.byAgent).toEqual([
+      {
+        agent: 'codex',
+        runCount: 1,
+        activeRunCount: 0,
+        inputTokens: 1_500,
+        cachedInputTokens: 400,
+        outputTokens: 300,
+        reasoningTokens: 75,
+        totalTokens: 1_800,
+      },
+      {
+        agent: 'qodercli',
+        runCount: 1,
+        activeRunCount: 1,
+        inputTokens: 300,
+        cachedInputTokens: null,
+        outputTokens: 150,
+        reasoningTokens: null,
+        totalTokens: 450,
+      },
+      {
+        agent: 'agy',
+        runCount: 1,
+        activeRunCount: 1,
+        inputTokens: null,
+        cachedInputTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        totalTokens: null,
+      },
+    ]);
+    expect(session.byModel).toEqual([
+      {
+        agent: 'codex',
+        model: 'gpt-5',
+        runCount: 1,
+        inputTokens: 1_500,
+        cachedInputTokens: 400,
+        outputTokens: 300,
+        reasoningTokens: 75,
+        totalTokens: 1_800,
+      },
+      {
+        agent: 'qodercli',
+        model: 'Qwen3.8-Flash',
+        runCount: 1,
+        inputTokens: 300,
+        cachedInputTokens: null,
+        outputTokens: 150,
+        reasoningTokens: null,
+        totalTokens: 450,
+      },
+      {
+        agent: 'agy',
+        model: 'unknown',
+        runCount: 1,
+        inputTokens: null,
+        cachedInputTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        totalTokens: null,
+      },
+    ]);
+  });
+
+  test('falls back cleanly when store lacks listModelUsage method', () => {
+    const { observer } = setup([run({ inputTokens: 60, outputTokens: 40 })]);
+    const session = observer.snapshot().session!;
+    expect(session).toMatchObject({
+      runCount: 1,
+      activeRunCount: 1,
+      completedRunCount: 0,
+      inputTokens: 60,
+      cachedInputTokens: null,
+      outputTokens: 40,
+      reasoningTokens: null,
+      totalTokens: 100,
+      tokensPerRun: 100,
+    });
+    expect(session.byModel).toEqual([
+      {
+        agent: 'codex',
+        model: 'unknown',
+        runCount: 1,
+        inputTokens: 60,
+        cachedInputTokens: null,
+        outputTokens: 40,
+        reasoningTokens: null,
+        totalTokens: 100,
+      },
+    ]);
+  });
+});
+
+describe('ModelUsageLedger serialization', () => {
+  test('round-trips identities, allocations, and aggregate cleanly and rejects invalid JSON', () => {
+    const ledger = new ModelUsageLedger();
+    ledger.addModel('configured-default', 'configured', 'openai');
+    ledger.addUsage({ kind: 'usage', model: 'gpt-5', provider: 'openai', inputTokens: 120, outputTokens: 30, costUsd: 0.05, usageId: 'u1' });
+    ledger.addUsage({ kind: 'usage', model: 'qfmodel', credits: 2, billable: false, usageId: 'u2' });
+    ledger.addUsage({ kind: 'usage', inputTokens: 200, outputTokens: 50, usageScope: 'cumulative', usageId: 'final' });
+
+    const restored = ModelUsageLedger.fromJSON(JSON.parse(JSON.stringify(ledger.toJSON())));
+    expect(restored).not.toBeNull();
+    expect(restored!.models()).toEqual(ledger.models());
+    expect(restored!.primary()).toEqual(ledger.primary());
+    expect(restored!.totals()).toEqual(ledger.totals());
+    expect(restored!.rows('codex')).toEqual(ledger.rows('codex'));
+
+    const validJson = ledger.toJSON();
+    expect(ModelUsageLedger.fromJSON(null)).toBeNull();
+    expect(ModelUsageLedger.fromJSON([])).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, aggregate: { ...validJson.aggregate, inputTokens: -1 } })).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, aggregate: { ...validJson.aggregate, outputTokens: Number.NaN } })).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, aggregate: { ...validJson.aggregate, costUsd: '1' } })).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, identities: [{ name: '', source: 'reported', provider: null, generic: false }] })).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, identities: [{ name: 'm', source: 'unknown', provider: null, generic: false }] })).toBeNull();
+    expect(ModelUsageLedger.fromJSON({ ...validJson, allocations: [{ model: 123, provider: null, counters: validJson.aggregate }] })).toBeNull();
+  });
+});
+
+describe('fast-path observability and run cache', () => {
+  function withDataDir<T>(dir: string, fn: () => T): T {
+    const previous = process.env.FLEET_DATA_DIR;
+    process.env.FLEET_DATA_DIR = dir;
+    try {
+      return fn();
+    } finally {
+      if (previous === undefined) delete process.env.FLEET_DATA_DIR;
+      else process.env.FLEET_DATA_DIR = previous;
+    }
+  }
+
+  test('ensureRunInfo reads logs in 1 pass without creating logs/ directory for missing log files', () => {
+    const dir = temporary();
+    withDataDir(dir, () => {
+      const realStore = new Store(files.db());
+      try {
+        expect(realStore.readEvents('r-missing')).toEqual([]);
+        expect([...realStore.iterateEvents('r-missing')]).toEqual([]);
+        expect(existsSync(path.join(dir, 'logs'))).toBe(false);
+
+        const init = JSON.stringify({ type: 'system', subtype: 'init', model: 'Qwen3.8-Flash', session_id: 's1' });
+        const assistant = JSON.stringify({ type: 'assistant', message: { id: 'm1', model: 'qfmodel', usage: { credits: 0.5, billable: true }, content: [] } });
+        const events: StoredEvent[] = [
+          { runId: 'r-norm', seq: 1, ts: 10, event: { kind: 'model', model: 'gpt-5', source: 'reported' } },
+          { runId: 'r-norm', seq: 2, ts: 20, event: { kind: 'usage', inputTokens: 100, outputTokens: 20, usageId: 'u1' } },
+          { runId: 'r-norm', seq: 3, ts: 30, event: { kind: 'command', cmd: 'npm test', exitCode: 0 } },
+          { runId: 'r-raw', seq: 1, ts: 10, event: { kind: 'raw', stream: 'stdout', text: init } },
+          { runId: 'r-raw', seq: 2, ts: 20, event: { kind: 'raw', stream: 'stdout', text: assistant } },
+        ];
+        const runs: Run[] = [
+          run({ id: 'r-norm', agent: 'codex', status: 'done' }),
+          run({ id: 'r-raw', agent: 'qodercli', status: 'done' }),
+          run({ id: 'r-missing', agent: 'codex', status: 'done' }),
+        ];
+        const iterateSpy = vi.fn(function* (id: string) {
+          for (const entry of events) {
+            if (entry.runId === id) yield entry;
+          }
+        });
+        const mockedStore = {
+          listTasks: () => [task()],
+          listRuns: () => runs,
+          listPlans: () => [{ id: 'p-one' }],
+          iterateEvents: iterateSpy,
+          readEvents: (id: string) => events.filter((event) => event.runId === id),
+        } as unknown as Store;
+
+        const observer = new Observability(mockedStore, new Bus(), dir);
+        observers.push(observer);
+        const snap = observer.snapshot();
+
+        expect(existsSync(path.join(dir, 'logs'))).toBe(false);
+        expect(iterateSpy).toHaveBeenCalledTimes(3);
+        expect(snap.runs.find((item) => item.runId === 'r-norm')).toMatchObject({
+          model: 'gpt-5',
+          inputTokens: 100,
+          outputTokens: 20,
+          currentActivity: 'Đã chạy: npm test',
+        });
+        expect(snap.runs.find((item) => item.runId === 'r-raw')).toMatchObject({
+          model: 'Qwen3.8-Flash',
+          credits: 0.5,
+        });
+        expect(snap.runs.find((item) => item.runId === 'r-raw')?.models.map((m) => m.name).sort()).toEqual(['Qwen3.8-Flash', 'qfmodel']);
+
+        // Second snapshot uses in-memory cache without re-reading events.
+        observer.snapshot();
+        expect(iterateSpy).toHaveBeenCalledTimes(3);
+      } finally {
+        realStore.close();
+      }
+    });
+  });
+
+  test('runCache avoids JSONL reads on restart for settled runs, invalidates on log change, and skips active runs', () => {
+    const dir = temporary();
+    withDataDir(dir, () => {
+      const store = new Store(files.db());
+      try {
+        const plan = store.createPlan({ name: 'P', repoPath: 'C:\\repo', baseBranch: 'main' });
+        const t = store.createTask({ planId: plan.id, title: 'T', agent: 'qodercli', branch: 'b', worktreePath: 'C:\\wt', checkCmd: null });
+        const rDone = store.createRun({ taskId: t.id, agent: 'qodercli', brief: 'done', note: null });
+        store.updateRun(rDone.id, { status: 'done', startedAt: 1_000, endedAt: 2_000 });
+        store.appendEvent(rDone.id, { kind: 'model', model: 'Qwen3.8-Flash', source: 'reported' });
+        store.appendEvent(rDone.id, { kind: 'usage', inputTokens: 50, outputTokens: 25, credits: 0.5, usageId: 'u1' });
+        store.appendEvent(rDone.id, { kind: 'message', text: 'completed' });
+
+        const rRunning = store.createRun({ taskId: t.id, agent: 'codex', brief: 'running', note: null });
+        store.updateRun(rRunning.id, { status: 'running', startedAt: 1_500 });
+        store.appendEvent(rRunning.id, { kind: 'message', text: 'working' });
+
+        const rQueued = store.createRun({ taskId: t.id, agent: 'codex', brief: 'queued', note: null });
+        store.appendEvent(rQueued.id, { kind: 'message', text: 'waiting' });
+
+        const rTakenOver = store.createRun({ taskId: t.id, agent: 'codex', brief: 'taken', note: null });
+        store.updateRun(rTakenOver.id, { status: 'taken_over', startedAt: 1_600 });
+        store.appendEvent(rTakenOver.id, { kind: 'message', text: 'manual' });
+
+        const observer1 = new Observability(store, new Bus(), dir);
+        const snap1 = observer1.snapshot();
+        observer1.close();
+
+        const cacheFile = path.join(dir, 'observability-node-run-cache.json');
+        expect(existsSync(cacheFile)).toBe(true);
+        const cached = JSON.parse(readFileSync(cacheFile, 'utf8')) as { version: number; runs: Record<string, unknown> };
+        expect(cached.version).toBe(1);
+        expect(Object.keys(cached.runs)).toEqual([rDone.id]);
+
+        // Restart when only settled run exists: 0 JSONL reads.
+        const iterateSpy = vi.spyOn(store, 'iterateEvents');
+        const readSpy = vi.spyOn(store, 'readEvents');
+        vi.spyOn(store, 'listRuns').mockReturnValue([store.getRun(rDone.id)!]);
+
+        const observer2 = new Observability(store, new Bus(), dir);
+        observers.push(observer2);
+        const snap2 = observer2.snapshot();
+
+        expect(iterateSpy).not.toHaveBeenCalled();
+        expect(readSpy).not.toHaveBeenCalled();
+        expect(snap2.runs[0]).toMatchObject({
+          runId: rDone.id,
+          model: 'Qwen3.8-Flash',
+          inputTokens: 50,
+          outputTokens: 25,
+          credits: 0.5,
+          currentActivity: 'completed',
+        });
+        expect(snap2.runs[0]?.usageByModel).toEqual(snap1.runs.find((item) => item.runId === rDone.id)?.usageByModel);
+
+        // Append to log (size & mtime change) -> cache invalidates and re-reads once.
+        store.appendEvent(rDone.id, { kind: 'message', text: 'appended' });
+        iterateSpy.mockClear();
+        const observer3 = new Observability(store, new Bus(), dir);
+        observers.push(observer3);
+        const snap3 = observer3.snapshot();
+        expect(iterateSpy).toHaveBeenCalledTimes(1);
+        expect(snap3.runs[0]?.currentActivity).toBe('appended');
+        observer3.close();
+
+        // Touch mtime without changing size -> cache invalidates as well.
+        const logFile = files.logReadOnly(rDone.id);
+        const bumped = new Date(Date.now() + 30_000);
+        utimesSync(logFile, bumped, bumped);
+        iterateSpy.mockClear();
+        const observer4 = new Observability(store, new Bus(), dir);
+        observers.push(observer4);
+        observer4.snapshot();
+        expect(iterateSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.restoreAllMocks();
+        store.close();
+      }
+    });
+  });
+
+  test('sessionSummary never reads JSONL logs for historical settled runs before startedAt', () => {
+    const startedAt = 10_000;
+    const runs: Run[] = [
+      run({ id: 'r-old-done', status: 'done', startedAt: 5_000, endedAt: 8_000, inputTokens: 500, outputTokens: 100 }),
+      run({ id: 'r-session-db', agent: 'codex', status: 'done', startedAt: 11_000, endedAt: 12_000 }),
+      run({ id: 'r-session-live', agent: 'qodercli', status: 'running', startedAt: 12_500, endedAt: null }),
+    ];
+    const events: StoredEvent[] = [
+      { runId: 'r-old-done', seq: 1, ts: 6_000, event: { kind: 'message', text: 'old' } },
+      { runId: 'r-session-live', seq: 1, ts: 12_600, event: { kind: 'model', model: 'Qwen3.8-Flash', source: 'reported' } },
+      { runId: 'r-session-live', seq: 2, ts: 12_700, event: { kind: 'usage', inputTokens: 100, outputTokens: 50, usageId: 'u1' } },
+    ];
+    const modelRows: Record<string, RunModelUsage[]> = {
+      'r-session-db': [
+        {
+          runId: 'r-session-db', taskId: 't-one', agent: 'codex', model: 'gpt-5', provider: 'openai', day: '2026-11-22',
+          inputTokens: 400, cachedInputTokens: 100, outputTokens: 50, reasoningTokens: 10,
+          tokenSource: 'reported', credits: null, billable: null, creditSource: null, updatedAt: 11_500,
+        },
+      ],
+    };
+    const iterateSpy = vi.fn(function* (id: string) {
+      for (const entry of events) {
+        if (entry.runId === id) yield entry;
+      }
+    });
+    const store = {
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      iterateEvents: iterateSpy,
+      readEvents: (id: string) => events.filter((event) => event.runId === id),
+      listModelUsage: ({ runId }: { runId?: string }) => (runId ? modelRows[runId] ?? [] : []),
+    } as unknown as Store;
+
+    const observer = new Observability(store, new Bus(), temporary(), startedAt);
+    observers.push(observer);
+
+    const summary = observer.sessionSummary(15_000);
+    expect(iterateSpy).toHaveBeenCalledTimes(1);
+    expect(iterateSpy).toHaveBeenCalledWith('r-session-live');
+    expect(iterateSpy).not.toHaveBeenCalledWith('r-old-done');
+    expect(iterateSpy).not.toHaveBeenCalledWith('r-session-db');
+
+    const fullSession = observer.snapshot().session!;
+    expect(summary).toMatchObject({
+      startedAt,
+      runCount: fullSession.runCount,
+      activeRunCount: fullSession.activeRunCount,
+      completedRunCount: fullSession.completedRunCount,
+      inputTokens: fullSession.inputTokens,
+      cachedInputTokens: fullSession.cachedInputTokens,
+      outputTokens: fullSession.outputTokens,
+      reasoningTokens: fullSession.reasoningTokens,
+      totalTokens: fullSession.totalTokens,
+      tokensPerRun: fullSession.tokensPerRun,
+      byAgent: fullSession.byAgent,
+      byModel: fullSession.byModel,
+    });
+  });
+
+  test('snapshotAsync matches snapshot and warmInBackground coalesces and stops on close', async () => {
+    const now = 50_000;
+    const runs: Run[] = Array.from({ length: 10 }, (_, index) =>
+      run({
+        id: `r-${index + 1}`,
+        agent: index % 2 === 0 ? 'codex' : 'qodercli',
+        status: 'done',
+        startedAt: now - 5_000,
+        endedAt: now - 1_000,
+      }),
+    );
+    const events: StoredEvent[] = runs.flatMap((entry, index) => [
+      { runId: entry.id, seq: 1, ts: now - 3_000, event: { kind: 'model', model: index % 2 === 0 ? 'gpt-5' : 'Qwen3.8-Flash', source: 'reported' } },
+      { runId: entry.id, seq: 2, ts: now - 2_000, event: { kind: 'usage', inputTokens: 100 + index, outputTokens: 20 + index, usageId: `u-${index}` } },
+    ]);
+
+    const makeStore = () => ({
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      readEvents: (id: string) => events.filter((event) => event.runId === id),
+    } as unknown as Store);
+
+    const syncObs = new Observability(makeStore(), new Bus(), temporary(), now - 10_000);
+    const asyncObs = new Observability(makeStore(), new Bus(), temporary(), now - 10_000);
+    observers.push(syncObs, asyncObs);
+
+    const syncSnap = syncObs.snapshot();
+    const asyncSnap = await asyncObs.snapshotAsync();
+    expect(asyncSnap.usage).toEqual(syncSnap.usage);
+    expect(asyncSnap.plans).toEqual(syncSnap.plans);
+    expect(asyncSnap.runs).toEqual(syncSnap.runs);
+    expect(asyncSnap.usageByTool).toEqual(syncSnap.usageByTool);
+    expect(asyncSnap.usageByModel).toEqual(syncSnap.usageByModel);
+    expect(asyncSnap.session).toMatchObject({
+      runCount: syncSnap.session?.runCount,
+      totalTokens: syncSnap.session?.totalTokens,
+      byAgent: syncSnap.session?.byAgent,
+      byModel: syncSnap.session?.byModel,
+    });
+
+    const iterateSpy = vi.fn(function* (id: string) {
+      for (const event of events) {
+        if (event.runId === id) yield event;
+      }
+    });
+    const warmStore = {
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      iterateEvents: iterateSpy,
+      readEvents: (id: string) => events.filter((event) => event.runId === id),
+    } as unknown as Store;
+    const warmObs = new Observability(warmStore, new Bus(), temporary(), now - 10_000);
+    observers.push(warmObs);
+
+    const p1 = warmObs.warmInBackground();
+    const p2 = warmObs.warmInBackground();
+    expect(p1).toBe(p2);
+    // Closing before the next setImmediate tick stops background warming after the first batch of 8.
+    warmObs.close();
+    await p1;
+    expect(iterateSpy).toHaveBeenCalledTimes(8);
+  });
+
+  test('lite snapshot preserves resource, activeJobs, and session while omitting heavy fields and skipping warmRuns', async () => {
+    const startedAt = 10_000;
+    const runs: Run[] = [
+      run({ id: 'r-old-done', agent: 'codex', status: 'done', startedAt: 5_000, endedAt: 8_000, inputTokens: 500, outputTokens: 100 }),
+      run({ id: 'r-session-done', agent: 'codex', status: 'done', startedAt: 11_000, endedAt: 12_000, inputTokens: 200, outputTokens: 40 }),
+      run({ id: 'r-live', agent: 'qodercli', status: 'running', startedAt: 12_500, endedAt: null }),
+    ];
+    const events: StoredEvent[] = [
+      { runId: 'r-old-done', seq: 1, ts: 6_000, event: { kind: 'message', text: 'old' } },
+      { runId: 'r-session-done', seq: 1, ts: 11_200, event: { kind: 'model', model: 'gpt-5', source: 'reported' } },
+      { runId: 'r-session-done', seq: 2, ts: 11_500, event: { kind: 'usage', inputTokens: 200, outputTokens: 40, usageId: 'u-done' } },
+      { runId: 'r-live', seq: 1, ts: 12_600, event: { kind: 'model', model: 'Qwen3.8-Flash', source: 'reported' } },
+      { runId: 'r-live', seq: 2, ts: 12_700, event: { kind: 'usage', inputTokens: 100, outputTokens: 50, usageId: 'u-live' } },
+    ];
+    const iterateSpy = vi.fn(function* (id: string) {
+      for (const entry of events) {
+        if (entry.runId === id) yield entry;
+      }
+    });
+    const store = {
+      listTasks: () => [task()],
+      listRuns: () => runs,
+      listPlans: () => [{ id: 'p-one' }],
+      iterateEvents: iterateSpy,
+      readEvents: (id: string) => events.filter((event) => event.runId === id),
+    } as unknown as Store;
+
+    const observer = new Observability(store, new Bus(), temporary(), startedAt);
+    observers.push(observer);
+
+    const liteAsync = await observer.snapshotAsync(undefined, { lite: true });
+    expect(iterateSpy).not.toHaveBeenCalledWith('r-old-done');
+    expect(liteAsync.resource.scope).toBe('server-only');
+    expect(liteAsync.system.totalMemoryBytes).toBeGreaterThan(0);
+    expect(liteAsync.app.version).toBeTruthy();
+    expect(liteAsync.notes.length).toBeGreaterThan(0);
+    expect(liteAsync.activeJobs).toHaveLength(1);
+    expect(liteAsync.activeJobs[0]).toMatchObject({ runId: 'r-live', model: 'Qwen3.8-Flash', inputTokens: 100 });
+    expect(liteAsync.runs).toEqual(liteAsync.activeJobs);
+    expect(liteAsync.history).toEqual([]);
+    expect(liteAsync.plans).toEqual([]);
+    expect(liteAsync.usageByTool).toEqual([]);
+    expect(liteAsync.usageByModel).toEqual([]);
+    expect(liteAsync.usage).toEqual(summarizeUsage(null, [], []));
+    expect(liteAsync.session).toMatchObject({
+      startedAt,
+      runCount: 2,
+      activeRunCount: 1,
+      completedRunCount: 1,
+      inputTokens: 300,
+      outputTokens: 90,
+      totalTokens: 390,
+    });
+
+    const liteSync = observer.snapshot(undefined, { lite: true });
+    expect(liteSync.history).toEqual([]);
+    expect(liteSync.plans).toEqual([]);
+    expect(liteSync.activeJobs).toHaveLength(1);
+    expect(liteSync.session?.totalTokens).toBe(390);
+    expect(iterateSpy).not.toHaveBeenCalledWith('r-old-done');
+  });
 });
 

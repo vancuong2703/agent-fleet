@@ -1,8 +1,28 @@
+import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { ConnectedClient } from '../../shared/connections.js';
+import type {
+  ConnectedClient,
+  ConnectionDailyStat,
+  ConnectionHistoryEntry,
+} from '../../shared/connections.js';
 import { setTheme } from './nav-helpers.js';
+
+function localDayKey(ts: number): string {
+  const date = new Date(ts);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatDayShort(day: string): string {
+  const [, month, date] = day.split('-');
+  return month && date ? `${date}/${month}` : day;
+}
+
+const NOW = Date.now();
+const YESTERDAY = NOW - 86_400_000;
+const TODAY_KEY = localDayKey(NOW);
+const YESTERDAY_KEY = localDayKey(YESTERDAY);
 
 const MOCK_CLIENTS: ConnectedClient[] = [
   {
@@ -10,10 +30,11 @@ const MOCK_CLIENTS: ConnectedClient[] = [
     toolId: 'agy',
     toolName: 'Antigravity CLI',
     pid: 12345,
+    projectName: 'my-project',
     cwd: 'C:\\repos\\my-project',
     lastCommand: 'fleet connection',
-    connectedAt: Date.now() - 60_000,
-    lastSeenAt: Date.now() - 15_000,
+    connectedAt: NOW - 60_000,
+    lastSeenAt: NOW - 15_000,
     requestCount: 5,
   },
   {
@@ -21,13 +42,103 @@ const MOCK_CLIENTS: ConnectedClient[] = [
     toolId: 'codex',
     toolName: 'Codex CLI',
     pid: 67890,
+    projectName: 'agent-fleet',
     cwd: 'C:\\repos\\agent-fleet',
     lastCommand: 'fleet connection',
-    connectedAt: Date.now() - 120_000,
-    lastSeenAt: Date.now() - 25_000,
+    connectedAt: NOW - 120_000,
+    lastSeenAt: NOW - 25_000,
     requestCount: 12,
   },
 ];
+
+const MOCK_HISTORY: ConnectionHistoryEntry[] = [
+  {
+    id: 'ch-today-1',
+    toolId: 'agy',
+    toolName: 'Antigravity CLI',
+    pid: 12345,
+    projectName: 'my-project',
+    cwd: 'C:\\repos\\my-project',
+    lastCommand: 'fleet connection',
+    connectedAt: NOW - 60_000,
+    lastSeenAt: NOW - 15_000,
+    requestCount: 5,
+    instanceId: 'inst-1',
+  },
+  {
+    id: 'ch-today-2',
+    toolId: 'codex',
+    toolName: 'Codex CLI',
+    pid: 67890,
+    projectName: 'agent-fleet',
+    cwd: 'C:\\repos\\agent-fleet',
+    lastCommand: 'fleet connection',
+    connectedAt: NOW - 120_000,
+    lastSeenAt: NOW - 25_000,
+    requestCount: 12,
+    instanceId: 'inst-1',
+  },
+  {
+    id: 'ch-yesterday-1',
+    toolId: 'qodercli',
+    toolName: 'Qoder CLI',
+    pid: 4455,
+    projectName: 'agent-fleet',
+    cwd: 'C:\\repos\\agent-fleet',
+    lastCommand: 'fleet status',
+    connectedAt: YESTERDAY - 300_000,
+    lastSeenAt: YESTERDAY,
+    requestCount: 4,
+    instanceId: 'inst-0',
+  },
+];
+
+function buildMockDaily(days: number, cleared: boolean): ConnectionDailyStat[] {
+  const rows: ConnectionDailyStat[] = [];
+  for (let offset = -(days - 1); offset <= 0; offset += 1) {
+    const d = new Date(NOW);
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + offset);
+    const day = localDayKey(d.getTime());
+    if (!cleared && day === TODAY_KEY) {
+      rows.push({
+        day,
+        sessions: 2,
+        requests: 17,
+        firstSeenAt: NOW - 120_000,
+        lastSeenAt: NOW - 15_000,
+        tools: [
+          { toolId: 'codex', toolName: 'Codex CLI', sessions: 1, requests: 12 },
+          { toolId: 'agy', toolName: 'Antigravity CLI', sessions: 1, requests: 5 },
+        ],
+        projects: ['my-project', 'agent-fleet'],
+      });
+    } else if (!cleared && day === YESTERDAY_KEY) {
+      rows.push({
+        day,
+        sessions: 1,
+        requests: 4,
+        firstSeenAt: YESTERDAY - 300_000,
+        lastSeenAt: YESTERDAY,
+        tools: [
+          { toolId: 'qodercli', toolName: 'Qoder CLI', sessions: 1, requests: 4 },
+        ],
+        projects: ['agent-fleet'],
+      });
+    } else {
+      rows.push({
+        day,
+        sessions: 0,
+        requests: 0,
+        firstSeenAt: null,
+        lastSeenAt: null,
+        tools: [],
+        projects: [],
+      });
+    }
+  }
+  return rows;
+}
 
 async function navigateToConnections(page: Page): Promise<void> {
   await page.keyboard.press('Control+k');
@@ -37,11 +148,44 @@ async function navigateToConnections(page: Page): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
+  let clientsState = [...MOCK_CLIENTS];
+  let historyState = [...MOCK_HISTORY];
+  let clearedState = false;
+
   await page.route('**/api/connections', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(MOCK_CLIENTS),
+      body: JSON.stringify(clientsState),
+    });
+  });
+
+  await page.route('**/api/connections/history*', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      clientsState = [];
+      historyState = [];
+      clearedState = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(historyState),
+    });
+  });
+
+  await page.route('**/api/connections/daily*', async (route) => {
+    const reqUrl = new URL(route.request().url());
+    const days = Number(reqUrl.searchParams.get('days') ?? '14');
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(buildMockDaily(Number.isFinite(days) && days > 0 ? days : 14, clearedState)),
     });
   });
 
@@ -72,12 +216,54 @@ test('navigates to connected tools screen and displays active tools with details
   await expect(codexCard).toContainText('12 lệnh');
 });
 
+test('displays daily statistics, filters history by tool and day, and clears history in two steps', async ({ page }) => {
+  await navigateToConnections(page);
+
+  await expect(page.getByRole('heading', { name: 'Thống kê kết nối theo ngày' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lịch sử leader kết nối' })).toBeVisible();
+
+  // Window switch to 7 days
+  await page.getByRole('button', { name: '7 ngày' }).click();
+  await expect(page.locator('.conn-daily-bar')).toHaveCount(7);
+
+  // History table shows all 3 entries initially
+  const historyTable = page.getByRole('table', { name: 'Lịch sử leader kết nối' });
+  await expect(historyTable.locator('tbody tr')).toHaveCount(3);
+
+  // Filter by tool chip (Codex)
+  await page.getByRole('group', { name: 'Lọc theo công cụ leader' }).getByRole('button', { name: 'Codex' }).click();
+  await expect(historyTable.locator('tbody tr')).toHaveCount(1);
+  await expect(historyTable).toContainText('Codex CLI');
+
+  // Reset tool filter to All
+  await page.getByRole('group', { name: 'Lọc theo công cụ leader' }).getByRole('button', { name: 'Tất cả' }).click();
+  await expect(historyTable.locator('tbody tr')).toHaveCount(3);
+
+  // Filter by clicking yesterday's bar in Daily Stats
+  const yesterdayShort = formatDayShort(YESTERDAY_KEY);
+  await page.locator('.conn-daily-bar').filter({ hasText: yesterdayShort }).click();
+  await expect(page.locator('.conn-day-badge')).toContainText(`Ngày ${yesterdayShort}`);
+  await expect(historyTable.locator('tbody tr')).toHaveCount(1);
+  await expect(historyTable).toContainText('Qoder CLI');
+
+  // Clear day filter via badge
+  await page.locator('.conn-day-badge').click();
+  await expect(historyTable.locator('tbody tr')).toHaveCount(3);
+
+  // 2-step Clear History
+  await page.getByRole('button', { name: 'Xoá lịch sử' }).click();
+  await expect(page.getByRole('button', { name: 'Xác nhận xoá' })).toBeVisible();
+  await page.getByRole('button', { name: 'Xác nhận xoá' }).click();
+  await expect(historyTable).toContainText('Chưa có lịch sử kết nối leader nào.');
+});
+
 for (const theme of ['light', 'dark'] as const) {
   test(`connected tools screen fits 375/768/1440 in ${theme} without horizontal overflow`, async ({ page }) => {
     await navigateToConnections(page);
     await setTheme(page, theme);
 
-    const scratchDir = 'C:/Users/diang_w/.gemini/antigravity/brain/e40a61d0-d095-4ca5-8a4f-8dc3f2d1fae0/scratch';
+    const scratchDir = '.tmp/connections-qa';
+    mkdirSync(scratchDir, { recursive: true });
 
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -87,7 +273,7 @@ for (const theme of ['light', 'dark'] as const) {
       expect(noOverflow, `Expected no horizontal overflow at width ${width}px in ${theme} theme`).toBe(true);
 
       const screenshotPath = `${scratchDir}/connections-${width}-${theme}.png`;
-      await page.screenshot({ path: screenshotPath, fullPage: false });
+      await page.screenshot({ path: screenshotPath, fullPage: true });
     }
   });
 }

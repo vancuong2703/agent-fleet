@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -244,6 +245,54 @@ describe('server.json discovery and cleanup', () => {
       expect(remaining.pid).toBe(999999);
       expect(remaining.instanceId).toBe('newer-instance');
     } finally {
+      if (child.exitCode === null) {
+        child.kill();
+        await new Promise<void>(resolve => {
+          child.once('close', () => resolve());
+          setTimeout(resolve, 2000);
+        });
+      }
+    }
+  });
+
+  test('/api/shutdown completes rapidly (< 1500ms) even with an idle HTTP keep-alive connection open', async () => {
+    const port = await freePort();
+    writeConfig(port);
+    const { child, stdout } = spawnMain();
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const serverJsonPath = path.join(dir, 'server.json');
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && !existsSync(serverJsonPath)) {
+        await new Promise(r => setTimeout(r, 100));
+      }
+      expect(existsSync(serverJsonPath), `server.json should exist\nstdout: ${stdout()}`).toBe(true);
+
+      // Establish an idle HTTP keep-alive connection and leave it open in the pool.
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get({ host: '127.0.0.1', port, path: '/api/health', agent }, (res) => {
+          res.resume();
+          res.once('end', resolve);
+        });
+        req.once('error', reject);
+      });
+      expect(Object.keys(agent.freeSockets).length).toBeGreaterThan(0);
+
+      const token = readFileSync(path.join(dir, 'token'), 'utf8').trim();
+      const exitPromise = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('child did not exit within 5000ms')), 5_000);
+        child.once('close', () => { clearTimeout(timer); resolve(); });
+      });
+
+      const started = Date.now();
+      await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
+        method: 'POST',
+        headers: { 'x-fleet-token': token },
+      });
+      await exitPromise;
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      agent.destroy();
       if (child.exitCode === null) {
         child.kill();
         await new Promise<void>(resolve => {

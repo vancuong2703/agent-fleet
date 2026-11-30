@@ -89,7 +89,7 @@ export function ConfirmDialog({
   }, []);
 
   return (
-    <div className="modal-overlay" onClick={(event) => { if (event.target === event.currentTarget && !danger && !busy) onCancel(); }}>
+    <section className="modal-overlay" role="presentation" onClick={(event) => { if (event.target === event.currentTarget && !danger && !busy) onCancel(); }}>
       <div className="modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={messageId} aria-busy={busy} tabIndex={-1}>
         <h3 className="modal-title" id={titleId}>{title}</h3>
         <p className="modal-message" id={messageId}>{message}</p>
@@ -107,6 +107,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

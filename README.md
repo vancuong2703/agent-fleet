@@ -1,14 +1,18 @@
 # Agent Fleet Desktop
 
-Bản hiện tại: **2.7.46** (20/11/2026). UI được xây lại theo bản OpenCode từ 2.5.0
+Bản hiện tại: **2.7.77** (29/11/2026). UI được xây lại theo bản OpenCode từ 2.5.0
 — khung điều hướng, Dashboard, Jobs hai cột, Terminal, Đánh giá, Resources và trang
 chi tiết từng công cụ; từ 2.7.0 dùng giao diện **Calm Workspace**, biểu đồ token
-7 ngày và tuỳ chọn **Diện mạo** lưu bền qua Desktop.
+7 ngày và tuỳ chọn **Diện mạo** lưu bền qua Desktop; từ **2.7.69** chuyển sang phong cách **Zinc Cockpit** (Linear / Vercel / `ANTI CLI TOOL`) cho cả Dark/Light kèm giữ lựa chọn Warm paper.
 Usage từ 2.7.18 tách IN/Cache/OUT và chi phí thị trường (USD/VND), kể cả lượt miễn phí;
 ô chọn workspace Terminal có tìm kiếm tên plan/đường dẫn.
+Từ 2.7.47 hỗ trợ quy đổi `% quota → token` (tính từ mẫu đầu tiên có `Δ% > 0`), đo token theo
+phiên hoạt động hiện tại, kiểm tra CLI & model lúc khởi động (bật/tắt trong Cài đặt), cùng lệnh
+`fleet status` / `fleet models` cho leader; từ **2.7.48** tăng tốc khởi động server, Desktop WebView2
+và hydrate Dashboard trên hồ sơ lớn (`observability-node-run-cache.json`, `file-counts-node-cache.json`, bỏ `git diff` lấy patch khi đếm file); từ **2.7.49** nâng cấp check AGY kiểu lai Anti 2.0 (Warm Hidden ConPTY Worker, bỏ nháy cửa sổ `cmd`/`conhost`, JSON `remaining_fraction` 6 chữ số thập phân, cache `--version`/`models` theo binary stat, đọc đủ gói `Google AI Ultra` / `ULTRA` và model đang chọn); từ **2.7.50** bổ sung công cụ desktop riêng [`AgyAccountManager.exe`](tools/AgyAccountManager) và cầu nối [`AgyBridge.exe`](tools/AgyBridge) (`agy2.exe`, `agy3.exe`, …) để chạy nhiều tài khoản Google AGY độc lập kèm chọn tài khoản tường minh (`--account`, UI/Terminal/CLI) trên Fleet.
 Có EN/VI, nền trắng/giấy ấm, sáng/tối và **Hướng dẫn leader** để sao chép
 kết nối cùng quy trình giao việc vào hội thoại.
-Xem [ghi chú 2.7.46](docs/releases/2.7.46.md), [ghi chú 2.7.45](docs/releases/2.7.45.md), [ghi chú 2.7.44](docs/releases/2.7.44.md), [ghi chú 2.7.43](docs/releases/2.7.43.md), [ghi chú 2.7.0](docs/releases/2.7.0.md)
+Xem [ghi chú 2.7.77](docs/releases/2.7.77.md), [ghi chú 2.7.76](docs/releases/2.7.76.md), [ghi chú 2.7.75](docs/releases/2.7.75.md), [ghi chú 2.7.74](docs/releases/2.7.74.md), [ghi chú 2.7.73](docs/releases/2.7.73.md), [ghi chú 2.7.72](docs/releases/2.7.72.md), [ghi chú 2.7.71](docs/releases/2.7.71.md), [ghi chú 2.7.70](docs/releases/2.7.70.md), [ghi chú 2.7.69](docs/releases/2.7.69.md), [ghi chú 2.7.68](docs/releases/2.7.68.md), [ghi chú 2.7.67](docs/releases/2.7.67.md), [ghi chú 2.7.66](docs/releases/2.7.66.md), [ghi chú 2.7.65](docs/releases/2.7.65.md), [ghi chú 2.7.64](docs/releases/2.7.64.md), [ghi chú 2.7.63](docs/releases/2.7.63.md), [ghi chú 2.7.62](docs/releases/2.7.62.md), [ghi chú 2.7.61](docs/releases/2.7.61.md), [ghi chú 2.7.60](docs/releases/2.7.60.md), [ghi chú 2.7.59](docs/releases/2.7.59.md), [ghi chú 2.7.58](docs/releases/2.7.58.md), [ghi chú 2.7.57](docs/releases/2.7.57.md), [ghi chú 2.7.56](docs/releases/2.7.56.md), [ghi chú 2.7.55](docs/releases/2.7.55.md), [ghi chú 2.7.54](docs/releases/2.7.54.md), [ghi chú 2.7.53](docs/releases/2.7.53.md), [ghi chú 2.7.52](docs/releases/2.7.52.md), [ghi chú 2.7.51](docs/releases/2.7.51.md), [ghi chú 2.7.50](docs/releases/2.7.50.md), [ghi chú 2.7.49](docs/releases/2.7.49.md), [ghi chú 2.7.48](docs/releases/2.7.48.md), [ghi chú 2.7.47](docs/releases/2.7.47.md), [ghi chú 2.7.46](docs/releases/2.7.46.md), [ghi chú 2.7.45](docs/releases/2.7.45.md), [ghi chú 2.7.44](docs/releases/2.7.44.md), [ghi chú 2.7.43](docs/releases/2.7.43.md), [ghi chú 2.7.0](docs/releases/2.7.0.md)
 và [kế hoạch nền tảng](docs/dashboard-v3-plan.md).
 
 Agent Fleet là ứng dụng local cho Windows giúp một model leader giao việc cho
@@ -19,8 +23,8 @@ so sánh agent. Leader quyết định việc cần làm và review trước khi
 
 ## Mở ứng dụng Windows
 
-Đóng bản cũ rồi mở [AgentFleet.exe](dist/AgentFleet-2.7.46/AgentFleet.exe), hoặc giải nén toàn bộ
-[AgentFleet-2.7.46-win-x64.zip](dist/AgentFleet-2.7.46-win-x64.zip) rồi mở `AgentFleet.exe`. Giữ thư mục `app/`
+Đóng bản cũ rồi mở [AgentFleet.exe](dist/AgentFleet-2.7.77/AgentFleet.exe), hoặc giải nén toàn bộ
+[AgentFleet-2.7.77-win-x64.zip](dist/AgentFleet-2.7.77-win-x64.zip) rồi mở `AgentFleet.exe`. Để cài riêng trình quản lý tài khoản AGY (**ANTI CLI TOOL**) vào máy (`%LOCALAPPDATA%\Programs\AntiCliTool`) với Start Menu / Desktop shortcut, chạy [AntiCliTool-Setup-2.7.75.exe](dist/AntiCliTool-Setup-2.7.75.exe). Giữ thư mục `app/`
 và `runtime/` cạnh EXE. Bản portable mặc định đã kèm Node và .NET; không cần mở
 CMD hoặc trình duyệt riêng. Máy cần Windows 11 x64, WebView2, Git và agent CLI
 đã cài/đăng nhập để giao việc cho agent thật.

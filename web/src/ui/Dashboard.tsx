@@ -241,9 +241,17 @@ export function Dashboard({
     </section>
   );
 
-  return <div className="wrap dashboard-page" data-page="dashboard" onClick={handlePageClick}>
+  return <section className="wrap dashboard-page" data-page="dashboard" onClick={handlePageClick}>
     <PageHead title="DASH" accent="BOARD" large label={t('Dashboard', 'Bảng điều khiển')} eyebrow={t('AI workspace', 'Không gian làm việc AI')} />
-    <QuotaOverview tools={tools} onOpen={onDetails} />
+    {cli.snapshot?.startupCheck?.state === 'running' && (
+      <div className="startup-check-bar" role="status">
+        <span className="startup-check-pill">
+          <span className="dot warn" aria-hidden="true" />
+          {t('Checking CLIs on startup…', 'Đang kiểm tra CLI khi khởi động…')}
+        </span>
+      </div>
+    )}
+    <QuotaOverview tools={tools} status={cli.status} onOpen={onDetails} />
     <div className="row3 dash-row-a">
       {renderPanel('today', t('Today', 'Hôm nay'), <>{plans.length} {t('projects', 'dự án')}</>, <>
         <div className="dkpi-hero">
@@ -273,6 +281,16 @@ export function Dashboard({
           )}
         </div>
         <p className="minilegend">{todayCaption}</p>
+        <div className="session-strip" data-testid="session-strip">
+          <span className="session-strip-label">{t('Current session', 'Phiên mở hiện tại')}</span>
+          <span className="session-strip-stat"><b>{snapshot?.session?.totalTokens !== null && snapshot?.session?.totalTokens !== undefined ? `${compact(snapshot.session.totalTokens)} tok` : '—'}</b></span>
+          <span className="session-strip-sep" aria-hidden="true">·</span>
+          <span className="session-strip-stat">{snapshot?.session?.runCount ?? 0} {t('runs', 'lượt')}</span>
+          <span className="session-strip-sep" aria-hidden="true">·</span>
+          <span className="session-strip-stat">{snapshot?.session?.activeRunCount ?? 0} {t('running', 'đang chạy')}</span>
+          <span className="session-strip-sep" aria-hidden="true">·</span>
+          <span className="session-strip-stat">{snapshot?.session?.tokensPerRun !== null && snapshot?.session?.tokensPerRun !== undefined ? compact(snapshot.session.tokensPerRun) : '—'} {t('tok/run', 'tok/lượt')}</span>
+        </div>
       </>)}
       {renderPanel('running', t('Running', 'Đang chạy'), active.length, active.length ? (
         <div className="dash-list dash-scroll" role="list" aria-label={t('Running and queued jobs', 'Việc đang chạy và đang chờ')}>
@@ -415,5 +433,5 @@ export function Dashboard({
         )}
       </>, attentionCount <= 1 ? 'is-compact' : undefined)}
     </div>
-  </div>;
+  </section>;
 }

@@ -1,6 +1,7 @@
 import { useLanguage } from '../ui/language.js';
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import type { RepositoryValidation } from '../../../shared/repository.js';
+import type { AgyAccountInfo } from '../../../shared/agy-accounts.js';
 import type { AgentId, DepsMode, Plan, Task } from '../../../shared/types.js';
 import type { AgentModelList } from '../../../shared/model-data.js';
 import { parseDurationMinutes } from '../../../shared/run-diagnostics.js';
@@ -141,6 +142,7 @@ function repoStatusColor(status: RepoValidationStatus): string {
 export function composerTaskBody(input: {
   planId: string;
   agent: AgentId;
+  account?: string | null;
   title: string;
   brief: string;
   checkCmd?: string;
@@ -164,6 +166,7 @@ export function composerTaskBody(input: {
   if (typeof input.timeoutMin === 'number' && input.timeoutMin > 0) body.timeoutMin = input.timeoutMin;
   if (input.retryOnQuota) body.retryOnQuota = input.retryOnQuota;
   if (input.agent === 'agy') {
+    if (input.account && input.account !== 'agy') body.account = input.account;
     if (input.commandPolicy) body.commandPolicy = input.commandPolicy;
     if (input.commandPolicy === 'check-only' && input.allowedCommands && input.allowedCommands.length > 0) body.allowedCommands = input.allowedCommands;
     if (input.allowedReadDirs && input.allowedReadDirs.length > 0) body.allowedReadDirs = input.allowedReadDirs;
@@ -174,6 +177,12 @@ export function composerTaskBody(input: {
   if (model) body.model = model;
   if (input.reasoningEffort) body.reasoningEffort = input.reasoningEffort;
   return body;
+}
+
+function formatAgyAccountOption(acc: AgyAccountInfo): string {
+  const fiveH = acc.lastCheck?.quotaWindows?.filter((w) => w.window === '5h' && w.remainingPct !== null) ?? [];
+  const pct = fiveH.length > 0 ? Math.min(...fiveH.map((w) => Math.round(w.remainingPct!))) : null;
+  return `${acc.id} · ${acc.label}${pct !== null ? ` (5h: ${pct}%)` : ''}`;
 }
 
 export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { plans: Plan[]; initialPlanId?: string; onClose: () => void; onCreated: (task: Task) => void }) {
@@ -190,6 +199,8 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
   const [check, setCheck] = useState('');
   const [agent, setAgent] = useState<AgentId>(prefs.agent ?? 'codex');
   const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [agyAccounts, setAgyAccounts] = useState<AgyAccountInfo[]>([]);
+  const [agyAccount, setAgyAccount] = useState<string>('agy');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [depsMode, setDepsMode] = useState<DepsMode | ''>('');
@@ -239,6 +250,27 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       (list) => { if (active) setModelList(list); },
       (cause) => { if (active) setModelError(cause instanceof Error ? cause.message : String(cause)); },
     ).finally(() => { if (active) setModelLoading(false); });
+    return () => { active = false; };
+  }, [agent]);
+
+  useEffect(() => {
+    if (agent !== 'agy') {
+      setAgyAccount('agy');
+      setAgyAccounts([]);
+      return;
+    }
+    let active = true;
+    void api.agyAccounts().then(
+      (list) => {
+        if (!active || !Array.isArray(list)) return;
+        setAgyAccounts(list);
+        const installed = list.filter((entry) => entry.installed);
+        if (installed.length > 0 && !installed.some((entry) => entry.id === 'agy')) {
+          setAgyAccount(installed[0]!.id);
+        }
+      },
+      () => { if (active) setAgyAccounts([]); },
+    );
     return () => { active = false; };
   }, [agent]);
 
@@ -365,6 +397,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
       const task = await api.createTask(composerTaskBody({
         planId: targetId,
         agent,
+        account: agent === 'agy' ? agyAccount : undefined,
         title: title.trim(),
         brief,
         checkCmd: check.trim() || undefined,
@@ -418,6 +451,8 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
     : selected ? (selected.ok ? { label: selected.version ? `CLI sẵn sàng · ${selected.version}` : t("CLI ready", "CLI sẵn sàng"), className: 'status-done' } : { label: t("CLI unavailable", "CLI chưa sẵn sàng"), className: 'status-failed' })
       : { label: t("CLI not checked", "Chưa kiểm tra CLI"), className: '' };
   const projectLabel = newPlan ? (planName.trim() || 'Plan mới') : plans.find((plan) => plan.id === planId)?.name ?? planId;
+  const installedAgyAccounts = agyAccounts.filter((entry) => entry.installed);
+  const showAgyAccountPicker = agent === 'agy' && (installedAgyAccounts.length > 1 || agyAccounts.some((entry) => !entry.isPrimary && entry.installed));
 
   return <div className="modal-overlay" role="presentation"><section className="modal composer-modal" role="dialog" aria-modal="true" aria-labelledby="composer-title">
     <div className="composer-heading"><div><span className="eyebrow">{appStrings.eyebrows.workspace}</span><h2 id="composer-title">{t("New job", "Giao một công việc mới")}</h2></div><button className="icon-button" title={t("Close job composer", "Đóng tạo công việc")} aria-label={t("Close job composer", "Đóng tạo công việc")} onClick={onClose} disabled={busy}><Icon name="close" /></button></div>
@@ -467,6 +502,24 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
           <button type="button" className="text-button" onClick={() => void detect()} disabled={detecting}>{detecting ? t("Checking…", "Đang kiểm tra...") : 'Kiểm tra agent'}</button>
           {selected && !selected.ok && selected.reason && <span className="small-note" style={inlineNoteStyle}>{selected.reason}</span>}
         </div>
+        {showAgyAccountPicker && (
+          <div className="field-card">
+            <div className="field-card-head">
+              <label htmlFor="composer-agy-account" className="field-card-label">{t('AGY account', 'Tài khoản AGY')}</label>
+              <span className="field-card-meta">{installedAgyAccounts.length} {t('accounts', 'tài khoản')}</span>
+            </div>
+            <select
+              id="composer-agy-account"
+              aria-label={t('AGY account', 'Tài khoản AGY')}
+              value={agyAccount}
+              onChange={(event) => setAgyAccount(event.target.value)}
+            >
+              {installedAgyAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>{formatAgyAccountOption(acc)}</option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="field-card">
           <div className="field-card-head">
             <label htmlFor="composer-deps-mode" className="field-card-label">{t("Dependencies mode", "Chế độ thư viện (depsMode)")}</label>
@@ -529,7 +582,7 @@ export function TaskComposer({ plans, initialPlanId, onClose, onCreated }: { pla
         )}
         <p className="composer-note">Bước 1 chọn dự án và agent. Bước 2 mô tả công việc cần giao.</p>
       </> : <>
-        <p className="composer-project-summary small-note" style={{ margin: '0 0 14px' }}>Dự án: <strong>{projectLabel}</strong> · Agent: <strong>{agent}</strong></p>
+        <p className="composer-project-summary small-note" style={{ margin: '0 0 14px' }}>Dự án: <strong>{projectLabel}</strong> · Agent: <strong>{agent}{agent === 'agy' && agyAccount !== 'agy' ? ` (${agyAccount})` : ''}</strong></p>
         <div className="field-card">
           <div className="field-card-head">
             <label htmlFor="composer-task-title" className="field-card-label">Tên công việc</label>

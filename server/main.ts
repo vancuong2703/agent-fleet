@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { closeAgyWarmWorkers } from './agy-warm-worker.js';
 import { buildServer, createPtyResolver } from './api.js';
 import { Bus } from './bus.js';
-import { loadConfig, readOrCreateToken } from './config.js';
+import { getConfigWarnings, loadConfig, readOrCreateToken } from './config.js';
 import { checkDatabase, ensureRecentBackup, repairDatabase } from './db-maintenance.js';
 import { dataDir, files } from './paths.js';
 import { isAlive, processImage } from './process.js';
@@ -58,8 +59,10 @@ async function startServer(): Promise<void> {
 
   async function close(): Promise<void> {
     ptyManager?.killAll();
+    closeAgyWarmWorkers();
     try {
       await service?.close();
+      app?.server?.closeAllConnections?.();
       await app?.close();
     } finally {
       store?.close();
@@ -117,6 +120,7 @@ async function startServer(): Promise<void> {
 
   try {
     const config = loadConfig();
+    for (const warning of getConfigWarnings()) say('warn', warning);
     const token = readOrCreateToken();
     const dbPath = files.db();
     if (existsSync(dbPath)) {
@@ -133,7 +137,10 @@ async function startServer(): Promise<void> {
     ptyManager = new PtyManager(createPtyResolver(store));
     const manager = ptyManager;
     service = new TaskService({ store, bus, config, onBeforeWorktreeChange: (taskId) => manager.kill(taskId) });
-    app = buildServer({ service, store, bus, token, ptyManager, port: config.port, shutdown });
+    app = buildServer({
+      service, store, bus, token, ptyManager, port: config.port, shutdown,
+      autoCheckOnStartup: config.settings?.checkOnStartup !== false && process.env.FLEET_SKIP_STARTUP_CHECK !== '1',
+    });
     pidFile = path.win32.join(dataDir(), 'server.pid');
     serverInfoFile = path.win32.join(dataDir(), SERVER_INFO_FILE);
     await app.listen({ port: config.port, host: '127.0.0.1' });

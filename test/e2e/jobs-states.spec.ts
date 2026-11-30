@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import type { Run, Task } from '../../shared/types.js';
 import { openJobs } from './jobs-fixture.js';
+import { setTheme } from './nav-helpers.js';
 import { referenceFixture } from './reference-fixture.js';
 
 const size = { width: 1440, height: 800 };
@@ -163,4 +165,150 @@ test('a fresh run is not flagged, and a missing measurement reads "No data yet" 
   await expect(line).not.toContainText('0 min');
   await expect(line).not.toHaveClass(/stalled/);
   await expect(page.locator('.jobs-page .rows tr .row-flag.warn')).toHaveCount(0);
+});
+
+test('waiting_capacity and capacity failure badges, filters, banners and actions fit responsive widths and themes', async ({ page }) => {
+  test.setTimeout(60_000);
+  const now = Date.now();
+  const tasks: Task[] = [
+    {
+      id: 't-cap-wait',
+      planId: 'p-reference',
+      title: 'AGY capacity wait job',
+      agent: 'agy',
+      account: 'agy2',
+      status: 'waiting_capacity',
+      branch: 'fleet/cap/wait',
+      worktreePath: 'C:\\fixture\\cap\\wait',
+      checkCmd: null,
+      createdAt: now - 90_000,
+      finishedAt: null,
+      capacityRetryAt: now + 120_000,
+      capacityRetryCount: 1,
+      capacityMaxRetries: 3,
+      capacityReason: 'Model tạm hết chỗ trên máy chủ (503). Tự động thử lại lần 1/3.',
+    },
+    {
+      id: 't-cap-fail',
+      planId: 'p-reference',
+      title: 'AGY capacity exhausted job',
+      agent: 'agy',
+      account: 'agy3',
+      status: 'failed',
+      branch: 'fleet/cap/fail',
+      worktreePath: 'C:\\fixture\\cap\\fail',
+      checkCmd: null,
+      createdAt: now - 240_000,
+      finishedAt: now - 10_000,
+      capacityRetryCount: 3,
+      capacityMaxRetries: 3,
+      capacityReason: 'Đã thử lại 3/3 lần nhưng model vẫn hết chỗ (503).',
+    },
+  ];
+  const runs: Run[] = [
+    {
+      id: 'r-cap-wait-1',
+      taskId: 't-cap-wait',
+      agent: 'agy',
+      account: 'agy2',
+      model: 'gemini-4-neon-high',
+      attempt: 1,
+      brief: 'Waiting capacity fixture',
+      note: null,
+      status: 'failed',
+      pid: null,
+      exitCode: 3,
+      startedAt: now - 85_000,
+      endedAt: now - 70_000,
+      durationMs: 15_000,
+      checkPassed: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: null,
+      finalMessage: null,
+      errorCategory: 'capacity',
+      sessionId: null,
+    },
+    {
+      id: 'r-cap-fail-3',
+      taskId: 't-cap-fail',
+      agent: 'agy',
+      account: 'agy3',
+      model: 'gemini-4-neon-high',
+      attempt: 3,
+      brief: 'Exhausted capacity fixture',
+      note: null,
+      status: 'failed',
+      pid: null,
+      exitCode: 3,
+      startedAt: now - 40_000,
+      endedAt: now - 10_000,
+      durationMs: 30_000,
+      checkPassed: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: null,
+      finalMessage: null,
+      errorCategory: 'capacity',
+      sessionId: null,
+    },
+  ];
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() => {
+    localStorage.setItem('fleet.language', 'vi');
+    localStorage.setItem('fleet.theme', 'light');
+  });
+  await referenceFixture(page);
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: tasks }));
+  await page.route(/\/api\/runs(?:\?.*)?$/, route => route.fulfill({ json: runs }));
+  await page.route(/\/api\/tasks\/t-cap-[\w-]+\/runs$/, route => route.fulfill({ json: runs.filter(r => route.request().url().includes(r.taskId)) }));
+  await page.route(/\/api\/runs\/r-cap-[\w-]+\/events(?:\?.*)?$/, route => route.fulfill({ json: [] }));
+  await page.route(/\/api\/tasks\/t-cap-[\w-]+\/diff$/, route => route.fulfill({ json: { files: [], patch: '' } }));
+  await page.route(/\/api\/tasks\/file-counts(?:\?.*)?$/, route => route.fulfill({ json: { counts: {} } }));
+
+  const token = (await readFile(path.join(process.env.FLEET_DATA_DIR!, 'token'), 'utf8')).trim();
+  await page.goto(`/auth?token=${encodeURIComponent(token)}`);
+  await page.getByRole('button', { name: 'Mở điều hướng', exact: true }).click();
+  await page.getByRole('button', { name: 'Công việc', exact: true }).click();
+  await expect(page.locator('.jobs-page .rows tr.job-row')).toHaveCount(2);
+
+  for (const width of [375, 768, 1440]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
+      await setTheme(page, theme);
+
+      const waitRow = page.locator('.jobs-page .rows tr.job-row[data-task-id="t-cap-wait"]');
+      const failRow = page.locator('.jobs-page .rows tr.job-row[data-task-id="t-cap-fail"]');
+      await expect(waitRow.locator('.badge.warn')).toContainText('Chờ chỗ (1/3 ·');
+      await expect(waitRow.locator('.badge')).not.toContainText('Lỗi');
+
+      const head = page.locator('.jobs-head');
+      await head.getByRole('button', { name: 'Đang chờ', exact: true }).click();
+      await expect(waitRow).toBeVisible();
+      await expect(failRow).toHaveCount(0);
+
+      await head.getByRole('button', { name: 'Lỗi', exact: true }).click();
+      await expect(waitRow).toHaveCount(0);
+      await expect(failRow).toBeVisible();
+
+      await head.getByRole('button', { name: 'Tất cả', exact: true }).click();
+      await expect(waitRow).toBeVisible();
+      await expect(failRow).toBeVisible();
+
+      await waitRow.click();
+      const detail = page.locator('.jobs-page .detail');
+      await expect(detail.locator('.capacity-wait-banner')).toContainText('Chờ chỗ (1/3) · Tự động thử lại lúc');
+      await expect(detail.getByRole('button', { name: 'Dừng', exact: true })).toBeVisible();
+      await expect(detail.getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
+      await expect(detail.getByRole('button', { name: 'Thao tác khác', exact: true })).toBeVisible();
+      await expect(detail.getByRole('button', { name: 'Mở terminal', exact: true })).toHaveCount(0);
+      await expect(detail.getByRole('button', { name: 'Tiếp quản terminal', exact: true })).toHaveCount(0);
+
+      await failRow.click();
+      await expect(detail.locator('.capacity-error-banner')).toContainText('503');
+
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}px ${theme}`).toBe(true);
+    }
+  }
 });

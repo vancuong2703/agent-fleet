@@ -114,6 +114,44 @@ export interface RunObservation {
   resources: RunResourceSummary | null;
 }
 
+export interface SessionAgentUsage {
+  agent: AgentId;
+  runCount: number;
+  activeRunCount: number;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  totalTokens: number | null;
+}
+
+export interface SessionModelUsage {
+  agent: AgentId;
+  model: string;
+  runCount: number;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  totalTokens: number | null;
+}
+
+export interface SessionUsageSummary {
+  startedAt: number;
+  uptimeMs: number;
+  runCount: number;
+  activeRunCount: number;
+  completedRunCount: number;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  totalTokens: number | null;
+  tokensPerRun: number | null;
+  byAgent: SessionAgentUsage[];
+  byModel: SessionModelUsage[];
+}
+
 export interface ObservabilitySnapshot {
   sampledAt: number;
   app: { version: string; platform: string; nodeVersion: string; uptimeMs: number; desktop: boolean };
@@ -126,5 +164,6 @@ export interface ObservabilitySnapshot {
   activeJobs: RunObservation[];
   usageByTool: ToolUsageRow[];
   usageByModel: ModelUsageRow[];
+  session?: SessionUsageSummary;
   notes: string[];
 }

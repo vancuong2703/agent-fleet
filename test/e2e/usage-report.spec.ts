@@ -214,6 +214,44 @@ test('an empty window explains how to populate the split', async ({ page }) => {
   await expect(panel.locator('.ur-kpi')).toHaveCount(0);
 });
 
+test('daily breakdown expands newest-first, filters active days, and drills down into per-day models', async ({ page }) => {
+  const report = usageReportDays(7);
+  // Populate per-day model and agent breakdowns on the latest day (2026-11-13).
+  const latest = report.daily[report.daily.length - 1]!;
+  latest.byAgent = [
+    { agent: 'codex', runs: 1, tokens: { input: 200_000, cached: 50_000, output: 7_000, total: 207_000, uncachedInput: 150_000 }, cost: { marketUsd: 0.45, pricedEntries: 1, totalEntries: 1 } },
+  ];
+  latest.byModel = [
+    { agent: 'codex', provider: 'openai', model: 'gpt-6.1-sol', runs: 1, tokens: { input: 200_000, cached: 50_000, output: 7_000, total: 207_000, uncachedInput: 150_000 }, cost: { marketUsd: 0.45, pricedEntries: 1, totalEntries: 1 } },
+    { agent: 'opencode', provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', runs: 1, tokens: { input: 70_000, cached: 40_000, output: 4_000, total: 74_000, uncachedInput: 30_000 }, cost: { marketUsd: 0.15, pricedEntries: 1, totalEntries: 1 } },
+  ];
+
+  await openUsageReport(page, { stub: { calls: [], report } });
+  const panel = page.locator('.usage-report');
+  const dailyDetails = panel.locator('.ur-daily-details');
+  await expect(dailyDetails).not.toHaveAttribute('open', '');
+  await expect(dailyDetails.locator('.ur-daily-count')).toHaveText('6/7 ngày');
+
+  await dailyDetails.locator('> summary').click();
+  const dailyTable = panel.getByRole('table', { name: 'Thống kê chi tiết theo ngày' });
+  await expect(dailyTable).toBeVisible();
+  // Active-only filter hides the 1 empty gap day (6 active days visible, newest first).
+  await expect(dailyTable.locator('tbody > tr')).toHaveCount(6);
+  await expect(dailyTable.locator('tbody > tr').first()).toContainText('13/11/2026');
+
+  // Switch to all 7 days: gap day (08/11/2026) appears.
+  await dailyDetails.getByRole('button', { name: 'Tất cả 7 ngày', exact: true }).click();
+  await expect(dailyTable.locator('tbody > tr')).toHaveCount(7);
+  await expect(dailyTable).toContainText('08/11/2026');
+
+  // Expand per-day model breakdown for 13/11/2026.
+  await dailyTable.getByRole('button', { name: 'Xem chi tiết ngày 13/11/2026' }).click();
+  const subTable = dailyTable.getByRole('table', { name: 'Chi tiết model ngày 13/11/2026' });
+  await expect(subTable).toBeVisible();
+  await expect(subTable).toContainText('gpt-6.1-sol');
+  await expect(subTable).toContainText('deepseek-v4.1-flash:free');
+});
+
 for (const theme of ['light', 'dark'] as const) {
   test(`the usage report fits phone/tablet/desktop in ${theme}`, async ({ page }) => {
     await openUsageReport(page);

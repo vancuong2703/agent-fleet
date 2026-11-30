@@ -1,7 +1,10 @@
 import type { DashboardAgent, DashboardTool } from '../../../shared/dashboard.js';
+import type { QuotaWindowEstimate } from '../../../shared/model-data.js';
+import type { FleetAgentStatus, FleetStatusResponse } from '../../../shared/status.js';
 import { Logo } from './Common.js';
 import { useLanguage, type Language } from './language.js';
 import { agentNames, formatGroupName, known, quotaRows, toolHealth } from './model.js';
+import { formatCompactTokens } from './ModelManager.js';
 
 export interface QuotaHeadline {
   value: number | null;
@@ -72,7 +75,19 @@ function figure(value: number | null, unit: '%' | 'credits', language: Language)
   return unit === '%' ? `${Math.round(value)}%` : value.toLocaleString(language);
 }
 
-export function QuotaOverview({ tools, onOpen }: { tools: DashboardTool[]; onOpen: (agent: DashboardAgent) => void }): JSX.Element {
+/** Pick the primary estimated-tokens window for percent-based CLIs (5h first, then week, then any). */
+function pickEstimateWindow(agentStatus: FleetAgentStatus | undefined): QuotaWindowEstimate | null {
+  const windows = agentStatus?.windows ?? [];
+  const hasEst = (w: QuotaWindowEstimate) => typeof w.estimatedRemainingTokens === 'number' && Number.isFinite(w.estimatedRemainingTokens);
+  return (
+    windows.find((w) => w.window === '5h' && hasEst(w))
+    ?? windows.find((w) => w.window === 'week' && hasEst(w))
+    ?? windows.find(hasEst)
+    ?? null
+  );
+}
+
+export function QuotaOverview({ tools, status, onOpen }: { tools: DashboardTool[]; status?: FleetStatusResponse | null; onOpen: (agent: DashboardAgent) => void }): JSX.Element {
   const { t, language } = useLanguage();
   return (
     <div className="quota-overview" role="group" aria-label={t('Quota overview', 'Tổng quan hạn mức')}>
@@ -86,6 +101,11 @@ export function QuotaOverview({ tools, onOpen }: { tools: DashboardTool[]; onOpe
           ? t('no quota data', 'chưa có dữ liệu hạn mức')
           : head.unit === '%' ? `${Math.round(head.value)}% ${t('remaining', 'còn lại')}` : `${amount} ${t('credit', 'credit')}`;
         const dotClass = head.value === null && health === 'ok' ? 'dot plain' : health === 'ok' ? 'dot' : `dot ${health}`;
+        const agentStatus = (tool.agent === 'codex' || tool.agent === 'agy')
+          ? status?.agents.find((entry) => entry.agent === tool.agent)
+          : undefined;
+        const estWindow = pickEstimateWindow(agentStatus);
+        const est = estWindow?.estimatedRemainingTokens ?? null;
         return (
           <button
             type="button"
@@ -110,6 +130,14 @@ export function QuotaOverview({ tools, onOpen }: { tools: DashboardTool[]; onOpe
               <span className="quota-label" title={head.label}>{head.label}</span>
               {reset && <span className="quota-reset" title={head.resetAt ?? undefined}>↻ {reset}</span>}
             </span>
+            {est !== null && Number.isFinite(est) && (
+              <span
+                className="quota-est"
+                title={`${t('Estimated remaining tokens', 'Ước tính token còn lại')}: ≈ ${Math.round(est).toLocaleString(language)} tok`}
+              >
+                ≈ {formatCompactTokens(est)} tok{estWindow?.rateSource === 'provisional' ? t(' · est', ' · tạm tính') : ''}
+              </span>
+            )}
           </button>
         );
       })}

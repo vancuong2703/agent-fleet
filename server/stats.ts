@@ -21,8 +21,8 @@ const COUNTED_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
   'timeout',
 ]);
 
-/** Quota and auth failures never count against an agent (spec §7). */
-const EXCLUDED_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>(['quota', 'auth']);
+/** Quota, auth and capacity failures never count against an agent (spec §7). */
+const EXCLUDED_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>(['quota', 'auth', 'capacity']);
 
 /** Task statuses that close a task for the merge-rate denominator. */
 const MERGE_DENOMINATOR_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([

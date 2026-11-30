@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AgyAccountInfo } from '../../shared/agy-accounts.js';
 import type { DashboardAgent, DashboardCheck, DashboardSnapshot, DashboardTool, TerminalSessionInfo } from '../../shared/dashboard.js';
+import type { FleetStatusResponse } from '../../shared/status.js';
 
 class CliRequestError extends Error { constructor(readonly status: number, message: string) {super(message);} }
 
@@ -104,9 +106,12 @@ export async function checkAllAgents(
 /**Toast thành công tự ẩn sau 3 giây. */
 const SUCCESS_TTL_MS = 3_000;
 
-export function useCliWorkspace(openTerminal: () => void) {
+export function useCliWorkspace(openTerminal: () => void, dashboardRevision = 0) {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [status, setStatus] = useState<FleetStatusResponse | null>(null);
+  const [agyAccounts, setAgyAccounts] = useState<AgyAccountInfo[]>([]);
   const [checking, setChecking] = useState<DashboardAgent | null>(null);
+  const [checkingAccount, setCheckingAccount] = useState<string | null>(null);
   const [launching, setLaunching] = useState<DashboardAgent | null>(null);
   const [selection, setSelection] = useState('workspace');
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -133,11 +138,70 @@ export function useCliWorkspace(openTerminal: () => void) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  const fetchAgyAccounts = useCallback(async (isCancelled?: () => boolean): Promise<void> => {
+    try {
+      const data = await request<AgyAccountInfo[]>('/api/agy-accounts');
+      if (!isCancelled?.() && Array.isArray(data)) {
+        setAgyAccounts(data);
+      }
+    } catch {
+      /* /api/agy-accounts best-effort: giữ nguyên danh sách hiện tại nếu route chưa khả dụng */
+    }
+  }, []);
+
+  const refreshAgyAccounts = useCallback(() => fetchAgyAccounts(), [fetchAgyAccounts]);
+
+  /**
+   * Đọc lại `/api/dashboard`, `/api/status` và `/api/agy-accounts` song song. `/api/status`
+   * và `/api/agy-accounts` chạy theo kiểu best-effort im lặng: nếu 404 hoặc lỗi ở môi trường
+   * test chỉ mock `/api/dashboard`, giữ nguyên state hiện tại và không ghi lỗi ra toast.
+   */
+  const refreshDashboardAndStatus = useCallback(
+    async (isCancelled?: () => boolean, silentDashboardError = false): Promise<void> => {
+      const dashboardPromise = request<DashboardSnapshot>('/api/dashboard').then(
+        (data) => {
+          if (isCancelled?.()) return;
+          setSnapshot(data);
+          setActiveId((current) => {
+            if (current && data.terminalSessions.some((session) => session.id === current)) {
+              return current;
+            }
+            return data.terminalSessions[0]?.id ?? null;
+          });
+        },
+        (reason) => {
+          if (isCancelled?.()) return;
+          if (!silentDashboardError) {
+            setMessage(String(reason));
+          }
+        },
+      );
+      const statusPromise = request<FleetStatusResponse>('/api/status').then(
+        (data) => {
+          if (!isCancelled?.()) setStatus(data);
+        },
+        () => {
+          /* /api/status best-effort: giữ status hiện tại nếu route chưa khả dụng */
+        },
+      );
+      await Promise.all([dashboardPromise, statusPromise, fetchAgyAccounts(isCancelled)]);
+    },
+    [fetchAgyAccounts, setMessage],
+  );
+
+  const refreshStatusOnly = useCallback(async (): Promise<void> => {
+    try {
+      setStatus(await request<FleetStatusResponse>('/api/status'));
+    } catch {
+      /* /api/status best-effort: giữ status hiện tại nếu route chưa khả dụng */
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    void request<DashboardSnapshot>('/api/dashboard').then(data => { if (!cancelled) {setSnapshot(data);setActiveId(data.terminalSessions[0]?.id ?? null);} }).catch(error => {if (!cancelled) setMessage(String(error));});
-    return () => {cancelled = true;};
-  }, [setMessage]);
+    void refreshDashboardAndStatus(() => cancelled);
+    return () => { cancelled = true; };
+  }, [refreshDashboardAndStatus, dashboardRevision]);
 
   /** Gọi API kiểm tra một công cụ và cập nhật snapshot; ném lỗi cho nơi gọi xử lý. */
   const runCheck = useCallback(async (agent: DashboardAgent): Promise<DashboardTool> => {
@@ -158,6 +222,10 @@ export function useCliWorkspace(openTerminal: () => void) {
       const title = tool.title || snapshot?.tools.find(item => item.agent === agent)?.title || agent;
       const outcome = classifyCheckOutcome({ ...tool, title });
       setMessage(outcome.summaryVi, outcome.noticeKind);
+      await Promise.all([
+        refreshStatusOnly(),
+        ...(agent === 'agy' ? [fetchAgyAccounts()] : []),
+      ]);
     } catch (error) {
       setLastResults(current => ({
         ...current,
@@ -240,16 +308,90 @@ export function useCliWorkspace(openTerminal: () => void) {
     } else {
       setMessage(`Đã kiểm tra ${result.done}/${result.total} công cụ.`, 'success');
     }
+    if (result.done > 0) {
+      await Promise.all([
+        refreshStatusOnly(),
+        ...(checkedTools.some(t => t.agent === 'agy') ? [fetchAgyAccounts()] : []),
+      ]);
+    }
   };
 
-  const launch = async (agent: DashboardAgent) => {
-    setLaunching(agent);setMessage(null);
+  const checkAgyAccount = async (accountId?: string) => {
+    setCheckingAccount(accountId ?? 'all');
+    setMessage(null);
     try {
-      const [kind,id] = selection.split(':');
-      const session = await request<TerminalSessionInfo>('/api/terminal-sessions','POST',{agent,...(kind==='plan'?{planId:id}:kind==='task'?{taskId:id}:{})});
-      setSnapshot(current => current ? {...current,terminalSessions:[...current.terminalSessions.filter(item=>item.id!==session.id),session]} : current);
-      setActiveId(session.id);openTerminal();
-    }catch(error){setMessage(String(error));}finally{setLaunching(null);}
+      const list = await request<AgyAccountInfo[]>(
+        '/api/agy-accounts/check',
+        'POST',
+        accountId ? { account: accountId } : {},
+      );
+      if (Array.isArray(list)) {
+        setAgyAccounts(list);
+        const primary = list.find((item) => item.isPrimary || item.id === 'agy');
+        if (primary) {
+          setSnapshot((current) =>
+            current
+              ? {
+                  ...current,
+                  tools: current.tools.map((tool) =>
+                    tool.agent === 'agy'
+                      ? {
+                          ...tool,
+                          installed: primary.installed,
+                          lastCheck: accountId && accountId !== 'agy' && !primary.lastCheck ? tool.lastCheck : primary.lastCheck,
+                        }
+                      : tool,
+                  ),
+                }
+              : current,
+          );
+        }
+        if (accountId) {
+          const target = list.find((item) => item.id === accountId);
+          const outcome = classifyCheckOutcome({
+            agent: 'agy',
+            title: target ? `${target.label} (${target.id})` : `Antigravity (${accountId})`,
+            configuredBin: target?.binPath ?? null,
+            installed: target?.installed ?? false,
+            lastCheck: target?.lastCheck ?? null,
+            suggestions: [],
+          });
+          setMessage(outcome.summaryVi, outcome.noticeKind);
+        } else {
+          setMessage(`Đã kiểm tra ${list.length} tài khoản AGY.`, 'success');
+        }
+      }
+      await refreshStatusOnly();
+    } catch (error) {
+      setMessage(String(error), 'error');
+    } finally {
+      setCheckingAccount(null);
+    }
+  };
+
+  const openAgyManager = async () => {
+    setMessage(null);
+    try {
+      await request<{ ok: boolean }>('/api/agy-accounts/open-manager', 'POST', {});
+      setMessage('Đã mở AGY Account Manager.', 'success');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error), 'error');
+    }
+  };
+
+  const launch = async (agent: DashboardAgent, account?: string) => {
+    setLaunching(agent); setMessage(null);
+    try {
+      const [kind, id] = selection.split(':');
+      const body: Record<string, unknown> = {
+        agent,
+        ...(kind === 'plan' ? { planId: id } : kind === 'task' ? { taskId: id } : {}),
+        ...(agent === 'agy' && account && account !== 'agy' ? { account } : {}),
+      };
+      const session = await request<TerminalSessionInfo>('/api/terminal-sessions', 'POST', body);
+      setSnapshot(current => current ? { ...current, terminalSessions: [...current.terminalSessions.filter(item => item.id !== session.id), session] } : current);
+      setActiveId(session.id); openTerminal();
+    } catch (error) { setMessage(String(error)); } finally { setLaunching(null); }
   };
   const select = (id: string) => {setActiveId(id);openTerminal();};
   const close = async (id: string) => {
@@ -264,7 +406,10 @@ export function useCliWorkspace(openTerminal: () => void) {
   };
   return {
     snapshot,
+    status,
+    agyAccounts,
     checking,
+    checkingAccount,
     launching,
     selection,
     setSelection,
@@ -276,6 +421,9 @@ export function useCliWorkspace(openTerminal: () => void) {
     checkAll,
     checkingAll,
     lastResults,
+    refreshAgyAccounts,
+    checkAgyAccount,
+    openAgyManager,
     launch,
     select,
     close,
