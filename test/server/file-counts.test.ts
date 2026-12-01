@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import type { FleetConfig } from '../../server/config.js';
 import { git } from '../../server/git.js';
 import { files } from '../../server/paths.js';
 import { TaskService } from '../../server/service.js';
+import { FileCounts, MAX_CACHE_ENTRIES, MAX_DIFFS_PER_COLLECT } from '../../server/file-counts.js';
 import { Store } from '../../server/store.js';
 import * as worktree from '../../server/worktree.js';
 import { createWorktree } from '../../server/worktree.js';
@@ -69,6 +71,13 @@ function makeTask(worktreePath: string, status: TaskStatus): Task {
   return store.updateTask(task.id, { status });
 }
 
+/** An existing directory standing in for a worktree when `diffWorktree` is mocked. */
+function dir(name: string): string {
+  const full = path.join(worktreeRoot, name);
+  mkdirSync(full, { recursive: true });
+  return full;
+}
+
 async function makeWorktree(id: string): Promise<string> {
   const wt = path.join(worktreeRoot, id);
   await createWorktree({ repoPath: repo, baseBranch: 'main', branch: `fleet/counts/${id}`, path: wt });
@@ -116,11 +125,69 @@ test('merged without snapshot and tasks with a deleted worktree are omitted, not
   const deleted = makeTask(wt, 'review');
   await rm(wt, { recursive: true, force: true });
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const diff = vi.spyOn(worktree, 'diffWorktree');
   const response = await get();
   expect(response.statusCode).toBe(200);
   expect(response.json<TaskFileCountsResponse>().counts).toEqual({});
-  expect(log).toHaveBeenCalledWith(expect.stringContaining(deleted.id));
+  // Marked once in the DB with one summary line, never diffed or logged per task.
+  expect(store.getTask(deleted.id)?.worktreeMissingAt).toEqual(expect.any(Number));
+  expect(diff).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('1 task(s) have no worktree'));
+  await get();
+  await get();
+  expect(diff).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledTimes(1);
 });
+
+test('a missing worktree that comes back is unmarked and counted again', async () => {
+  const wt = dir('comes-back');
+  const task = makeTask(wt, 'review');
+  store.updateTask(task.id, { worktreeMissingAt: 123 });
+  vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [{ path: 'a.ts', added: 1, removed: 0 }], patch: '' });
+  const counts = (await get()).json<TaskFileCountsResponse>().counts;
+  expect(counts[task.id]).toMatchObject({ files: 1, source: 'live' });
+  expect(store.getTask(task.id)?.worktreeMissingAt).toBeUndefined();
+});
+
+test('finished tasks are diffed at most once per 30 minutes; snapshots win when the worktree is gone', async () => {
+  const done = makeTask(dir('done'), 'done');
+  const failedGone = makeTask('C:/no/such/worktree', 'failed');
+  store.updateTask(failedGone.id, { filesSnapshot: [{ path: 'x.ts', added: 2, removed: 1 }], filesSnapshotAt: 5 });
+  const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
+  const now = vi.spyOn(Date, 'now');
+  now.mockReturnValue(1_000_000);
+  const first = (await get()).json<TaskFileCountsResponse>().counts;
+  expect(first[failedGone.id]).toMatchObject({ files: 1, source: 'snapshot' });
+  expect(diff).toHaveBeenCalledTimes(1);
+  now.mockReturnValue(1_000_000 + 20 * 60_000);
+  await get();
+  expect(diff).toHaveBeenCalledTimes(1);
+  now.mockReturnValue(1_000_000 + 31 * 60_000);
+  await get();
+  expect(diff).toHaveBeenCalledTimes(2);
+  expect(done.id).toBeTruthy();
+});
+
+test('one collect starts a bounded number of diffs and the rest catch up on later polls', async () => {
+  for (let i = 0; i < MAX_DIFFS_PER_COLLECT + 5; i++) makeTask(dir(`many-${i}`), 'review');
+  const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
+  const first = (await get()).json<TaskFileCountsResponse>().counts;
+  expect(diff).toHaveBeenCalledTimes(MAX_DIFFS_PER_COLLECT);
+  expect(Object.keys(first)).toHaveLength(MAX_DIFFS_PER_COLLECT);
+  const second = (await get()).json<TaskFileCountsResponse>().counts;
+  expect(diff).toHaveBeenCalledTimes(MAX_DIFFS_PER_COLLECT + 5);
+  expect(Object.keys(second)).toHaveLength(MAX_DIFFS_PER_COLLECT + 5);
+});
+
+test('the cache never grows beyond its cap', async () => {
+  const counts = new FileCounts(store, () => {});
+  const total = MAX_CACHE_ENTRIES + 40;
+  for (let i = 0; i < total; i++) makeTask(dir(`cap-${i}`), 'running');
+  vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
+  for (let i = 0; i * MAX_DIFFS_PER_COLLECT < total + MAX_DIFFS_PER_COLLECT; i++) await counts.collect();
+  expect(counts.cacheSize).toBeLessThanOrEqual(MAX_CACHE_ENTRIES);
+}, 120_000);
 
 test('consecutive calls reuse the cache; a status change recomputes', async () => {
   const wt = await makeWorktree('cache');
@@ -138,7 +205,7 @@ test('consecutive calls reuse the cache; a status change recomputes', async () =
 });
 
 test('a new run invalidates the cached count', async () => {
-  const task = makeTask('unused', 'review');
+  const task = makeTask(dir('unused'), 'review');
   const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
   await get();
   expect(diff).toHaveBeenCalledTimes(1);
@@ -148,8 +215,8 @@ test('a new run invalidates the cached count', async () => {
 });
 
 test('running counts expire after 10s; settled counts after 5 minutes', async () => {
-  const running = makeTask('unused-running', 'running');
-  const review = makeTask('unused-review', 'review');
+  const running = makeTask(dir('unused-running'), 'running');
+  const review = makeTask(dir('unused-review'), 'review');
   const diff = vi.spyOn(worktree, 'diffWorktree').mockResolvedValue({ files: [], patch: '' });
   const now = vi.spyOn(Date, 'now');
   const t0 = 1_000_000;
@@ -176,7 +243,7 @@ test('at most two worktree diffs run at once', async () => {
     active -= 1;
     return { files: [], patch: '' };
   });
-  for (let i = 0; i < 5; i++) makeTask(`unused-${i}`, 'review');
+  for (let i = 0; i < 5; i++) makeTask(dir(`unused-${i}`), 'review');
   const response = await get();
   expect(response.statusCode).toBe(200);
   expect(Object.keys(response.json<TaskFileCountsResponse>().counts)).toHaveLength(5);

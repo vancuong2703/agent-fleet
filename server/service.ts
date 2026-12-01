@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, rmdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { AgentId, CommandPolicy, DepsMode, FleetEvent, GcEntry, Plan, ProbeResult, Run, SyncResult, Task, TaskResult, TaskStatus } from '../shared/types.js';
+import type { AgentId, CommandPolicy, DepsMode, FleetEvent, ForgetMissingEntry, GcEntry, Plan, ProbeResult, Run, SyncResult, Task, TaskResult, TaskStatus } from '../shared/types.js';
 import { getAdapter, getAdapterConfig } from './adapters/index.js';
 import type { AgentAdapter } from './adapters/types.js';
 import type { Bus } from './bus.js';
@@ -46,6 +46,7 @@ interface ActiveAttempt {
 /** Mirrors config.ts DEFAULT_NETWORK_MIN for injected configs that omit networkMin. */
 const DEFAULT_NETWORK_MIN = 5;
 export const DEFAULT_AGY_POLICY: CommandPolicy = 'check-only';
+export const SERVER_RESTART_TEXT = 'Máy chủ Fleet đã khởi động lại khi lượt này đang chạy; tiến trình agent bị dừng vì không gắn lại được luồng output. Dùng `fleet retry` hoặc `fleet continue` để chạy tiếp.';
 const GC_ELIGIBLE = new Set<TaskStatus>(['merged', 'discarded', 'failed', 'timeout', 'interrupted']);
 const retryable = new Set(['done', 'failed', 'timeout', 'interrupted', 'merged', 'review', 'quota', 'waiting_capacity']);
 const pending = (task: Task): boolean => task.status === 'queued' || task.status === 'running' || task.status === 'waiting_capacity';
@@ -553,6 +554,28 @@ export class TaskService {
     return results;
   }
 
+  /**
+   * Mark tasks whose worktree no longer exists (`worktreeMissingAt`) so file counts and
+   * diffs stop scanning them. Fleet DB only: branches and other git data are untouched.
+   */
+  forgetMissingWorktrees(o: { planId?: string; apply: boolean }): ForgetMissingEntry[] {
+    this.assertOpen();
+    if (o.planId !== undefined) this.plan(o.planId);
+    const skip = new Set<TaskStatus>(['merged', 'discarded', 'running', 'queued', 'waiting_capacity']);
+    const now = this.clock.now();
+    const entries: ForgetMissingEntry[] = [];
+    for (const task of this.store.listTasks(o.planId !== undefined ? { planId: o.planId } : undefined)) {
+      if (skip.has(task.status) || existsSync(task.worktreePath)) continue;
+      if (task.worktreeMissingAt) {
+        entries.push({ taskId: task.id, path: task.worktreePath, action: 'already_marked' });
+        continue;
+      }
+      if (o.apply) this.store.updateTask(task.id, { worktreeMissingAt: now });
+      entries.push({ taskId: task.id, path: task.worktreePath, action: o.apply ? 'marked' : 'would_mark' });
+    }
+    return entries;
+  }
+
   async gcWorktrees(o: { planId?: string; olderThanMin: number; apply: boolean }): Promise<GcEntry[]> {
     this.assertOpen();
     if (o.planId !== undefined) this.plan(o.planId);
@@ -821,7 +844,8 @@ export class TaskService {
     const task = this.task(taskId);
     const run = this.store.latestRun(taskId) ?? null;
     const files = task.status === 'merged' || task.status === 'discarded'
-      ? (task.filesSnapshot ?? []) : (await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch)).files;
+      // Only the file list is returned: never build (and drop) a full patch on every poll.
+      ? (task.filesSnapshot ?? []) : (await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch, { includePatch: false })).files;
     return { task, run, files };
   }
 
@@ -832,7 +856,10 @@ export class TaskService {
       // Nobody reads an orphan's output after a restart, so a live one is killed too, but only if the
       // pid still belongs to the agent's executable: Windows reuses pids after a reboot.
       if (run.pid !== null && isAlive(run.pid) && this.ownsPid(run)) void killTree(run.pid).catch(() => {});
-      this.finish(run, { status: 'interrupted' });
+      // The agent's stdout went to the previous server process through a pipe, so its
+      // stream cannot be re-attached. Say so, to tell this apart from an agent failure.
+      this.event(run, { kind: 'error', category: 'server_restart', text: SERVER_RESTART_TEXT });
+      this.finish(run, { status: 'interrupted', errorCategory: 'server_restart' });
     }
     for (const waiting of this.store.listTasks({ status: 'waiting_capacity' })) {
       this.armCapacityTimer(waiting.id, waiting.capacityRetryAt);
@@ -1441,7 +1468,7 @@ export class TaskService {
    */
   private async captureFiles(task: Task): Promise<void> {
     try {
-      const { files } = await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch);
+      const { files } = await diffWorktree(task.worktreePath, this.plan(task.planId).baseBranch, { includePatch: false });
       this.updateTask(task.id, { filesSnapshot: files, filesSnapshotAt: Date.now() });
     } catch (error) {
       console.error(`Could not capture the file snapshot for ${task.id}`, error);

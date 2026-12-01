@@ -51,6 +51,7 @@ const TASK_COLUMNS = [
   'capacityRetryCount',
   'capacityMaxRetries',
   'capacityReason',
+  'worktreeMissingAt',
 ] as const;
 
 const RUN_COLUMNS = [
@@ -267,6 +268,7 @@ export class Store {
     if (!taskColumns.some(column => column.name === 'capacityRetryCount')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityRetryCount INTEGER');
     if (!taskColumns.some(column => column.name === 'capacityMaxRetries')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityMaxRetries INTEGER');
     if (!taskColumns.some(column => column.name === 'capacityReason')) this.db.exec('ALTER TABLE tasks ADD COLUMN capacityReason TEXT');
+    if (!taskColumns.some(column => column.name === 'worktreeMissingAt')) this.db.exec('ALTER TABLE tasks ADD COLUMN worktreeMissingAt INTEGER');
 
     const planColumns = this.db.prepare('PRAGMA table_info(plans)').all() as Row[];
     if (!planColumns.some(column => column.name === 'depsMode')) this.db.exec('ALTER TABLE plans ADD COLUMN depsMode TEXT');
@@ -478,6 +480,16 @@ export class Store {
   getRun(id: string): Run | undefined {
     const row = this.db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as Row | undefined;
     return row ? toRun(row) : undefined;
+  }
+
+  /** Latest run id per task (highest attempt, then latest start) without loading run rows. */
+  latestRunIds(): Map<string, string> {
+    const rows = this.db.prepare(
+      `SELECT taskId, id FROM runs r
+       WHERE id = (SELECT id FROM runs x WHERE x.taskId = r.taskId
+                   ORDER BY attempt DESC, COALESCE(startedAt, -1) DESC LIMIT 1)`,
+    ).all() as Row[];
+    return new Map(rows.map((row) => [String(row.taskId), String(row.id)]));
   }
 
   listRuns(f?: { taskId?: string; status?: RunStatus }): Run[] {
@@ -760,24 +772,21 @@ export class Store {
     if (!existsSync(logPath)) return [];
     // Tail reads (the live UI) only need the end of a possibly large log.
     if (o?.tail !== undefined) return o.tail <= 0 ? [] : readTailEvents(logPath, o.tail, o.afterSeq);
-
-    const events: StoredEvent[] = [];
-    for (const line of readFileSync(logPath, 'utf8').split('\n')) {
-      if (line.trim().length === 0) continue;
-      try {
-        events.push(JSON.parse(line) as StoredEvent);
-      } catch {
-        // A torn final line (crash mid-write) is skipped so the rest survives.
-      }
+    // Followers (`fleet log --follow`, every 200 ms) only need events after their cursor: read the
+    // file backwards and stop at the cursor instead of parsing a multi-MB log on every poll.
+    if (o?.afterSeq !== undefined) {
+      const afterSeq = o.afterSeq;
+      const recent = readTailEvents(logPath, MAX_EVENTS_AFTER_SEQ, afterSeq);
+      if (recent.length < MAX_EVENTS_AFTER_SEQ) return recent;
+      // A far-behind cursor: stream forwards so no event in the middle is skipped.
+      const all: StoredEvent[] = [];
+      for (const event of this.iterateEvents(runId)) if (event.seq > afterSeq) all.push(event);
+      return all;
     }
 
-    const afterSeq = o?.afterSeq;
-    const filtered =
-      afterSeq === undefined ? events : events.filter((event) => event.seq > afterSeq);
-
-    if (o?.tail === undefined) return filtered;
-    if (o.tail <= 0) return [];
-    return filtered.slice(-o.tail);
+    // Full history: stream lines instead of holding the whole file and its split copy at once.
+    // Torn lines (crash mid-write) are skipped by iterateEvents so the rest survives.
+    return [...this.iterateEvents(runId)];
   }
 
   private takeSeq(runId: string): number {
@@ -793,6 +802,8 @@ export class Store {
 }
 
 const TAIL_CHUNK = 64 * 1024;
+/** Upper bound for one `afterSeq` read; a follower asks again for the rest. */
+const MAX_EVENTS_AFTER_SEQ = 5_000;
 
 /**
  * Last `tail` parsable events with seq > afterSeq, reading the file backwards in chunks. Splits on
@@ -804,7 +815,8 @@ function readTailEvents(logPath: string, tail: number, afterSeq: number | undefi
   try {
     let position = fstatSync(fd).size;
     let carry = Buffer.alloc(0);
-    while (position > 0 && found.length < tail) {
+    let reachedCursor = false;
+    while (position > 0 && found.length < tail && !reachedCursor) {
       const length = Math.min(TAIL_CHUNK, position);
       position -= length;
       const chunk = Buffer.alloc(length);
@@ -813,7 +825,7 @@ function readTailEvents(logPath: string, tail: number, afterSeq: number | undefi
       const firstBreak = position === 0 ? -1 : data.indexOf(0x0a);
       if (position > 0 && firstBreak === -1) { carry = data; continue; }
       carry = position === 0 ? Buffer.alloc(0) : data.subarray(0, firstBreak);
-      collectTail(data.subarray(firstBreak + 1), tail, afterSeq, found);
+      reachedCursor = collectTail(data.subarray(firstBreak + 1), tail, afterSeq, found);
     }
   } finally {
     closeSync(fd);
@@ -821,8 +833,12 @@ function readTailEvents(logPath: string, tail: number, afterSeq: number | undefi
   return found.reverse();
 }
 
-/** Appends the complete lines of `block`, last first, until `found` holds `tail` events. */
-function collectTail(block: Buffer, tail: number, afterSeq: number | undefined, found: StoredEvent[]): void {
+/**
+ * Appends the complete lines of `block`, last first, until `found` holds `tail` events.
+ * Returns true once an event at or before `afterSeq` is seen: seq only grows within a log,
+ * so nothing earlier in the file can match and the backwards read can stop.
+ */
+function collectTail(block: Buffer, tail: number, afterSeq: number | undefined, found: StoredEvent[]): boolean {
   const lines = block.toString('utf8').split('\n');
   for (let i = lines.length - 1; i >= 0 && found.length < tail; i--) {
     const line = lines[i]!;
@@ -830,10 +846,12 @@ function collectTail(block: Buffer, tail: number, afterSeq: number | undefined, 
     try {
       const event = JSON.parse(line) as StoredEvent;
       if (afterSeq === undefined || event.seq > afterSeq) found.push(event);
+      else return true;
     } catch {
       // A torn line is skipped so the rest survives.
     }
   }
+  return false;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -885,6 +903,7 @@ function toTask(row: Row): Task {
   const capacityRetryCount = nullableNumber(row.capacityRetryCount);
   const capacityMaxRetries = nullableNumber(row.capacityMaxRetries);
   const capacityReason = nullableString(row.capacityReason);
+  const worktreeMissingAt = nullableNumber(row.worktreeMissingAt);
   return {
     id: String(row.id),
     planId: String(row.planId),
@@ -906,6 +925,7 @@ function toTask(row: Row): Task {
     ...(capacityRetryCount !== null ? { capacityRetryCount } : {}),
     ...(capacityMaxRetries !== null ? { capacityMaxRetries } : {}),
     ...(capacityReason !== null ? { capacityReason } : {}),
+    ...(worktreeMissingAt !== null ? { worktreeMissingAt } : {}),
   };
 }
 

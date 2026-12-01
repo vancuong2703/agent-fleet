@@ -375,6 +375,15 @@ nếu đang chạy, xác nhận dừng agent trước khi thao tác.
   git `prunable` nếu thư mục đã bị xoá tay (`pruned`), và hỗ trợ gỡ đường dẫn
   dài hơn 260 ký tự qua `removeWorktree` (có `core.longpaths=true` và tiền tố
   `\\?\`).
+  Từ 2.7.78, `fleet gc --forget-missing [--plan <id>] [--apply]` đánh dấu
+  (`worktreeMissingAt`) các task chưa merged/discarded mà worktree đã mất, để
+  bộ đếm tệp và diff không quét chúng nữa. Chỉ sửa DB của Fleet, không xoá
+  nhánh git; mặc định chạy thử, thêm `--apply` để ghi. Máy chủ cũng tự đánh dấu
+  khi gặp worktree đã mất và chỉ ghi một dòng log tổng.
+- **Task bị ngắt vì máy chủ khởi động lại:** run đang chạy được đánh dấu
+  `interrupted` với `errorCategory: server_restart` (kèm sự kiện giải thích), để
+  phân biệt với lỗi agent. Output của agent đi qua pipe tới tiến trình máy chủ
+  cũ nên không gắn lại được; dùng `fleet retry` hoặc `fleet continue`.
 
 - **Chạy thử agent trước khi giao việc (`fleet probe`):**
   ```powershell

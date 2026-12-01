@@ -436,9 +436,10 @@ describe('TaskService', { timeout: 15_000 }, () => {
     store.updateTask(task.id, { status: 'running', finishedAt: null });
     service = new TaskService({ store, bus, config });
     service.recover();
-    expect(store.latestRun(task.id)).toMatchObject({ status: 'interrupted', endedAt: expect.any(Number) });
+    expect(store.latestRun(task.id)).toMatchObject({ status: 'interrupted', endedAt: expect.any(Number), errorCategory: 'server_restart' });
     expect(store.getTask(task.id)?.status).toBe('interrupted');
     expect(store.readEvents(result.run!.id)).toContainEqual(expect.objectContaining({ event: { kind: 'message', text: result.run!.brief } }));
+    expect(store.readEvents(result.run!.id)).toContainEqual(expect.objectContaining({ event: expect.objectContaining({ kind: 'error', category: 'server_restart' }) }));
   });
 
   test('recover leaves a reused pid alone when it belongs to another executable', async () => {
@@ -1161,4 +1162,23 @@ test('worktreeInUserProfile flags worktrees under the main user profile only', (
   expect(worktreeInUserProfile('C:/fleet-wt/app/t-1', profile)).toBe(false);
   expect(worktreeInUserProfile('C:/Users/someone-else/wt', profile)).toBe(false);
   expect(worktreeInUserProfile('C:/fleet-wt/app/t-1', '')).toBe(false);
+});
+
+describe('forgetMissingWorktrees', () => {
+  test('dry-run lists, apply marks only finished tasks whose worktree is gone, and git branches stay', async () => {
+    const mk = (worktreePath: string, status: Task['status']) =>
+      store.updateTask(store.createTask({ planId: plan.id, title: 't', agent: 'fake', branch: 'fleet/forget/x', worktreePath, checkCmd: null }).id, { status });
+    const gone = mk(path.join(root, 'gone'), 'review');
+    const goneRunning = mk(path.join(root, 'gone-running'), 'running');
+    const goneMerged = mk(path.join(root, 'gone-merged'), 'merged');
+    const present = mk(root, 'done');
+
+    expect(service.forgetMissingWorktrees({ apply: false })).toEqual([{ taskId: gone.id, path: gone.worktreePath, action: 'would_mark' }]);
+    expect(store.getTask(gone.id)?.worktreeMissingAt).toBeUndefined();
+    expect(service.forgetMissingWorktrees({ apply: true })).toEqual([{ taskId: gone.id, path: gone.worktreePath, action: 'marked' }]);
+    expect(store.getTask(gone.id)?.worktreeMissingAt).toEqual(expect.any(Number));
+    expect(service.forgetMissingWorktrees({ apply: true })).toEqual([{ taskId: gone.id, path: gone.worktreePath, action: 'already_marked' }]);
+    for (const t of [goneRunning, goneMerged, present]) expect(store.getTask(t.id)?.worktreeMissingAt).toBeUndefined();
+    expect((await git(repo, ['rev-parse', '--verify', 'main'])).code).toBe(0);
+  });
 });

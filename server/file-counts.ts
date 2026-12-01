@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { summarizeFiles, type TaskFileCount, type TaskFileCountsResponse } from '../shared/file-counts.js';
-import type { DiffFile, Plan, Run, Task } from '../shared/types.js';
+import type { DiffFile, Plan, Task, TaskStatus } from '../shared/types.js';
 import { dataDir } from './paths.js';
 import type { Store } from './store.js';
 import { diffWorktree } from './worktree.js';
@@ -13,10 +13,17 @@ type SettledResult = { key: string; count: TaskFileCount | null; at: number };
 
 const RUNNING_TTL_MS = 10_000;
 const SETTLED_TTL_MS = 5 * 60_000;
+/** Finished tasks rarely change: one diff per half hour at most. */
+const FINISHED_TTL_MS = 30 * 60_000;
 const MAX_CONCURRENT_DIFFS = 2;
+/** Fresh diffs started by one collect; the rest keep their last value until a later poll. */
+export const MAX_DIFFS_PER_COLLECT = 12;
+/** Hard cap on cached entries, whatever the number of tasks in the DB. */
+export const MAX_CACHE_ENTRIES = 1_000;
 const SIDECAR_VERSION = 1;
 const SIDECAR_MAX_AGE_MS = 24 * 3_600_000;
 const NON_SETTLED_STATUSES = new Set(['running', 'queued', 'waiting_capacity', 'taken_over', 'merged', 'discarded']);
+const FINISHED_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['done', 'failed', 'interrupted', 'timeout', 'quota']);
 
 function isTaskFileCount(value: unknown): value is TaskFileCount {
   if (!value || typeof value !== 'object') return false;
@@ -36,18 +43,32 @@ function sameCount(a: TaskFileCount | null, b: TaskFileCount | null): boolean {
     && a.removed === b.removed && a.source === b.source && a.at === b.at;
 }
 
-function isNewerRun(candidate: Run, current: Run): boolean {
-  if (candidate.attempt !== current.attempt) return candidate.attempt > current.attempt;
-  return (candidate.startedAt ?? -1) >= (current.startedAt ?? -1);
+function ttlFor(status: TaskStatus): number {
+  if (status === 'running' || status === 'queued') return RUNNING_TTL_MS;
+  return FINISHED_STATUSES.has(status) ? FINISHED_TTL_MS : SETTLED_TTL_MS;
 }
 
-/** Per-task file-count cache behind `GET /api/tasks/file-counts`, shared with `GET /api/tasks/:id/diff`. */
+/** Diff priority: live work first, then tasks under review, then finished ones. */
+function priority(status: TaskStatus): number {
+  if (status === 'running' || status === 'queued' || status === 'taken_over') return 0;
+  return FINISHED_STATUSES.has(status) ? 2 : 1;
+}
+
+/**
+ * Per-task file-count cache behind `GET /api/tasks/file-counts`, shared with `GET /api/tasks/:id/diff`.
+ *
+ * Memory/IO bounds (2.7.78): tasks whose worktree is gone are marked once in the DB
+ * (`worktreeMissingAt`) and never diffed or logged again; one collect starts at most
+ * {@link MAX_DIFFS_PER_COLLECT} diffs; the cache never holds more than {@link MAX_CACHE_ENTRIES}.
+ */
 export class FileCounts {
-  /** `count: null` caches a failed diff (e.g. an old task whose worktree is gone) so polls do not re-run git and re-log. */
+  /** `count: null` caches a failed diff so polls do not re-run git and re-log. */
   private readonly cache = new Map<string, CacheEntry>();
   private readonly persistedEntries = new Map<string, SidecarEntry>();
   private readonly inFlight = new Map<string, Promise<WorktreeDiff>>();
   private readonly countInFlight = new Map<string, Promise<WorktreeDiff>>();
+  /** `taskId:key` pairs whose diff failure was already logged. */
+  private readonly loggedFailures = new Set<string>();
   private collectInFlight: Promise<TaskFileCountsResponse> | null = null;
   private activeDiffs = 0;
   private readonly waiting: Array<() => void> = [];
@@ -74,6 +95,11 @@ export class FileCounts {
     return running;
   }
 
+  /** Number of cached entries (for tests and diagnostics). */
+  get cacheSize(): number {
+    return this.cache.size;
+  }
+
   /** Reuse an active full diff if one is running; otherwise fetch numstat-only without overwriting `inFlight`. */
   private countDiff(task: Task, baseBranch: string): Promise<WorktreeDiff> {
     const fullRunning = this.inFlight.get(task.id);
@@ -90,61 +116,89 @@ export class FileCounts {
   private async runCollect(): Promise<TaskFileCountsResponse> {
     const tasks = this.store.listTasks();
     const plansById = new Map(this.store.listPlans().map(p => [p.id, p]));
-    const latestRunByTask = new Map<string, Run>();
-    for (const run of this.store.listRuns()) {
-      const prev = latestRunByTask.get(run.taskId);
-      if (!prev || isNewerRun(run, prev)) latestRunByTask.set(run.taskId, run);
-    }
+    const latestRunByTask = this.store.latestRunIds();
     const counts: Record<string, TaskFileCount> = {};
     const settledResults = new Map<string, SettledResult>();
-    await Promise.all(tasks.map(async (task) => {
+    const refresh: Array<{ task: Task; plan: Plan; key: string }> = [];
+    let newlyMissing = 0;
+    const now = Date.now();
+
+    for (const task of tasks) {
+      if (task.status === 'merged' || task.status === 'discarded') {
+        if (task.filesSnapshot) counts[task.id] = summarizeFiles(task.filesSnapshot, 'snapshot', task.filesSnapshotAt ?? task.finishedAt ?? 0);
+        this.cache.delete(task.id);
+        continue;
+      }
       const plan = plansById.get(task.planId);
-      const latestRunId = latestRunByTask.get(task.id)?.id ?? '';
-      const result = await this.countFor(task, plan, latestRunId);
-      if (result.count) counts[task.id] = result.count;
-      if (result.settledEntry) settledResults.set(task.id, result.settledEntry);
+      if (!plan) continue;
+      const active = task.status === 'running' || task.status === 'queued';
+      const gone = !existsSync(task.worktreePath);
+      if (!active && gone) {
+        // Gone for good (gc, manual delete): mark once, never diff or log it again.
+        if (!task.worktreeMissingAt) {
+          this.store.updateTask(task.id, { worktreeMissingAt: now });
+          newlyMissing += 1;
+        }
+        if (task.filesSnapshot) counts[task.id] = summarizeFiles(task.filesSnapshot, 'snapshot', task.filesSnapshotAt ?? task.finishedAt ?? 0);
+        this.cache.delete(task.id);
+        this.persistedEntries.delete(task.id);
+        continue;
+      }
+      if (task.worktreeMissingAt && !gone) this.store.updateTask(task.id, { worktreeMissingAt: null });
+
+      const key = `${task.status}:${latestRunByTask.get(task.id) ?? ''}:${task.finishedAt ?? ''}`;
+      const isSettled = !NON_SETTLED_STATUSES.has(task.status);
+      const cached = this.cache.get(task.id);
+      if (cached && cached.key === key) {
+        if (cached.count) counts[task.id] = cached.count;
+        if (isSettled) settledResults.set(task.id, { key, count: cached.count, at: cached.count?.at ?? now });
+        if (now < cached.expiresAt) continue;
+      } else if (cached?.count) {
+        // Stale key: keep showing the last value until the refresh below lands.
+        counts[task.id] = cached.count;
+      }
+      refresh.push({ task, plan, key });
+    }
+
+    refresh.sort((a, b) => priority(a.task.status) - priority(b.task.status));
+    await Promise.all(refresh.slice(0, MAX_DIFFS_PER_COLLECT).map(async ({ task, plan, key }) => {
+      const count = await this.refreshCount(task, plan, key);
+      if (count) counts[task.id] = count; else delete counts[task.id];
+      if (!NON_SETTLED_STATUSES.has(task.status)) settledResults.set(task.id, { key, count, at: count?.at ?? Date.now() });
     }));
-    const ids = new Set(tasks.map(task => task.id));
-    for (const id of this.cache.keys()) if (!ids.has(id)) this.cache.delete(id);
+
+    if (newlyMissing > 0) this.log(`file-counts: ${newlyMissing} task(s) have no worktree; marked and skipped from now on`);
+    this.pruneCache(new Set(tasks.map(task => task.id)));
     this.syncSidecar(settledResults);
     return { counts };
   }
 
-  private async countFor(
-    task: Task,
-    plan: Plan | undefined,
-    latestRunId: string,
-  ): Promise<{ count: TaskFileCount | null; settledEntry: SettledResult | null }> {
-    if (task.status === 'merged' || task.status === 'discarded') {
-      if (!task.filesSnapshot) return { count: null, settledEntry: null };
-      return {
-        count: summarizeFiles(task.filesSnapshot, 'snapshot', task.filesSnapshotAt ?? task.finishedAt ?? 0),
-        settledEntry: null,
-      };
-    }
-    if (!plan) return { count: null, settledEntry: null };
-    const key = `${task.status}:${latestRunId}:${task.finishedAt ?? ''}`;
-    const isSettled = !NON_SETTLED_STATUSES.has(task.status);
-    const cached = this.cache.get(task.id);
-    if (cached && cached.key === key && Date.now() < cached.expiresAt) {
-      return {
-        count: cached.count,
-        settledEntry: isSettled ? { key, count: cached.count, at: cached.count?.at ?? Date.now() } : null,
-      };
-    }
-    const ttl = task.status === 'running' || task.status === 'queued' ? RUNNING_TTL_MS : SETTLED_TTL_MS;
+  private async refreshCount(task: Task, plan: Plan, key: string): Promise<TaskFileCount | null> {
+    const ttl = ttlFor(task.status);
     try {
       const { files } = await this.countDiff(task, plan.baseBranch);
       const at = Date.now();
       const count = summarizeFiles(files, 'live', at);
       this.cache.set(task.id, { key, count, expiresAt: at + ttl });
-      return { count, settledEntry: isSettled ? { key, count, at } : null };
+      return count;
     } catch (error) {
-      this.log(`file-counts: diff failed for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
-      const at = Date.now();
-      this.cache.set(task.id, { key, count: null, expiresAt: at + ttl });
-      return { count: null, settledEntry: isSettled ? { key, count: null, at } : null };
+      const logKey = `${task.id}:${key}`;
+      if (!this.loggedFailures.has(logKey)) {
+        if (this.loggedFailures.size >= MAX_CACHE_ENTRIES) this.loggedFailures.clear();
+        this.loggedFailures.add(logKey);
+        this.log(`file-counts: diff failed for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      this.cache.set(task.id, { key, count: null, expiresAt: Date.now() + Math.max(ttl, SETTLED_TTL_MS) });
+      return null;
     }
+  }
+
+  /** Drop entries of deleted tasks, then the oldest-expiring ones beyond the hard cap. */
+  private pruneCache(liveIds: Set<string>): void {
+    for (const id of this.cache.keys()) if (!liveIds.has(id)) this.cache.delete(id);
+    if (this.cache.size <= MAX_CACHE_ENTRIES) return;
+    const byExpiry = [...this.cache.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+    for (const [id] of byExpiry.slice(0, this.cache.size - MAX_CACHE_ENTRIES)) this.cache.delete(id);
   }
 
   private loadSidecar(): void {
@@ -159,6 +213,7 @@ export class FileCounts {
     if (payload.version !== SIDECAR_VERSION || !payload.entries || typeof payload.entries !== 'object') return;
     const now = Date.now();
     for (const [taskId, entryRaw] of Object.entries(payload.entries as Record<string, unknown>)) {
+      if (this.cache.size >= MAX_CACHE_ENTRIES) break;
       if (!entryRaw || typeof entryRaw !== 'object') continue;
       const entry = entryRaw as { key?: unknown; count?: unknown; savedAt?: unknown };
       if (typeof entry.key !== 'string' || typeof entry.savedAt !== 'number' || !Number.isFinite(entry.savedAt)) continue;

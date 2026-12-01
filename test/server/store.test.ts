@@ -496,6 +496,25 @@ describe('events', () => {
     expect(store.readEvents(run.id, { tail: 0 })).toEqual([]);
   });
 
+  test('readEvents afterSeq reads only past the cursor and stays complete beyond the 5,000-event cap', () => {
+    const store = makeStore();
+    const task = newTask(store, newPlan(store).id);
+    const run = store.createRun({ taskId: task.id, agent: 'fake', brief: 'b', note: null });
+    const lines: string[] = [];
+    for (let seq = 1; seq <= 6_200; seq++) {
+      lines.push(JSON.stringify({ runId: run.id, seq, ts: seq, event: { kind: 'message', text: `m${seq} ${'x'.repeat(40)}` } }));
+    }
+    appendFileSync(files.log(run.id), `${lines.join('\n')}\n`, 'utf8');
+
+    const recent = store.readEvents(run.id, { afterSeq: 6_190 });
+    expect(recent.map((e) => e.seq)).toEqual([6_191, 6_192, 6_193, 6_194, 6_195, 6_196, 6_197, 6_198, 6_199, 6_200]);
+    const behind = store.readEvents(run.id, { afterSeq: 100 });
+    expect(behind).toHaveLength(6_100);
+    expect(behind[0]!.seq).toBe(101);
+    expect(behind.at(-1)!.seq).toBe(6_200);
+    expect(store.readEvents(run.id).map((e) => e.seq)).toEqual(Array.from({ length: 6_200 }, (_, i) => i + 1));
+  });
+
   test('readEvents tail over a multi-chunk log with multibyte text and a torn last line equals a full read', () => {
     const store = makeStore();
     const task = newTask(store, newPlan(store).id);

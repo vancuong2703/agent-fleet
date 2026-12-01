@@ -380,6 +380,9 @@ export async function createWorktree(o: {
   });
 }
 
+/** Largest patch text returned by `diffWorktree`; the file list is always complete. */
+export const MAX_PATCH_BYTES = 4 * 1024 * 1024;
+
 export async function diffWorktree(
   wt: string,
   baseBranch: string,
@@ -410,9 +413,16 @@ export async function diffWorktree(
       const binary = added === '-' || removed === '-';
       files.push({ path: filePath, added: binary ? 0 : Number(added), removed: binary ? 0 : Number(removed), ...(binary ? { binary: true } : {}) });
     }
-    const patch = includePatch
-      ? await checkedGit(wt, ['diff', '--cached', '--no-ext-diff', base, '--'], env)
-      : '';
+    let patch = '';
+    if (includePatch) {
+      // The UI only renders a patch; an agent that generated huge text files must not
+      // turn one diff request into hundreds of MB of server heap.
+      const result = await git(wt, ['diff', '--cached', '--no-ext-diff', base, '--'], env, { maxStdoutBytes: MAX_PATCH_BYTES });
+      if (result.code !== 0) throw new Error(result.stderr || `git diff failed (${result.code})`);
+      patch = result.truncated
+        ? `${result.stdout}\n\n[Fleet: patch truncated at ${MAX_PATCH_BYTES / (1024 * 1024)} MB; open the worktree to see the rest]\n`
+        : result.stdout;
+    }
     return { files, patch };
   }));
 }

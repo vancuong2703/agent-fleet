@@ -578,3 +578,16 @@ test('withRepoLock normalizes paths, serializes operations, and releases after r
   await second;
   expect(order).toEqual(['first', 'other repo', 'second']);
 });
+
+describe('git output cap', () => {
+  test('maxStdoutBytes truncates output and flags it, without failing the command', async () => {
+    const { git } = await import('../../server/git.js');
+    const full = await git(process.cwd(), ['log', '-n', '50', '--format=%H %s']);
+    expect(full.truncated).toBeUndefined();
+    const capped = await git(process.cwd(), ['log', '-n', '50', '--format=%H %s'], undefined, { maxStdoutBytes: 100 });
+    expect(capped.code).toBe(0);
+    expect(capped.truncated).toBe(true);
+    expect(Buffer.byteLength(capped.stdout)).toBeLessThanOrEqual(100);
+    expect(full.stdout.startsWith(capped.stdout.slice(0, 40))).toBe(true);
+  });
+});

@@ -4,7 +4,7 @@ import { EOL } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Command, InvalidArgumentError, Option } from 'commander';
-import type { CommandPolicy, DepsMode, DiffFile, GcEntry, Plan, ProbeResult, Run, StoredEvent, SyncResult, Task, TaskResult } from '../shared/types.js';
+import type { CommandPolicy, DepsMode, DiffFile, ForgetMissingEntry, GcEntry, Plan, ProbeResult, Run, StoredEvent, SyncResult, Task, TaskResult } from '../shared/types.js';
 import type { AgyAccountInfo } from '../shared/agy-accounts.js';
 import type { DashboardAgent } from '../shared/dashboard.js';
 import type { ConversionSource, QuotaWindowEstimate } from '../shared/model-data.js';
@@ -523,7 +523,21 @@ program.command('gc')
   .option('--plan <id>', 'Limit to one plan')
   .option('--older <duration>', 'Minimum task age before removing worktree (e.g. 2d, 12h, 0m)', '2d')
   .option('--apply', 'Remove worktrees instead of dry-run')
-  .action(async (opts: { plan?: string; older: string; apply?: boolean }) => {
+  .option('--forget-missing', 'Mark tasks whose worktree is already gone so Fleet stops scanning them (DB only; branches kept)')
+  .action(async (opts: { plan?: string; older: string; apply?: boolean; forgetMissing?: boolean }) => {
+    if (opts.forgetMissing) {
+      const marked = await apiRequest<ForgetMissingEntry[]>(await ensureServer(), '/api/tasks/forget-missing', {
+        ...(opts.plan !== undefined ? { planId: opts.plan } : {}),
+        ...(opts.apply ? { apply: true } : {}),
+      });
+      output(marked, () => {
+        for (const entry of marked) console.log(`${entry.taskId}  ${entry.action}  ${entry.path}`);
+        const counts = { would_mark: 0, marked: 0, already_marked: 0 };
+        for (const entry of marked) counts[entry.action] += 1;
+        console.log(`${counts.marked} marked, ${counts.would_mark} would mark${opts.apply ? '' : ' (dry-run; add --apply)'}, ${counts.already_marked} already marked`);
+      });
+      return;
+    }
     if (parseNonNegativeDurationMinutes(opts.older) === null) {
       console.error(`Invalid duration: ${opts.older}. Use a duration such as 2d, 12h, 30m, or 0m.`);
       process.exitCode = 1;

@@ -112,7 +112,7 @@ internal sealed class FleetRuntime(string dataDir) : IAsyncDisposable
         Client.DefaultRequestHeaders.Remove("x-fleet-token");
         Client.DefaultRequestHeaders.Add("x-fleet-token", Token);
         var start = new ProcessStartInfo(runtime) { WorkingDirectory = application, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WindowStyle = ProcessWindowStyle.Hidden };
-        start.ArgumentList.Add("--max-old-space-size=160");
+        start.ArgumentList.Add("--max-old-space-size=512");
         start.ArgumentList.Add(Path.Combine(application, "server", "main.js"));
         start.Environment["FLEET_DATA_DIR"] = dataDir;
         start.Environment["FLEET_DESKTOP"] = "1";

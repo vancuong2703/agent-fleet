@@ -30,6 +30,9 @@ export function runDiagnostic(run: Run | null): string | null {
       return `Hết hạn mức (mở lại lúc ${hint}). Xem log để xử lý và retry.`;
     }
   }
+  if (run?.errorCategory === 'server_restart') {
+    return 'Máy chủ Fleet khởi động lại giữa chừng (không phải lỗi agent). Retry hoặc continue để chạy tiếp.';
+  }
   if (run?.errorCategory === 'capacity') {
     const hasTokens = (run.inputTokens ?? 0) > 0 || (run.outputTokens ?? 0) > 0;
     if (hasTokens) {

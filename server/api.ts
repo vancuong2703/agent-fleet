@@ -5,7 +5,7 @@ import path from 'node:path';
 import fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import type { AgentId, DepsMode, GcEntry, ProbeResult, SyncResult, TaskStatus } from '../shared/types.js';
+import type { AgentId, DepsMode, ForgetMissingEntry, GcEntry, ProbeResult, SyncResult, TaskStatus } from '../shared/types.js';
 import { getAdapter, getAdapterConfig } from './adapters/index.js';
 import type { Bus } from './bus.js';
 import { loadConfig, readAppSettings, saveAppSettings } from './config.js';
@@ -531,6 +531,12 @@ export function buildServer(o: {
         apply: request.body.apply === true,
       });
     });
+    routes.post<{ Body: { planId?: string; apply?: boolean } }>('/api/tasks/forget-missing', {
+      schema: { body: objectSchema({ planId: nonempty, apply: { type: 'boolean' } }) },
+    }, async (request): Promise<ForgetMissingEntry[]> => service.forgetMissingWorktrees({
+      ...(request.body?.planId !== undefined ? { planId: request.body.planId } : {}),
+      apply: request.body?.apply === true,
+    }));
     routes.get<IdParams>('/api/tasks/:id', async (request) => service.result(request.params.id));
     // Light read for pollers: no git or worktree access.
     routes.get<IdParams>('/api/tasks/:id/summary', async (request) => ({ task: task(request.params.id) }));

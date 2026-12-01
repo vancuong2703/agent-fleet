@@ -16,7 +16,7 @@ export type TaskStatus =
   | 'merged'
   | 'discarded';
 export type DepsMode = 'link' | 'copy' | 'install' | 'none';
-export type ErrorCategory = 'quota' | 'capacity' | 'auth' | 'permission' | 'check' | 'agent' | 'system';
+export type ErrorCategory = 'quota' | 'capacity' | 'auth' | 'permission' | 'check' | 'agent' | 'system' | 'server_restart';
 export type CommandPolicy = 'ask' | 'check-only' | 'auto';
 export type FleetEvent =
   | { kind: 'message'; text: string }
@@ -33,7 +33,7 @@ export type FleetEvent =
   | { kind: 'check'; cmd: string; passed: boolean; output: string };
 export interface StoredEvent { runId: string; seq: number; ts: number; event: FleetEvent }
 export interface Plan { id: string; name: string; slug: string; repoPath: string; baseBranch: string; createdAt: number; depsMode?: DepsMode }
-export interface Task { id: string; planId: string; title: string; agent: AgentId; account?: string | null; status: TaskStatus; branch: string; worktreePath: string; checkCmd: string | null; createdAt: number; finishedAt: number | null; filesSnapshot?: DiffFile[] | null; filesSnapshotAt?: number | null; depsMode?: DepsMode; timeoutMin?: number | null; actualBranch?: string | null; capacityRetryAt?: number | null; capacityRetryCount?: number | null; capacityMaxRetries?: number | null; capacityReason?: string | null }
+export interface Task { id: string; planId: string; title: string; agent: AgentId; account?: string | null; status: TaskStatus; branch: string; worktreePath: string; checkCmd: string | null; createdAt: number; finishedAt: number | null; filesSnapshot?: DiffFile[] | null; filesSnapshotAt?: number | null; depsMode?: DepsMode; timeoutMin?: number | null; actualBranch?: string | null; capacityRetryAt?: number | null; capacityRetryCount?: number | null; capacityMaxRetries?: number | null; capacityReason?: string | null; /** Set when Fleet found the worktree gone; file counts and diffs skip it. */ worktreeMissingAt?: number | null }
 export interface Run { id: string; taskId: string; attempt: number; agent: AgentId; account?: string | null; model: string | null; reasoningEffort?: string | null; brief: string; note: string | null; status: RunStatus; pid: number | null; exitCode: number | null; startedAt: number | null; endedAt: number | null; durationMs: number | null; checkPassed: boolean | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null; finalMessage: string | null; errorCategory: ErrorCategory | null; sessionId: string | null; commandPolicy?: CommandPolicy; allowedCommands?: string[]; timeoutMin?: number | null; allowedReadDirs?: string[]; quotaResetAt?: number | null; quotaResetText?: string | null; retryOnQuota?: boolean; retryOnCapacity?: boolean; baseSessionId?: string | null; reportedModel?: string | null; branchWarning?: string | null; wipCommitted?: boolean }
 export interface DiffFile { path: string; added: number; removed: number; binary?: boolean }
 export interface TaskResult { task: Task; run: Run | null; files: DiffFile[] }
@@ -58,6 +58,13 @@ export interface SyncResult {
 }
 
 export type GcAction = 'removed' | 'would_remove' | 'skip_dirty' | 'skip_active' | 'pruned' | 'failed';
+
+/** One task checked by `fleet gc --forget-missing`. */
+export interface ForgetMissingEntry {
+  taskId: string;
+  path: string;
+  action: 'would_mark' | 'marked' | 'already_marked';
+}
 
 export interface GcEntry {
   taskId: string;
