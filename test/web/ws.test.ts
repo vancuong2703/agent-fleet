@@ -40,6 +40,18 @@ describe('live bus reconnection', () => {
     expect(onMessage.mock.calls[1]![0].row.inputTokens).toBe(2000);
     stop();
   });
+  test('forwards dashboard refreshes for all tools or a specific tool', () => {
+    const onMessage = vi.fn();
+    const stop = connectBus({ onMessage });
+    const socket = FakeSocket.instances[0]!;
+    const all = { type: 'dashboardUpdated' };
+    const agy = { ...all, agent: 'agy' };
+    for (const frame of [all, agy, { ...all, agent: 'fake' }, { ...all, agent: null }]) {
+      socket.onmessage?.({ data: JSON.stringify(frame) });
+    }
+    expect(onMessage.mock.calls).toEqual([[all], [agy]]);
+    stop();
+  });
   test('chooses secure websocket on HTTPS', () => {
     expect(busUrl({protocol:'https:',host:'example.test'})).toBe('wss://example.test/ws');
   });

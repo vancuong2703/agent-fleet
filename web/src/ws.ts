@@ -1,4 +1,4 @@
-import type { BusMsg } from '../../shared/types.js';
+import type { AgentId, BusMsg } from '../../shared/types.js';
 
 export interface BusHandlers {
   onMessage: (message: BusMsg) => void;
@@ -7,9 +7,16 @@ export interface BusHandlers {
   onError?: (event: Event) => void;
 }
 
+const DASHBOARD_AGENTS: ReadonlySet<unknown> = new Set<Exclude<AgentId, 'fake'>>([
+  'codex', 'qodercli', 'agy', 'opencode', 'dsh',
+]);
+
 function isMessage(value: unknown): value is BusMsg {
   if (!value || typeof value !== 'object') return false;
   const data = value as Record<string, unknown>;
+  if (data.type === 'dashboardUpdated') {
+    return data.agent === undefined || DASHBOARD_AGENTS.has(data.agent);
+  }
   if (data.type === 'modelUsage') {
     const row = data.row as Record<string, unknown> | null | undefined;
     const metric = (n: unknown) => n === null || typeof n === 'number' && Number.isFinite(n) && n >= 0;

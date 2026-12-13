@@ -263,7 +263,7 @@ export class Observability {
     this.directory = directory ?? dataDir();
     this.startedAt = startedAt ?? Date.now();
     try { this.version = String(JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version); }
-    catch { this.version = '2.7.78'; }
+    catch { this.version = '2.7.79'; }
     this.restore();
   }
 

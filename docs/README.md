@@ -20,6 +20,7 @@
 - [Agent Fleet Slint 0.3.0 — hoàn thành renew P3 lát cắt Rust core đầu tiên (`agent-fleet-core.exe` + đối chứng `contract-v1.json`)](releases/slint-0.3.0.md)
 - [Kế hoạch renew P3 — Lát cắt Rust core đầu tiên (đã hoàn thành trong `AgentFleetSlint-0.3.0`)](superpowers/plans/2026-11-15-renew-p3-rust-core-slice.md)
 - [Agent Fleet Slint 0.2.0 — hoàn thành renew P2 UI native alpha (Jobs/Composer/Detail/Terminal/Settings + EXE đóng gói)](releases/slint-0.2.0.md)
+- [Agent Fleet 2.7.79 — tự làm mới Dashboard sau thay đổi tài khoản AGY và bù log khi WebSocket kết nối lại](releases/2.7.79.md)
 - [Agent Fleet 2.7.78 — sửa máy chủ sập vì hết heap: file-counts bỏ qua task mất worktree (đánh dấu một lần, `fleet gc --forget-missing`), log follow đọc từ cuối tệp, `GET /api/tasks/:id` không dựng patch, patch giới hạn 4 MB, heap 512 MB, `errorCategory: server_restart`](releases/2.7.78.md)
 - [Agent Fleet 2.7.77 — `agy` (agy..agy5) chạy được lệnh khi giao headless: tiền tố `Set-Location` về worktree, nhóm lệnh an toàn mặc định cho `check-only`, lệnh bị từ chối thành `command_denied` và tự tiếp tục phiên, `fleet probe --check`, `fleet sync` bỏ qua plan hỏng](releases/2.7.77.md)
 - [Agent Fleet 2.7.76 — tự dọn task đã merge ngoài Fleet (`fleet sync`), gỡ worktree an toàn (`fleet gc` & `removeWorktree` đường dẫn dài), mặc định `agy` `check-only`, cấu hình `worktreeRoot`, và lệnh `fleet probe`](releases/2.7.76.md)

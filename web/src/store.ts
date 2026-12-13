@@ -429,6 +429,11 @@ export class FleetStoreClass implements FleetStore {
     if (this.hydrating) return;
     this.hydrating = true;
     this.pendingFrames = [];
+    // Freeze cursors before waiting on the HTTP snapshot. A new WS line can
+    // arrive before the snapshot and jump past lines missed while offline.
+    const logCursors = new Map([...this.loadedRuns].map((runId) =>
+      [runId, this.state.eventsByRun[runId]?.at(-1)?.seq] as const,
+    ));
 
     this.state = {
       ...this.state,
@@ -544,8 +549,12 @@ export class FleetStoreClass implements FleetStore {
         this.flushFrame(frame);
       }
 
-      await Promise.all([...this.loadedRuns].map((runId) => this.fetchEvents(runId, true)));
+      await Promise.all([...logCursors].map(([runId, afterSeq]) =>
+        this.fetchEvents(runId, { catchUp: true, afterSeq }),
+      ));
     } finally {
+      // Frames after the replay were applied live; don't retain them in memory.
+      this.pendingFrames = [];
       this.hydrating = false;
       this.emit();
     }
@@ -623,13 +632,15 @@ export class FleetStoreClass implements FleetStore {
     void this.bootstrap();
   }
 
-  async fetchEvents(runId: string, catchUp = false, retry = false): Promise<void> {
+  async fetchEvents(
+    runId: string,
+    { catchUp = false, afterSeq, retry = false }: { catchUp?: boolean; afterSeq?: number; retry?: boolean } = {},
+  ): Promise<void> {
     if (this.loadingRuns.has(runId)) return;
     const existing = this.state.eventsByRun[runId];
     if (!catchUp && !retry && this.loadedRuns.has(runId) && existing) return;
     this.loadingRuns.add(runId);
     try {
-      const afterSeq = catchUp && existing?.length ? existing[existing.length - 1]!.seq : undefined;
       const events = await this.api.events(runId, afterSeq === undefined ? { tail: 4_000 } : { afterSeq, tail: 4_000 });
       this.loadedRuns.add(runId);
       for (const key of [...this.loadedRuns].slice(0, -30)) this.loadedRuns.delete(key);
@@ -651,7 +662,7 @@ export class FleetStoreClass implements FleetStore {
       this.logStates = withLoadState(this.logStates, runId, NOT_LOADED);
       this.emit();
     }
-    void this.fetchEvents(runId, false, retry);
+    void this.fetchEvents(runId, { retry });
   }
 
   logState(runId: string | null): LoadState {

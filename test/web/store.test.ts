@@ -647,6 +647,28 @@ describe('FleetStore and runsLoadState', () => {
     expect(store.state.runsByTask['t-1']).toHaveLength(1);
   });
 
+  test('fills the log gap even if a new live line arrives before the snapshot finishes', async () => {
+    const runId = 'r-1';
+    const event = (seq: number) => makeEvent(runId, seq, { kind: 'message', text: `Line ${seq}` });
+    let finishSnapshot!: (runs: Run[]) => void;
+    const mockApi = {
+      listPlans: vi.fn().mockResolvedValue([]),
+      listTasks: vi.fn().mockResolvedValue([makeTask('t-1')]),
+      listRuns: vi.fn(() => new Promise<Run[]>((resolve) => { finishSnapshot = resolve; })),
+      events: vi.fn(async (_id: string, options: { afterSeq?: number }) =>
+        options.afterSeq === undefined ? [event(1)] : [event(2), event(3)].filter((e) => e.seq > options.afterSeq!)),
+    };
+    const store = new FleetStore({ api: mockApi });
+    await store.fetchEvents(runId);
+    const reconnect = store.bootstrap();
+    store.handleMessage({ type: 'event', taskId: 't-1', stored: event(3) });
+    finishSnapshot([makeRun(runId)]);
+    await reconnect;
+
+    expect(mockApi.events).toHaveBeenLastCalledWith(runId, { afterSeq: 1, tail: 4_000 });
+    expect(store.state.eventsByRun[runId]?.map((e) => e.seq)).toEqual([1, 2, 3]);
+  });
+
   test('retryRuns retries loading all runs when called without taskId', async () => {
     let callCount = 0;
     const mockApi = {
