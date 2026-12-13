@@ -11,6 +11,7 @@ desktop/**/obj/
 
 graphify-out/
 .codex/
+.claude/
 
 # .NET build output of the AGY tools
 tools/**/bin/
